@@ -353,6 +353,9 @@ impl X11Backend {
         let mode = self.mode();
         let k = self.effective_opacity(mode);
         let size = (frame.width(), frame.height());
+        // Stacking only needs a look when a window appears or the rule changes;
+        // afterwards events keep it right (no round trips per tick).
+        let mut restack = self.target.as_ref().is_none_or(|t| t.over_fullscreen != target.over_fullscreen);
         for i in wanted {
             let Some(m) = self.monitors.get(i).cloned() else { continue };
             let pos = place_physical(target.anchor, target.offset, self.scale, m.px, size);
@@ -368,6 +371,7 @@ impl X11Backend {
                     Ok(w) => {
                         tracing::debug!("overlay window {:#x} on {}", w.win, m.info.name);
                         self.windows.push(w);
+                        restack = true;
                         Ok(())
                     }
                     Err(e) => Err(e),
@@ -382,7 +386,9 @@ impl X11Backend {
         }
         self.target = Some(target.clone());
         self.watch(true);
-        self.restack();
+        if restack {
+            self.restack();
+        }
         self.flush();
         self.dispatch();
     }

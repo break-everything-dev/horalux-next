@@ -27,6 +27,8 @@ x11rb = { version = "0.14", features = ["shape", "randr", "xfixes"] }
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+# x11_probe: per-client pixmap memory (XRes) for the verification scripts.
+x11rb = { version = "0.14", features = ["shape", "res"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [lints]

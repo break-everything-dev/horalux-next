@@ -27,7 +27,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use super::{Atoms, Visual};
-use crate::geometry::{PxRect, blit, blur_rects, shaped};
+use crate::geometry::{PxRect, blit_rows, blur_rects, shaped};
 
 /// How pixels reach the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +51,9 @@ pub(crate) struct OsdWindow {
     frame: Rc<Frame>,
     /// What the pixmap holds: (frame, opacity factor, mode).
     shown: Option<(Rc<Frame>, u32, Mode)>,
+    /// Mode whose bounding shape was last set, and the blur region last sent.
+    sent_mode: Option<Mode>,
+    sent_blur: Option<Option<horalux_core::frame::BlurRegion>>,
 }
 
 fn rects(list: &[PxRect]) -> Vec<Rectangle> {
@@ -58,6 +61,9 @@ fn rects(list: &[PxRect]) -> Vec<Rectangle> {
     let u16c = |v: u32| v.min(u32::from(u16::MAX)) as u16;
     list.iter().map(|r| Rectangle { x: c16(r.x), y: c16(r.y), width: u16c(r.w), height: u16c(r.h) }).collect()
 }
+
+/// Target size of one `PutImage` request.
+const BAND_BYTES: usize = 64 * 1024;
 
 fn clamp16(v: u32) -> u16 {
     v.clamp(1, u32::from(u16::MAX)) as u16
@@ -153,6 +159,8 @@ impl Ctx<'_> {
             size,
             frame,
             shown: None,
+            sent_mode: None,
+            sent_blur: None,
         };
         self.upload(&mut w, opacity, mode)?;
         c.change_window_attributes(
@@ -219,39 +227,22 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    /// Pixels, bounding shape and blur hint for the current frame.
+    /// Pixels, bounding shape and blur hint for the current frame. The
+    /// shape and the blur property are only sent when they change.
     fn write_pixels(&self, w: &mut OsdWindow, k: u32, mode: Mode) -> Res<()> {
         let (c, a) = (self.conn, self.atoms);
-        let (fw, fh) = (w.frame.width(), w.frame.height());
         let opacity = k as f32 / 256.0;
-        let bytes = match mode {
+        match mode {
             Mode::Alpha => {
-                let mut bytes = vec![0u8; fw as usize * fh as usize * 4];
-                blit(&w.frame, opacity, (0, 0), fw, fh, &mut bytes);
-                // Back to the default (rectangular) bounding shape.
-                c.shape_mask(shape::SO::SET, shape::SK::BOUNDING, w.win, 0, 0, x11rb::NONE)?;
-                match w.frame.blur_behind() {
-                    Some(b) => {
-                        let v: Vec<u32> = blur_rects(b, 1.0)
-                            .into_iter()
-                            .flat_map(|r| [r.x.max(0) as u32, r.y.max(0) as u32, r.w, r.h])
-                            .collect();
-                        c.change_property32(
-                            PropMode::REPLACE,
-                            w.win,
-                            a._KDE_NET_WM_BLUR_BEHIND_REGION,
-                            AtomEnum::CARDINAL,
-                            &v,
-                        )?;
-                    }
-                    None => {
-                        c.delete_property(w.win, a._KDE_NET_WM_BLUR_BEHIND_REGION)?;
-                    }
+                if w.sent_mode != Some(Mode::Alpha) {
+                    // Back to the default (rectangular) bounding shape.
+                    c.shape_mask(shape::SO::SET, shape::SK::BOUNDING, w.win, 0, 0, x11rb::NONE)?;
                 }
-                bytes
+                self.put_frame(w.pixmap, &w.frame, opacity)?;
             }
             Mode::Shaped => {
                 let (bytes, list) = shaped(&w.frame, opacity);
+                let rects = rects(&list);
                 c.shape_rectangles(
                     shape::SO::SET,
                     shape::SK::BOUNDING,
@@ -259,32 +250,99 @@ impl Ctx<'_> {
                     w.win,
                     0,
                     0,
-                    &rects(&list),
+                    &rects,
                 )?;
-                c.delete_property(w.win, a._KDE_NET_WM_BLUR_BEHIND_REGION)?;
-                bytes
+                self.put_bytes(w.pixmap, w.frame.width(), &bytes)?;
             }
-        };
-        self.put_image(w.pixmap, fw, &bytes)?;
+        }
+        let blur = if mode == Mode::Alpha { w.frame.blur_behind() } else { None };
+        if w.sent_blur != Some(blur) {
+            match blur {
+                Some(b) => {
+                    let v: Vec<u32> = blur_rects(b, 1.0)
+                        .into_iter()
+                        .flat_map(|r| [r.x.max(0) as u32, r.y.max(0) as u32, r.w, r.h])
+                        .collect();
+                    let atom = a._KDE_NET_WM_BLUR_BEHIND_REGION;
+                    c.change_property32(PropMode::REPLACE, w.win, atom, AtomEnum::CARDINAL, &v)?;
+                }
+                None => {
+                    c.delete_property(w.win, a._KDE_NET_WM_BLUR_BEHIND_REGION)?;
+                }
+            }
+            w.sent_blur = Some(blur);
+        }
+        w.sent_mode = Some(mode);
         w.shown = Some((Rc::clone(&w.frame), k, mode));
         Ok(())
     }
 
-    /// `PutImage` in bands that fit the server's maximum request size.
-    fn put_image(&self, pixmap: Pixmap, w: u32, bytes: &[u8]) -> Res<()> {
-        let c = self.conn;
-        let gc = c.generate_id()?;
-        c.create_gc(gc, pixmap, &Default::default())?;
-        let stride = w as usize * 4;
-        let max = c.maximum_request_bytes().saturating_sub(64).max(stride);
-        let rows = (max / stride).max(1);
-        for (i, band) in bytes.chunks(rows * stride).enumerate() {
-            let y = (i * rows) as i16;
-            let n = (band.len() / stride) as u16;
-            c.put_image(ImageFormat::Z_PIXMAP, pixmap, gc, clamp16(w), n, 0, y, 0, self.visual.depth, band)?;
+    /// Rows per `PutImage` band: about 64 KiB, so neither our buffers nor
+    /// x11rb's write buffer ever hold a whole large frame.
+    fn band_rows(&self, width: u32) -> usize {
+        let stride = (width as usize * 4).max(4);
+        let max = self.conn.maximum_request_bytes().saturating_sub(64).max(stride);
+        (BAND_BYTES.min(max) / stride).max(1)
+    }
+
+    /// Upload `frame` times `opacity`, band by band from a small buffer.
+    fn put_frame(&self, pixmap: Pixmap, frame: &Frame, opacity: f32) -> Res<()> {
+        let (fw, fh) = (frame.width(), frame.height());
+        let rows = self.band_rows(fw);
+        let stride = fw as usize * 4;
+        let mut band = vec![0u8; rows * stride];
+        let gc = self.gc(pixmap)?;
+        let mut y = 0;
+        while y < fh {
+            let n = (rows as u32).min(fh - y);
+            let buf = &mut band[..n as usize * stride];
+            blit_rows(frame, opacity, y, buf);
+            self.conn.put_image(
+                ImageFormat::Z_PIXMAP,
+                pixmap,
+                gc,
+                clamp16(fw),
+                n as u16,
+                0,
+                y as i16,
+                0,
+                self.visual.depth,
+                buf,
+            )?;
+            y += n;
         }
-        c.free_gc(gc)?;
+        self.conn.free_gc(gc)?;
         Ok(())
+    }
+
+    /// Upload prepared bytes (the shaped fallback) in bands.
+    fn put_bytes(&self, pixmap: Pixmap, width: u32, bytes: &[u8]) -> Res<()> {
+        let rows = self.band_rows(width);
+        let stride = width as usize * 4;
+        let gc = self.gc(pixmap)?;
+        for (i, band) in bytes.chunks(rows * stride).enumerate() {
+            let (y, n) = ((i * rows) as i16, (band.len() / stride) as u16);
+            self.conn.put_image(
+                ImageFormat::Z_PIXMAP,
+                pixmap,
+                gc,
+                clamp16(width),
+                n,
+                0,
+                y,
+                0,
+                self.visual.depth,
+                band,
+            )?;
+        }
+        self.conn.free_gc(gc)?;
+        Ok(())
+    }
+
+    fn gc(&self, pixmap: Pixmap) -> Res<u32> {
+        let gc = self.conn.generate_id()?;
+        self.conn.create_gc(gc, pixmap, &Default::default())?;
+        Ok(gc)
     }
 
     /// Destroy the window and free its pixmap.

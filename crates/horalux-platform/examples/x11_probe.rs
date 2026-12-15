@@ -5,6 +5,7 @@
 //! x11_probe shape 0x400001     # print "input=N bounding=N" (rectangle counts)
 //! x11_probe stack              # root children, top first: "0x... or=yes|no viewable=yes|no NAME"
 //! x11_probe overlay            # the id of the Horalux overlay window(s)
+//! x11_probe pixmap-bytes PID   # server-side pixmap memory of the client with that pid (XRes)
 //! ```
 
 use x11rb::connection::Connection;
@@ -73,7 +74,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        _ => return Err("usage: x11_probe root-bg HEX | shape WINDOW | stack | overlay".into()),
+        Some("pixmap-bytes") => {
+            use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
+            let pid: u32 = args.get(1).ok_or("pixmap-bytes PID")?.parse()?;
+            conn.res_query_version(1, 2)?.reply()?;
+            let spec = [ClientIdSpec { client: 0, mask: ClientIdMask::LOCAL_CLIENT_PID }];
+            let ids = conn.res_query_client_ids(&spec)?.reply()?;
+            let mut total = 0u64;
+            for id in ids.ids.iter().filter(|id| id.value.first() == Some(&pid)) {
+                let r = conn.res_query_client_pixmap_bytes(id.spec.client)?.reply()?;
+                total += u64::from(r.bytes) + (u64::from(r.bytes_overflow) << 32);
+            }
+            println!("{total}");
+        }
+        _ => {
+            return Err(
+                "usage: x11_probe root-bg HEX | shape WINDOW | stack | overlay | pixmap-bytes PID".into()
+            );
+        }
     }
     Ok(())
 }

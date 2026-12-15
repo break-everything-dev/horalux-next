@@ -104,6 +104,26 @@ pub(crate) fn blit(frame: &Frame, opacity: f32, pad: (u32, u32), buf_w: u32, buf
     }
 }
 
+/// Copy rows of `frame`, starting at row `y0`, times `opacity`, into `dst`
+/// (native-endian ARGB32, stride = frame width): as many rows as `dst` holds.
+/// For uploading a frame in small bands.
+pub(crate) fn blit_rows(frame: &Frame, opacity: f32, y0: u32, dst: &mut [u8]) {
+    let k = opacity_factor(opacity);
+    let stride = frame.width() as usize * 4;
+    if stride == 0 {
+        return;
+    }
+    for (i, row) in dst.chunks_exact_mut(stride).enumerate() {
+        let y = y0 + i as u32;
+        if y >= frame.height() {
+            break;
+        }
+        for (d, &p) in row.chunks_exact_mut(4).zip(frame.row(y)) {
+            d.copy_from_slice(&scale_pixel(p, k).to_ne_bytes());
+        }
+    }
+}
+
 /// A rectangle in pixels (X11 shape rectangles, blur regions).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct PxRect {
@@ -268,6 +288,17 @@ mod tests {
                 buf.chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
             assert_eq!(got, vec![0, 0, 0, 0, expect[0], expect[1], 0, expect[2], expect[3]], "opacity {op}");
         }
+    }
+
+    #[test]
+    fn blit_rows_matches_blit() {
+        let px: Vec<u32> = (0..12u32).map(|i| ((i * 20) << 24) | ((i * 10) << 16) | (i * 5)).collect();
+        let f = Frame::from_pixels(3, 4, Scale::ONE, px).unwrap();
+        let mut whole = vec![0u8; 3 * 4 * 4];
+        blit(&f, 0.7, (0, 0), 3, 4, &mut whole);
+        let mut band = vec![0u8; 3 * 2 * 4];
+        blit_rows(&f, 0.7, 2, &mut band);
+        assert_eq!(band, whole[3 * 2 * 4..]);
     }
 
     #[test]

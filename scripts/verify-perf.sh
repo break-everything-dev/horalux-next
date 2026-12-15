@@ -18,6 +18,10 @@ mkdir -p "$OUT"
 HZ=$(getconf CLK_TCK)
 ctx() { awk '/^(voluntary|nonvoluntary)_ctxt_switches/ {s += $2} END {print s}' "/proc/$1/status"; }
 hwm_kib() { awk '/^VmHWM/ {print $2}' "/proc/$1/status"; }
+shm_kib() { awk '/^RssShmem/ {print $2}' "/proc/$1/status"; }
+pixmap_kib() { # X server memory held for the client's pixmaps (0 without X)
+    if [ -n "${DISPLAY:-}" ]; then echo $(($("$EX/x11_probe" pixmap-bytes "$1" 2>/dev/null || echo 0) / 1024)); else echo 0; fi
+}
 
 measure() { # label  (env already set)
     local label=$1 p t0 t1 c0 c1 r0 cpu
@@ -46,10 +50,15 @@ measure() { # label  (env already set)
     "$EX/overlay_demo" --anchor top-right --size 1200x600 --hide-after 3 --seconds 30 >"$OUT/$label-hide.log" 2>&1 &
     p=$!; PIDS+=($p)
     wait_for "$OUT/$label-hide.log" "EVENT ready" 10
-    sleep 2; local shown=$(rss_kib $p)
-    wait_for "$OUT/$label-hide.log" "EVENT hidden" 10; sleep 0.5; local hidden=$(rss_kib $p)
-    echo "   $label hide: RSS $shown KiB with a 1200x600 frame shown, $hidden KiB after hide"
-    check "$label: hide gives memory back (>= 2 MiB of a 2.7 MiB frame + buffers)" test $((shown - hidden)) -ge 2048
+    sleep 2
+    local shown=$(rss_kib $p) shm0=$(shm_kib $p) pix0=$(pixmap_kib $p)
+    wait_for "$OUT/$label-hide.log" "EVENT hidden" 10; sleep 0.5
+    local hidden=$(rss_kib $p) shm1=$(shm_kib $p) pix1=$(pixmap_kib $p)
+    echo "   $label hide (1200x600 frame = 2813 KiB): process RSS $shown -> $hidden KiB," \
+        "shared-memory buffers $shm0 -> $shm1 KiB, X server pixmaps $pix0 -> $pix1 KiB"
+    echo "   (the frame itself belongs to the caller; glibc may keep its freed heap pages)"
+    check "$label: hide frees the backend's buffers (shm + server pixmaps: $((shm0 + pix0)) -> $((shm1 + pix1)) KiB)" \
+        test $((shm0 + pix0)) -ge 2700 -a $((shm1 + pix1)) -eq 0
     kill $p; wait $p 2>/dev/null
 }
 
