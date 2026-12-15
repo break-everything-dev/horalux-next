@@ -1,0 +1,6 @@
+# Documentation build dependencies (Read the Docs and local builds).
+# Needs Python 3.13 or newer; .readthedocs.yaml and CI use 3.13.
+sphinx==9.2.0
+myst-parser==5.2.0
+furo==2025.12.19
+sphinx-copybutton==0.5.2
