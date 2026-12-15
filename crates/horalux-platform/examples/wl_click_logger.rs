@@ -4,8 +4,10 @@
 //! pointer enters, and `CONFIGURED w h` when mapped.
 //!
 //! ```text
-//! cargo run -p horalux-platform --example wl_click_logger -- 336699 [WIDTHxHEIGHT] [fullscreen]
+//! cargo run -p horalux-platform --example wl_click_logger -- 336699 [WIDTHxHEIGHT] [fullscreen] [title=NAME]
 //! ```
+//!
+//! The title and app id are `click-logger` unless `title=NAME` is given.
 
 use std::io::Write;
 
@@ -206,6 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .unwrap_or((640, 480));
     let fullscreen = args.iter().any(|a| a == "fullscreen");
+    let title = args.iter().find_map(|a| a.strip_prefix("title=")).unwrap_or("click-logger").to_string();
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
@@ -214,8 +217,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shm = Shm::bind(&globals, &qh)?;
     let surface = compositor.create_surface(&qh);
     let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);
-    window.set_title("click-logger");
-    window.set_app_id("click-logger");
+    window.set_title(title.clone());
+    window.set_app_id(title);
     if fullscreen {
         window.set_fullscreen(None);
     }

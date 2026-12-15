@@ -37,7 +37,7 @@ wait_for() { # file pattern seconds
 }
 
 # Pixel colour of a PNG as lowercase rrggbb.
-pixel() { convert "$1" -format "%[hex:p{$2,$3}]" info: 2>/dev/null | cut -c1-6 | tr 'A-F' 'a-f'; }
+pixel() { convert "$1" -alpha off -format "%[hex:p{$2,$3}]" info: 2>/dev/null | cut -c1-6 | tr 'A-F' 'a-f'; }
 
 # Whether colour $1 (rrggbb) is within $3 (default 4) of colour $2 per channel.
 near() {
@@ -50,9 +50,10 @@ near() {
 }
 not_near() { ! near "$@"; }
 
-# Bounding box "WxH+X+Y" of the pixels of colour $2 (exact) in $1.
+# Bounding box "WxH+X+Y" of the pixels of colour $2 in $1 (exact, or within
+# fuzz $3, e.g. 2%).
 bbox() {
-    convert "$1" -fill '#ff00ff' -opaque "#$2" -fill black +opaque '#ff00ff' -fill white -opaque '#ff00ff' \
+    convert "$1" -alpha off -fuzz "${3:-0}" -fill '#ff00ff' -opaque "#$2" -fuzz 0 -fill black +opaque '#ff00ff' -fill white -opaque '#ff00ff' \
         -format '%@' info: 2>/dev/null
 }
 
@@ -86,3 +87,4 @@ blend40() {
 # CPU ticks (utime + stime) and RSS (KiB) of a process.
 cpu_ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }
 rss_kib() { awk '/^VmRSS/ {print $2}' "/proc/$1/status"; }
+export -f pixel near not_near 2>/dev/null
