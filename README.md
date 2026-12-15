@@ -1,0 +1,98 @@
+# Horalux
+
+*Horalux, from Latin* hora *"hour" +* lux *"light": time made light.*
+
+A modern on-screen clock for Linux desktops. It sits in a corner of your screen
+(or anywhere you like, to the pixel), stays on top, and is **always
+click-through**: every click goes to whatever is underneath. Keep it on screen
+all the time, or let it flash the time every few minutes like a quiet hourly
+chime.
+
+<p align="center">
+  <img src="docs/_static/gui/style-dark.png" alt="The Horalux settings window showing the style gallery" width="80%">
+</p>
+
+Horalux is a clean-room, MIT-licensed successor to the classic X11
+`osd_clock` (2001). Same idea, brand-new code, built for today's desktops.
+
+> **Status: early preview (0.1), under active development.** It builds and runs
+> on X11 and Wayland and has been tested extensively in virtual sessions
+> (KWin, Mutter, sway, Openbox, Xfwm4, i3), but not yet on many real desktops.
+> Reports are very welcome.
+
+## Highlights
+
+- **Always click-through, on every backend.** It never takes focus, never
+  appears in the taskbar or Alt+Tab, and never eats a click.
+- **Wayland and X11.** KDE Plasma first (layer-shell, fractional scaling,
+  Plasma's blur behind glass styles), GNOME (through XWayland), sway, Hyprland
+  and other wlroots compositors, and the usual X11 window managers. Without a
+  compositor on X11 it falls back to the classic shaped-window look.
+- **Always on, or at intervals.** Show it continuously, or every 5, 15 or 60
+  minutes for a few seconds with a gentle fade, aligned to the clock (:00,
+  :05, :10 ...). Or bind `horalux flash` to a key.
+- **Clock faces.** 24-hour, 12-hour, with or without seconds; short, long or
+  ISO dates; analog dials; binary (BCD or plain binary); a word clock ("quarter
+  past ten"), as a sentence or a letter grid; and fully custom strftime
+  patterns with extras such as `%{unix}`, `%{hex}`, `%{beat}` and
+  `%{tz:Asia/Tokyo}`.
+- **26 styles**, from the original xosd look, LCD, VFD, nixie and amber CRT
+  to glass, pill, neon, paper and palettes from Catppuccin, Nord, Dracula,
+  Gruvbox, Tokyo Night, Rosé Pine and Solarized. Any installed font. Write
+  your own style in a few lines of TOML.
+- **Place it anywhere.** Nine anchors, pixel offsets, any monitor or all of
+  them, above or below full-screen windows.
+- **A GUI, a CLI and a daemon.** One background daemon owns the clock; the
+  settings window and the command line both talk to it, so you never get two
+  clocks. It starts at login through systemd or XDG autostart.
+- **Practically free to run.** No GPU, one thread, about 10 MB of memory, and
+  it sleeps until the next minute (or second, if you show seconds). Hidden,
+  it does nothing at all.
+
+## Quick start
+
+You need [Rust](https://rustup.rs). No system development packages are
+needed: everything talks to the display server in pure Rust and loads
+fontconfig at run time.
+
+```sh
+git clone https://github.com/break-everything-dev/horalux.git
+cd horalux
+cargo build --release
+
+./target/release/horalux start            # the clock appears in the top-right corner
+./target/release/horalux-gui              # open the settings window
+./target/release/horalux autostart enable # start it with every login
+```
+
+To put both programs on your `PATH`, use
+`cargo install --path crates/horalux` and `cargo install --path crates/horalux-gui`.
+
+A few more things to try:
+
+```sh
+horalux style list                         # see every style
+horalux style set nixie                    # warm orange tubes
+horalux position bottom-left --offset 16,16
+horalux time 12h --seconds
+horalux date long
+horalux face analog
+horalux mode interval --every 15m --for 8s # flash the time every quarter hour
+horalux flash                              # show it now (bind this to a key)
+horalux doctor                             # what Horalux sees on your desktop
+```
+
+## Documentation
+
+- [Settings window](docs/gui.md)
+- [Command line](docs/cli.md)
+- [Configuration reference](docs/configuration.md)
+- [Formats and patterns](docs/formats.md)
+- [Custom styles](docs/custom-styles.md)
+- [Starting at login](docs/autostart.md)
+- [Architecture](docs/dev/ARCHITECTURE.md) (for contributors)
+
+## Licence
+
+MIT. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md) for the fonts
+and palettes Horalux bundles or borrows from.

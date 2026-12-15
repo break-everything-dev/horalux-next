@@ -88,7 +88,7 @@ seconds).
 | `clock.timezone` | local \| <IANA zone> | `local` | Time zone, such as "Europe/Berlin". |
 | `clock.locale` | auto \| <locale> | `auto` | Language of month and day names, such as "de_DE". |
 | `clock.analog.size` | 32 .. 2048 | `140` | Analog dial diameter in logical pixels. |
-| `clock.analog.second_hand` | true \| false | `true` | Draw the second hand. |
+| `clock.analog.second_hand` | true \| false | `true` | Draw the second hand when clock.seconds is on. |
 | `clock.analog.numerals` | none \| quarters \| all \| roman | `quarters` | Numerals on the dial. |
 | `clock.analog.ticks` | none \| hours \| minutes | `hours` | Tick marks on the dial. |
 | `clock.binary.layout` | bcd \| binary | `bcd` | One column per decimal digit (bcd) or one row per unit (binary). |

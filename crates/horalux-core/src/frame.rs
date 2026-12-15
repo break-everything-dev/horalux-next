@@ -16,6 +16,9 @@ pub struct Frame {
     pixels: Vec<u32>,
     /// Where the compositor should blur what is behind the frame, if anywhere.
     blur_behind: Option<BlurRegion>,
+    /// Transparent margins reserved for shadows and glows around the visible
+    /// clock, `[top, right, bottom, left]` in physical px.
+    insets: [u32; 4],
 }
 
 /// A rounded rectangle (physical px, frame coordinates) behind which the
@@ -86,7 +89,7 @@ impl Frame {
     /// A fully transparent frame. Zero-sized frames are allowed (nothing to show).
     pub fn new(width: u32, height: u32, scale: Scale) -> Self {
         let len = width as usize * height as usize;
-        Self { width, height, scale, pixels: vec![0; len], blur_behind: None }
+        Self { width, height, scale, pixels: vec![0; len], blur_behind: None, insets: [0; 4] }
     }
 
     /// A frame from existing pixels; `None` if the length does not match.
@@ -97,6 +100,7 @@ impl Frame {
             scale,
             pixels,
             blur_behind: None,
+            insets: [0; 4],
         })
     }
 
@@ -130,6 +134,28 @@ impl Frame {
     /// Ask for (or stop asking for) a blur behind part of the frame.
     pub fn set_blur_behind(&mut self, region: Option<BlurRegion>) {
         self.blur_behind = region;
+    }
+
+    /// Transparent margins around the visible clock (its panel, or its
+    /// text and shapes when there is no panel) that exist only for shadows
+    /// and glows: `[top, right, bottom, left]` in physical px. The platform
+    /// layer places the frame so that `position.offset` measures to the
+    /// visible clock, not to these margins; shadows may then extend past the
+    /// screen edge, which is what users expect.
+    pub fn insets(&self) -> [u32; 4] {
+        self.insets
+    }
+
+    /// Set the effect margins (see [`Frame::insets`]).
+    pub fn set_insets(&mut self, insets: [u32; 4]) {
+        self.insets = insets;
+    }
+
+    /// The effect margins in logical px, rounded: `[top, right, bottom, left]`.
+    pub fn logical_insets(&self) -> [i32; 4] {
+        let s = self.scale.as_f64();
+        // Margins are small; the cast cannot overflow.
+        self.insets.map(|v| (f64::from(v) / s).round() as i32)
     }
 
     /// Whether the frame has no pixels.

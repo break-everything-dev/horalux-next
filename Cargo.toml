@@ -68,3 +68,7 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# The renderer's tests draw every style x face x scale; unoptimised they are slow.
+[profile.dev.package.horalux-render]
+opt-level = 1

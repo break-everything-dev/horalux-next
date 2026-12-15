@@ -38,7 +38,7 @@ pub const KEYS: &[KeyDoc] = &[
     k("clock.timezone", "local | <IANA zone>", "Time zone, such as \"Europe/Berlin\"."),
     k("clock.locale", "auto | <locale>", "Language of month and day names, such as \"de_DE\"."),
     k("clock.analog.size", "32 .. 2048", "Analog dial diameter in logical pixels."),
-    k("clock.analog.second_hand", "true | false", "Draw the second hand."),
+    k("clock.analog.second_hand", "true | false", "Draw the second hand when clock.seconds is on."),
     k("clock.analog.numerals", "none | quarters | all | roman", "Numerals on the dial."),
     k("clock.analog.ticks", "none | hours | minutes", "Tick marks on the dial."),
     k(
