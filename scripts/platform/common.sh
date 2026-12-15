@@ -1,0 +1,88 @@
+# Shared helpers for scripts/verify-*.sh (sourced, not run).
+#
+# Conventions: every script starts its own servers on display numbers
+# :50-:69 and Wayland sockets named wayland-hx-plat-*, keeps artifacts in
+# $OUT, prints PASS/FAIL/SKIP lines, and kills everything it started (newest
+# first) on exit.
+
+HX_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+EX=${EXAMPLES:-${CARGO_TARGET_DIR:-$HX_ROOT/target}/debug/examples}
+PIDS=()
+PASS=0
+FAIL=0
+SKIP=0
+BG=${BG:-204060}
+
+cleanup() {
+    local i
+    for ((i = ${#PIDS[@]} - 1; i >= 0; i--)); do kill "${PIDS[i]}" 2>/dev/null; done
+    sleep 0.5
+    for p in "${PIDS[@]}"; do kill -9 "$p" 2>/dev/null; done
+    return 0
+}
+trap cleanup EXIT
+
+ok() { echo "PASS  $*"; PASS=$((PASS + 1)); }
+ko() { echo "FAIL  $*"; FAIL=$((FAIL + 1)); }
+skip() { echo "SKIP  $*"; SKIP=$((SKIP + 1)); }
+check() { local name=$1; shift; if "$@"; then ok "$name"; else ko "$name"; fi; }
+expect() { if [ "$2" = "$3" ]; then ok "$1 (got $2)"; else ko "$1 (expected $3, got $2)"; fi; }
+bg() { "$@" & PIDS+=($!); }
+summary() { echo "== $1: $PASS passed, $FAIL failed, $SKIP skipped (artifacts in $OUT)"; [ "$FAIL" -eq 0 ]; }
+
+wait_for() { # file pattern seconds
+    local i
+    for i in $(seq 1 $(($3 * 10))); do grep -q -- "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done
+    return 1
+}
+
+# Pixel colour of a PNG as lowercase rrggbb.
+pixel() { convert "$1" -format "%[hex:p{$2,$3}]" info: 2>/dev/null | cut -c1-6 | tr 'A-F' 'a-f'; }
+
+# Whether colour $1 (rrggbb) is within $3 (default 4) of colour $2 per channel.
+near() {
+    local a=$1 b=$2 t=${3:-4} i
+    [ ${#a} -eq 6 ] || return 1
+    for i in 0 2 4; do
+        local d=$((16#${a:i:2} - 16#${b:i:2}))
+        [ ${d#-} -le "$t" ] || return 1
+    done
+}
+not_near() { ! near "$@"; }
+
+# Bounding box "WxH+X+Y" of the pixels of colour $2 (exact) in $1.
+bbox() {
+    convert "$1" -fill '#ff00ff' -opaque "#$2" -fill black +opaque '#ff00ff' -fill white -opaque '#ff00ff' \
+        -format '%@' info: 2>/dev/null
+}
+
+# Expected top-left of a W x H frame anchored with offset (OX, OY) on a
+# SW x SH screen: "X Y".
+expected_pos() { # anchor ox oy w h sw sh
+    local a=$1 ox=$2 oy=$3 w=$4 h=$5 sw=$6 sh=$7 x y
+    case $a in
+        top-left | left | bottom-left) x=$ox ;;
+        top-right | right | bottom-right) x=$((sw - w - ox)) ;;
+        *) x=$(((sw - w) / 2 + ox)) ;;
+    esac
+    case $a in
+        top-left | top | top-right) y=$oy ;;
+        bottom-left | bottom | bottom-right) y=$((sh - h - oy)) ;;
+        *) y=$(((sh - h) / 2 + oy)) ;;
+    esac
+    echo "$x $y"
+}
+
+ANCHORS="top-left top top-right left center right bottom-left bottom bottom-right"
+
+# Blend of premultiplied white at 40 % (0x66) over colour $1: what the demo's
+# translucent fill looks like when composited.
+blend40() {
+    local c=$1 out="" i
+    for i in 0 2 4; do out+=$(printf '%02x' $(((16#${c:i:2} * 153 + 127) / 255 + 102))); done
+    echo "$out"
+}
+
+# CPU ticks (utime + stime) and RSS (KiB) of a process.
+cpu_ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }
+rss_kib() { awk '/^VmRSS/ {print $2}' "/proc/$1/status"; }

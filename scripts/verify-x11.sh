@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# Verify the X11 backend on a virtual X server (Xvfb) with a window manager:
+# placement of all 9 anchors, transparency (or the shaped fallback without a
+# compositor), window properties, empty input shape, click-through with
+# injected clicks (xdotool) reaching a logging window underneath, event-driven
+# restacking above newly raised windows, workspaces, over_fullscreen on and
+# off, compositor stop/start, opacity, resizing and hide/show.
+#
+# Usage: scripts/verify-x11.sh [openbox|kwin|mutter|xfwm4|i3|none] [display-number 50-69]
+#   openbox, i3 and none run picom (xrender) as the compositing manager;
+#   xfwm4 and mutter use their own; KWin's compositor cannot start without
+#   a GPU in a container, so KWin runs uncomposited (shaped fallback).
+# Needs: Xvfb, xdotool, xprop, xwininfo, wmctrl, ImageMagick, picom, the WM.
+# Build first: cargo build -p horalux-platform --examples
+set -u
+WM=${1:-openbox}
+DNUM=${2:-51}
+. "$(dirname "$0")/platform/common.sh"
+OUT=${OUT:-$(mktemp -d /tmp/hx-plat-x11-$WM-XXXX)}
+mkdir -p "$OUT"
+export DISPLAY=:$DNUM
+unset WAYLAND_DISPLAY
+SW=1280 SH=720
+
+echo "== X11 verification: WM=$WM DISPLAY=$DISPLAY out=$OUT"
+[ -e "/tmp/.X$DNUM-lock" ] && { echo "display :$DNUM is taken"; exit 2; }
+bg Xvfb ":$DNUM" -screen 0 ${SW}x${SH}x24 +extension COMPOSITE -nolisten tcp 2>"$OUT/xvfb.log"
+for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+"$EX/x11_probe" root-bg $BG
+
+COMPOSITOR=""
+start_picom() { picom --backend xrender --no-fading-openclose >>"$OUT/picom.log" 2>&1 & COMPOSITOR=$!; PIDS+=($!); }
+case $WM in
+    openbox) bg openbox --sm-disable; sleep 1; start_picom ;;
+    kwin) bg dbus-run-session -- env QT_QPA_PLATFORM=xcb kwin_x11 --replace ;;
+    mutter) bg dbus-run-session -- mutter --x11 --replace --sm-disable ;;
+    xfwm4) bg xfwm4 --compositor=on --sm-client-disable ;;
+    i3)
+        printf '# i3 config file (v4)\nfont pango:monospace 8\nfor_window [class="click-logger"] floating enable\nfor_window [class="logger-b"] floating enable\n' >"$OUT/i3.conf"
+        bg i3 -c "$OUT/i3.conf"; sleep 1; start_picom ;;
+    none) start_picom ;;
+    *) echo "unknown WM $WM"; exit 2 ;;
+esac >"$OUT/wm.log" 2>&1
+for _ in $(seq 1 60); do
+    "$EX/overlay_demo" --env >"$OUT/env.txt" 2>/dev/null
+    if [ "$WM" = none ] || grep -q 'X11 WM: *[^ -]' "$OUT/env.txt"; then
+        case $WM in kwin) break ;; *) grep -q 'X11 compositing: *yes' "$OUT/env.txt" && break ;; esac
+    fi
+    sleep 0.5
+done
+sleep 1
+sed 's/^/   /' "$OUT/env.txt"
+COMPOSITED=no
+grep -q 'X11 compositing: *yes' "$OUT/env.txt" && COMPOSITED=yes
+check "detect: x11 backend, input shapes, ARGB visual" bash -c \
+    "grep -q 'backend: *x11' '$OUT/env.txt' && grep -q 'X11 input shape: *yes' '$OUT/env.txt' && grep -q 'X11 ARGB visual: *yes' '$OUT/env.txt'"
+[ "$WM" != none ] && check "detect: window manager named" grep -q 'X11 WM: *[^ -]' "$OUT/env.txt"
+echo "   compositing: $COMPOSITED"
+
+demo() { # log args... ; sets DEMO
+    RUST_LOG=${RUST_LOG:-info,horalux_platform=debug} "$EX/overlay_demo" "${@:2}" >"$OUT/$1.log" 2>"$OUT/$1.err" &
+    DEMO=$!; PIDS+=($DEMO)
+    wait_for "$OUT/$1.log" "EVENT ready" 10
+}
+stop_demo() { kill "$DEMO" 2>/dev/null; wait "$DEMO" 2>/dev/null; sleep 0.3; }
+shot() { import -window root "$OUT/$1.png" 2>/dev/null; }
+overlay_ids() { "$EX/x11_probe" overlay; }
+clicks() { grep -c '^CLICK' "$1" 2>/dev/null || true; }
+
+# Translucent fill: blended when composited, cut away (background) when shaped.
+check_fill() { # png x y underlying-colour label
+    local want how got
+    if [ "$COMPOSITED" = yes ]; then want=$(blend40 "$4") how=blended; else want=$4 how="cut away (shaped)"; fi
+    got=$(pixel "$1" "$2" "$3")
+    check "$5: translucent fill is $how ($got ~ $want)" near "$got" "$want" 4
+}
+
+# ------------------------------------------------------------ placement
+W=240 H=80
+for a in $ANCHORS; do
+    demo "anchor-$a" --anchor "$a" --offset 30,20 --seconds 3 || { ko "$a: overlay did not start"; continue; }
+    sleep 0.8
+    shot "anchor-$a"
+    read -r x y <<<"$(expected_pos "$a" 30 20 $W $H $SW $SH)"
+    expect "anchor $a +30+20: frame rectangle" "$(bbox "$OUT/anchor-$a.png" 00c000)" "${W}x${H}+$x+$y"
+    if [ "$a" = center ]; then
+        check "center: red block opaque" near "$(pixel "$OUT/anchor-$a.png" $((x + 120)) $((y + 40)))" e01010 2
+        check "center: hole shows the background" near "$(pixel "$OUT/anchor-$a.png" $((x + 20)) $((y + 40)))" $BG 2
+        check_fill "$OUT/anchor-$a.png" $((x + 200)) $((y + 15)) $BG "center"
+        check "no shadow around the overlay" near "$(pixel "$OUT/anchor-$a.png" $((x - 4)) $((y + 40)))" $BG 2
+    fi
+    stop_demo
+done
+
+# ------------------------------------------- properties, stacking, clicks
+bg "$EX/x11_click_logger" 300 180 680 360 336699 >"$OUT/logger-a.log"
+wait_for "$OUT/logger-a.log" MAPPED 5
+sleep 0.8
+demo main --anchor center --offset 0,0 --size 400x200 --seconds 120 || ko "overlay did not start"
+sleep 1
+WID=$(overlay_ids | head -1)
+echo "   overlay window: $WID"
+xwininfo -id "$WID" >"$OUT/xwininfo.txt" 2>&1
+xprop -id "$WID" >"$OUT/xprop.txt" 2>&1
+check "override-redirect, depth 32" bash -c \
+    "grep -q 'Override Redirect State: yes' '$OUT/xwininfo.txt' && grep -q 'Depth: 32' '$OUT/xwininfo.txt'"
+check "empty input shape (click-through)" bash -c "'$EX/x11_probe' shape $WID | grep -q '^input=0 '"
+check "_NET_WM_STATE above, sticky, skip taskbar/pager/switcher" bash -c \
+    "grep -q '_NET_WM_STATE(ATOM) = _NET_WM_STATE_ABOVE, _NET_WM_STATE_STICKY, _NET_WM_STATE_SKIP_TASKBAR, _NET_WM_STATE_SKIP_PAGER, _KDE_NET_WM_STATE_SKIP_SWITCHER' '$OUT/xprop.txt'"
+check "WM_HINTS input = False, _COMPTON_SHADOW = 0, OSD window type" bash -c \
+    "grep -q 'input focus: False' '$OUT/xprop.txt' && grep -q '_COMPTON_SHADOW(CARDINAL) = 0' '$OUT/xprop.txt' && grep -q '_KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY' '$OUT/xprop.txt'"
+# Overlay 400x200 centred: x 440..839, y 260..459; red block at 640,360.
+shot main-a
+check "overlay above the existing window (red block visible)" near "$(pixel "$OUT/main-a.png" 640 360)" e01010 2
+check_fill "$OUT/main-a.png" 800 300 336699 "over a window"
+
+# A new window mapped on top of the overlay: we must come back on top.
+bg "$EX/x11_click_logger" 380 220 520 280 996633 logger-b >"$OUT/logger-b.log"
+wait_for "$OUT/logger-b.log" MAPPED 5
+sleep 1.2
+shot main-b
+check "restacked above a newly mapped window" near "$(pixel "$OUT/main-b.png" 640 360)" e01010 2
+# Click-through: points on the red block, the border, the fill and the hole.
+b=$(clicks "$OUT/logger-b.log")
+for p in "640 360" "441 300" "800 300" "460 360"; do xdotool mousemove $p click 1; sleep 0.3; done
+sleep 0.5
+a=$(clicks "$OUT/logger-b.log")
+expect "click-through: clicks on the overlay reach the window underneath" $((a - b)) 4
+# Control: logger-b (an ordinary window) does block clicks to logger-a.
+ba=$(clicks "$OUT/logger-a.log"); bb=$(clicks "$OUT/logger-b.log")
+xdotool mousemove 870 470 click 1; sleep 0.5
+expect "control: an ordinary window above takes the click (window above / below)" \
+    "$(($(clicks "$OUT/logger-b.log") - bb))/$(($(clicks "$OUT/logger-a.log") - ba))" 1/0
+
+xdotool search --name '^click-logger$' windowactivate --sync 2>/dev/null || wmctrl -a click-logger 2>/dev/null
+xdotool search --name '^click-logger$' windowraise 2>/dev/null
+sleep 1.2
+shot main-c
+check "still on top after raising the other window" near "$(pixel "$OUT/main-c.png" 640 360)" e01010 2
+"$EX/x11_probe" stack >"$OUT/stack.txt"
+check "overlay is the topmost viewable window" bash -c "grep 'viewable=yes' '$OUT/stack.txt' | head -1 | grep -q 'Horalux clock'"
+echo "   restacks so far: $(grep -c 'restack ' "$OUT/main.err")"
+
+# Workspaces: override-redirect windows are on every workspace.
+if [ "$(wmctrl -d 2>/dev/null | wc -l)" -gt 1 ]; then
+    wmctrl -s 1; sleep 1
+    shot workspace
+    check "visible on another workspace" near "$(pixel "$OUT/workspace.png" 640 360)" e01010 2
+    wmctrl -s 0; sleep 0.5
+else
+    skip "workspace switch (single workspace)"
+fi
+
+# ------------------------------------------------------- over_fullscreen
+wmctrl -r logger-b -b add,fullscreen 2>/dev/null; sleep 1.5
+shot fs-over
+if xwininfo -name logger-b 2>/dev/null | grep -q "Width: $SW"; then
+    check "over_fullscreen = true: above a full-screen window" near "$(pixel "$OUT/fs-over.png" 640 360)" e01010 2
+    stop_demo
+    demo under --anchor center --offset 0,0 --size 400x200 --seconds 60 --over-fullscreen false || ko "overlay did not start"
+    sleep 1.5
+    shot fs-under
+    check "over_fullscreen = false: hidden under the full-screen window" near "$(pixel "$OUT/fs-under.png" 640 360)" 996633 2
+    check "  ... restacked directly below it (logged)" grep -q 'restack .*Below' "$OUT/under.err"
+    wmctrl -r logger-b -b remove,fullscreen; sleep 1.5
+    shot fs-left
+    check "over_fullscreen = false: back on top when it leaves full-screen" near "$(pixel "$OUT/fs-left.png" 640 360)" e01010 2
+else
+    skip "over_fullscreen (the WM did not make the window full-screen)"
+fi
+stop_demo
+
+# ------------------------------------------------- compositor stop/start
+if [ -n "$COMPOSITOR" ]; then
+    demo comp --anchor center --offset 0,0 --size 400x200 --seconds 60 || ko "overlay did not start"
+    sleep 0.5
+    kill "$COMPOSITOR"; sleep 1.5
+    shot comp-off
+    check "compositor stopped: event delivered" grep -q 'EVENT compositing active=false' "$OUT/comp.log"
+    check "  ... shaped fallback: fill cut away" near "$(pixel "$OUT/comp-off.png" 800 300)" 996633 2
+    check "  ... shaped fallback: red block opaque" near "$(pixel "$OUT/comp-off.png" 640 360)" e01010 2
+    check "  ... no input region came back" bash -c "'$EX/x11_probe' shape \$('$EX/x11_probe' overlay | head -1) | grep -q '^input=0 '"
+    b=$(clicks "$OUT/logger-b.log"); xdotool mousemove 640 360 click 1; sleep 0.5
+    expect "  ... still click-through when shaped" $(($(clicks "$OUT/logger-b.log") - b)) 1
+    start_picom; sleep 2
+    shot comp-on
+    check "compositor started: event delivered" grep -q 'EVENT compositing active=true' "$OUT/comp.log"
+    check "  ... translucent again" near "$(pixel "$OUT/comp-on.png" 800 300)" "$(blend40 996633)" 4
+    stop_demo
+else
+    skip "compositor stop/start (no separate compositing manager)"
+fi
+
+# ---------------------------------------------- opacity, resize, hide/show
+demo opacity --anchor center --offset 0,0 --size 400x200 --seconds 30 --opacity 0.5 || ko "overlay did not start"
+sleep 0.8
+shot opacity
+if [ "$COMPOSITED" = yes ]; then
+    # 50 % of e01010 over 996633 (premultiplied blend).
+    check "opacity 0.5 halves the red block" near "$(pixel "$OUT/opacity.png" 640 360)" bd3b22 6
+else
+    check "opacity 0.5 without compositor: shown (all-or-nothing)" near "$(pixel "$OUT/opacity.png" 640 360)" e01010 2
+fi
+stop_demo
+demo grow --anchor top-right --offset 30,20 --tick --grow --seconds 30 || ko "overlay did not start"
+sleep 1.6
+shot grow
+read -r x y <<<"$(expected_pos top-right 30 20 320 80 $SW $SH)"
+expect "resized frame (320 wide) re-anchored top-right" "$(bbox "$OUT/grow.png" 00c000)" "320x80+$x+$y"
+sleep 1
+shot grow2
+read -r x y <<<"$(expected_pos top-right 30 20 240 80 $SW $SH)"
+expect "  ... and back to 240 wide" "$(bbox "$OUT/grow2.png" 00c000)" "240x80+$x+$y"
+stop_demo
+demo hide --anchor center --offset 0,0 --hide-after 1 --seconds 30 || ko "overlay did not start"
+sleep 1.6
+check "hide destroys the window" bash -c "[ -z \"\$('$EX/x11_probe' overlay)\" ]"
+sleep 2.2
+check "present after hide shows it again" bash -c "[ -n \"\$('$EX/x11_probe' overlay)\" ]"
+stop_demo
+
+summary "X11 $WM"
