@@ -18,6 +18,7 @@
 pub mod color;
 pub mod config;
 pub mod duration;
+pub mod format;
 pub mod frame;
 pub mod ipc;
 pub mod output;

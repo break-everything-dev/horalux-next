@@ -13,6 +13,8 @@ publish = false
 chrono.workspace = true
 chrono-tz.workspace = true
 directories.workspace = true
+# The local zone's IANA name, for `%Z` abbreviations (already used by chrono). MIT OR Apache-2.0.
+iana-time-zone = "0.1"
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
