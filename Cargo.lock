@@ -1610,11 +1610,16 @@ dependencies = [
  "fontique",
  "horalux-core",
  "horalux-render",
+ "raw-window-handle",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "toml",
  "tracing",
  "tracing-subscriber",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

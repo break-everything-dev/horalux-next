@@ -46,7 +46,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(10);
 const STATUS_POLL: Duration = Duration::from_secs(2);
 
 /// Start-up options from the command line.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct Options {
     /// Page to open.
     pub page: Option<Page>,
@@ -58,6 +58,8 @@ pub struct Options {
     pub no_start: bool,
     /// The window's saved preferences.
     pub prefs: GuiPrefs,
+    /// The single-instance claim, when this is the only window.
+    pub primary: Option<crate::instance::Primary>,
 }
 
 /// What the daemon told us (besides the configuration).
@@ -128,6 +130,7 @@ pub struct HoraluxApp {
     pub(crate) closing: Closing,
     pub(crate) saved_at: Option<Instant>,
     window_size: Option<[f32; 2]>,
+    primary: Option<crate::instance::Primary>,
     was_focused: bool,
     last_status_poll: Instant,
 }
@@ -190,9 +193,16 @@ impl HoraluxApp {
             closing: Closing::No,
             saved_at: None,
             window_size: None,
+            primary: options.primary,
             was_focused: true,
             last_status_poll: Instant::now(),
         };
+        if let Some(p) = &app.primary
+            && let Ok(mut waker) = p.waker.lock()
+        {
+            let repaint = ctx.clone();
+            *waker = Some(Box::new(move || repaint.request_repaint()));
+        }
         app.detect_look(&ctx);
         app.apply_theme(&ctx);
         Ok(app)
@@ -560,7 +570,12 @@ impl HoraluxApp {
 }
 
 impl eframe::App for HoraluxApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Launched again: come to the front.
+        let activation = self.primary.as_ref().and_then(|p| p.activations.try_iter().last());
+        if let Some(a) = activation {
+            crate::activate::bring_forward(ctx, frame, a.token.as_deref());
+        }
         self.drain_messages(ctx);
         self.renders.poll();
         self.apply_theme(ctx);

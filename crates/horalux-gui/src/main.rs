@@ -15,9 +15,11 @@
 //! * [`theme`], [`widgets`], [`paint`], [`pickers`], [`stage`], [`shell`]:
 //!   the look and the building blocks.
 
+mod activate;
 mod app;
 mod desktop;
 mod format_help;
+mod instance;
 mod pages;
 mod paint;
 mod pickers;
@@ -80,11 +82,32 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
+    // One window per user: a second launch brings the first one forward.
+    let socket = cli.socket.clone().unwrap_or_else(horalux_core::paths::socket_path);
+    let primary = match instance::claim(&socket) {
+        Ok(instance::Claim::Primary(p)) => Some(p),
+        Ok(instance::Claim::Forwarded) => {
+            tracing::info!("Horalux settings are already open; brought them forward");
+            return Ok(());
+        }
+        Err(e) => {
+            // Without the lock (an unwritable runtime directory) the window
+            // still opens; it just cannot tell another one to come forward.
+            tracing::warn!("cannot check for another settings window: {e}");
+            None
+        }
+    };
     let prefs = system::GuiPrefs::load(&system::GuiPrefs::path());
     let size = prefs.window.unwrap_or(app::DEFAULT_SIZE);
     let size = [size[0].max(app::MIN_SIZE[0]), size[1].max(app::MIN_SIZE[1])];
-    let options =
-        Options { page: cli.page, appearance: cli.theme, socket: cli.socket, no_start: cli.no_start, prefs };
+    let options = Options {
+        page: cli.page,
+        appearance: cli.theme,
+        socket: cli.socket,
+        no_start: cli.no_start,
+        prefs,
+        primary,
+    };
 
     let viewport = egui::ViewportBuilder::default()
         .with_title("Horalux")

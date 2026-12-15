@@ -196,6 +196,11 @@ horalux-gui [--page PAGE] [--theme system|light|dark] [--socket PATH] [--no-star
 `HORALUX_SOCKET`) talks to a daemon on another socket; `--no-start` does not
 start the daemon when it is not running (the window opens offline).
 
+There is only ever one settings window: launching `horalux-gui` again
+brings the open one to the front (on Wayland with the activation token your
+launcher passes, as KDE's menu and KRunner do; without one the window asks
+for attention instead) and exits.
+
 The window remembers its size, the last page and the preview backdrop in
 `~/.local/state/horalux/gui.toml`. It finds the `horalux` command next to
 itself, then in `PATH` (`HORALUX_BIN` overrides both).
