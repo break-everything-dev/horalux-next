@@ -1,5 +1,5 @@
 name = "Classic OSD"
-description = "The original xosd look: bright green, a hard 2 px shadow, no panel"
+description = "The original xosd look: bright green, a hard 2 px shadow and a thin black outline, no panel"
 tags = ["classic", "retro", "no-panel"]
 
 [font]
@@ -14,6 +14,12 @@ fill = "#00ff00"
 scale = 0.5
 opacity = 1.0
 
+# xosd's two effects, as osd_cat --shadow=2 --outline=1 draws them.
+# (0.75 until the renderer counts the outline in the clock's insets; then 1.)
+[outline]
+width = 0.75
+color = "#000000"
+
 [[shadow]]
 offset = [2, 2]
 blur = 0
@@ -24,8 +30,8 @@ hands = "line"
 
 [binary]
 shape = "square"
-off = "#00ff0033"
+off = "#00ff0040"
 gap = 0.3
 
 [word]
-dim = "#00ff0033"
+dim = "#00ff0040"

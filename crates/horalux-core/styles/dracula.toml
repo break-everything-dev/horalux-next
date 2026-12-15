@@ -30,7 +30,7 @@ color = "#0000004d"
 
 [analog]
 second_hand = "#50fa7b"
-ticks = "#6272a4"
+ticks = "#bd93f9"
 hour_hand = "#f8f8f2"
 minute_hand = "#f8f8f2"
 

@@ -1,0 +1,37 @@
+name = "High Contrast"
+description = "Heavy white type on solid black with a yellow accent: the most legible style"
+tags = ["accessibility", "high-contrast", "dark", "panel"]
+
+[font]
+# Atkinson Hyperlegible was designed for low-vision readers; used when installed.
+family = "Atkinson Hyperlegible,Inter,Noto Sans,DejaVu Sans,sans-serif"
+weight = 800
+
+[text]
+size = 44
+fill = "#ffffff"
+
+[secondary]
+scale = 0.46
+fill = "#ffe500"
+weight = 700
+opacity = 1.0
+letter_spacing = 0.02
+
+[panel]
+fill = "#000000"
+radius = 8
+padding = [18, 10]
+border = { width = 2, color = "#ffffff" }
+
+[analog]
+ticks = "#ffffff"
+second_hand = "#ffe500"
+
+[binary]
+off = "#ffffff40"
+shape = "rounded"
+gap = 0.3
+
+[word]
+dim = "#ffffff40"

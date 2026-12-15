@@ -1,0 +1,25 @@
+# Design tooling for the built-in styles: renders every style on every face
+# (plus "probe" frames that show where the ink is) for the legibility check,
+# the style gallery and the README hero. Not part of the workspace on
+# purpose: it is a developer tool, built on demand by tools/*.sh.
+[package]
+name = "style-lab"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dependencies]
+horalux-core = { path = "../../crates/horalux-core" }
+horalux-render = { path = "../../crates/horalux-render" }
+chrono = { version = "0.4.42", default-features = false, features = ["clock", "std", "serde", "unstable-locales"] }
+serde_json = "1"
+toml = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 4
+lto = "thin"
+strip = "debuginfo"

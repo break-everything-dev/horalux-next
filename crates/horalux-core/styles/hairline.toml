@@ -13,28 +13,38 @@ letter_spacing = -0.02
 
 [secondary]
 scale = 0.26
-weight = 400
+weight = 500
 letter_spacing = 0.3
 transform = "upper"
-opacity = 0.92
+opacity = 0.95
+
+# Thin strokes need a close, dense halo to survive bright wallpapers.
+[outline]
+width = 0.6
+color = "#000000a6"
 
 [[shadow]]
 offset = [0, 1]
 blur = 1.5
-color = "#000000c7"
+color = "#000000b3"
 
 [[shadow]]
 offset = [0, 3]
 blur = 18
 color = "#00000059"
 
+[glow]
+radius = 3
+color = "#000000a6"
+strength = 2.5
+
 [analog]
 hands = "line"
 second_hand = "#ffffff"
 
 [binary]
-off = "#ffffff33"
-gap = 0.6
+off = "#9a9a9a5c"
+gap = 0.5
 
 [word]
-dim = "#ffffff33"
+dim = "#9a9a9a52"

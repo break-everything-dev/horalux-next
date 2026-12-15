@@ -13,7 +13,7 @@ letter_spacing = -0.01
 
 [secondary]
 scale = 0.4
-fill = "#6e7781"
+fill = "#57606a"
 weight = 500
 opacity = 1.0
 letter_spacing = 0.02

@@ -20,7 +20,7 @@ opacity = 1.0
 letter_spacing = 0.18
 
 [outline]
-width = 1.5
+width = 2
 color = "#16120c"
 
 [[shadow]]

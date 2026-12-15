@@ -1,0 +1,46 @@
+name = "Frost"
+description = "Frosted light glass with crisp dark type, for light themes"
+tags = ["modern", "light", "panel", "glass"]
+
+[font]
+family = "Inter,Noto Sans,Cantarell,sans-serif"
+weight = 600
+
+[text]
+size = 40
+fill = "#15171c"
+letter_spacing = -0.01
+
+[secondary]
+scale = 0.4
+fill = "#454a55"
+weight = 500
+opacity = 1.0
+letter_spacing = 0.02
+
+[panel]
+fill = { linear = ["#ffffffdb", "#eef1f6cf"], angle = 180 }
+radius = 16
+padding = [20, 12]
+border = { width = 1, color = "#ffffffb3" }
+blur_behind = true
+
+[[panel.shadow]]
+offset = [0, 1]
+blur = 2
+color = "#00000024"
+
+[[panel.shadow]]
+offset = [0, 6]
+blur = 22
+color = "#00000038"
+
+[analog]
+second_hand = "#f2463a"
+ticks = "#15171c"
+
+[binary]
+off = "#15171c21"
+
+[word]
+dim = "#15171c1f"

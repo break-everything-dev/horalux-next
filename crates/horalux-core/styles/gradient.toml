@@ -19,6 +19,11 @@ opacity = 0.95
 letter_spacing = 0.06
 transform = "upper"
 
+# A deep plum contour and halo frame the gradient on any wallpaper.
+[outline]
+width = 1
+color = "#2a0a14cc"
+
 [[shadow]]
 offset = [0, 2]
 blur = 3
@@ -29,14 +34,19 @@ offset = [0, 4]
 blur = 16
 color = "#2a0a1466"
 
+[glow]
+radius = 4
+color = "#2a0a14a6"
+strength = 2
+
 [analog]
 dial = { radial = ["#2a0f1ccc", "#1a0812e6"] }
 second_hand = "#ffd36e"
 ticks = "#ffb38a"
 
 [binary]
-off = "#ffffff33"
+off = "#ff7a5952"
 shape = "rounded"
 
 [word]
-dim = "#ffffff38"
+dim = "#ff7a594d"

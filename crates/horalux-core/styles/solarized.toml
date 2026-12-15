@@ -15,7 +15,7 @@ fill = "#586e75"
 scale = 0.42
 fill = "#268bd2"
 opacity = 1.0
-weight = 500
+weight = 600
 
 [panel]
 fill = "#fdf6e3f5"
@@ -30,7 +30,7 @@ color = "#002b3640"
 
 [analog]
 second_hand = "#dc322f"
-ticks = "#93a1a1"
+ticks = "#657b83"
 
 [binary]
 on = "#2aa198"

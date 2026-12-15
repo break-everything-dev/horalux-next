@@ -1,21 +1,27 @@
 # Display order of the built-in styles (styles not listed follow alphabetically).
-# Modern first, then classics, then theme palettes.
+# The default first, then the most broadly useful modern styles, then the
+# expressive ones, then the classics, then the theme palettes.
 glass
 minimal
 pill
+frost
 breeze
 paper
-material
-neon
-gradient
 outline
-poster
-hairline
-ink
+contrast
+material
 mono
+neon
+synthwave
+gradient
+serif
+hairline
+poster
+ink
 classic
 terminal
 lcd
+led
 vfd
 nixie
 amber

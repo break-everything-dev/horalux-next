@@ -1,6 +1,6 @@
 name = "Glass"
 description = "Frosted dark glass with crisp white type; the default"
-tags = ["modern", "dark", "panel", "default"]
+tags = ["modern", "dark", "panel", "glass", "default"]
 
 [font]
 family = "Inter,Noto Sans,Cantarell,sans-serif"
@@ -14,7 +14,7 @@ letter_spacing = -0.01
 [secondary]
 scale = 0.4
 weight = 500
-opacity = 0.78
+opacity = 0.8
 letter_spacing = 0.02
 
 [[shadow]]
@@ -23,7 +23,7 @@ blur = 3
 color = "#00000059"
 
 [panel]
-fill = { linear = ["#2a2d3ad6", "#16171fc7"], angle = 180 }
+fill = { linear = ["#2a2d3ae0", "#16171fd4"], angle = 180 }
 radius = 16
 padding = [20, 12]
 border = { width = 1, color = "#ffffff2e" }

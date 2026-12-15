@@ -1,5 +1,5 @@
 name = "Minimal"
-description = "Light white type on nothing but a soft shadow"
+description = "Light white type with a soft halo that keeps it readable on bright wallpapers"
 tags = ["modern", "no-panel", "light-weight"]
 
 [font]
@@ -14,24 +14,36 @@ letter_spacing = -0.015
 [secondary]
 scale = 0.36
 weight = 500
-opacity = 0.9
+opacity = 0.92
 letter_spacing = 0.04
+
+# A barely-there contour and a tight dark halo: unseen on dark wallpapers,
+# enough to lift white type off white windows and bright skies.
+[outline]
+width = 0.8
+color = "#0000008c"
 
 [[shadow]]
 offset = [0, 1]
-blur = 2.5
-color = "#000000b8"
+blur = 3
+color = "#00000080"
 
 [[shadow]]
 offset = [0, 3]
-blur = 16
-color = "#00000073"
+blur = 18
+color = "#00000059"
+
+[glow]
+radius = 4
+color = "#00000099"
+strength = 2.5
 
 [analog]
 second_hand = "#ff5f57"
 
+# Unlit dots and letters in a neutral grey show on light and dark wallpapers alike.
 [binary]
-off = "#ffffff40"
+off = "#9a9a9a5c"
 
 [word]
-dim = "#ffffff38"
+dim = "#9a9a9a52"

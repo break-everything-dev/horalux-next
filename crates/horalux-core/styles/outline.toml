@@ -28,7 +28,7 @@ color = "#00000066"
 second_hand = "#ff3b30"
 
 [binary]
-off = "#ffffff38"
+off = "#8a8a8a66"
 
 [word]
-dim = "#ffffff40"
+dim = "#8a8a8a59"

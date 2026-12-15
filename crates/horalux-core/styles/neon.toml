@@ -24,7 +24,7 @@ color = "#00d9ffcc"
 strength = 1.5
 
 [panel]
-fill = "#090b1ad9"
+fill = "#090b1aeb"
 radius = 14
 padding = [20, 12]
 border = { width = 1, color = "#00d9ff40" }

@@ -1,0 +1,45 @@
+name = "Red LED"
+description = "Red seven-segment LEDs behind a smoked window, like a bedside clock radio"
+tags = ["classic", "retro", "segment", "glow", "dark", "panel"]
+
+[font]
+family = "builtin:segment"
+weight = 600
+
+[text]
+size = 46
+fill = "#ff3b24"
+letter_spacing = 0.06
+ghost = "#ff3b2414"     # unlit segments, barely there
+
+[secondary]
+scale = 0.4
+opacity = 0.85
+transform = "lower"     # "dEc", as seven segments spell it
+
+[glow]
+radius = 9
+color = "#ff1e0a99"
+strength = 1.4
+
+[panel]
+fill = { linear = ["#190605f2", "#0b0202f7"], angle = 180 }
+radius = 8
+padding = [18, 12]
+border = { width = 1, color = "#ff3b2429" }
+
+[[panel.shadow]]
+offset = [0, 3]
+blur = 12
+color = "#00000066"
+
+[analog]
+hands = "line"
+second_hand = "#ffb0a3"
+
+[binary]
+off = "#ff3b2424"
+gap = 0.4
+
+[word]
+dim = "#ff3b241f"

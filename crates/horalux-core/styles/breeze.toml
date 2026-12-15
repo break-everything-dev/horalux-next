@@ -14,6 +14,7 @@ fill = "#fcfcfc"
 [secondary]
 scale = 0.42
 fill = "#3daee9"
+weight = 600
 opacity = 1.0
 
 [panel]

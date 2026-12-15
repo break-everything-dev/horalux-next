@@ -1,0 +1,56 @@
+name = "Synthwave"
+description = "Chrome-sunset italics with a hot pink glow and a cyan date, straight out of the eighties"
+tags = ["modern", "retro", "glow", "gradient", "dark", "panel"]
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 900
+italic = true
+
+[text]
+size = 44
+fill = { linear = ["#fff5a5", "#ffa24c", "#ff3d9a"], angle = 180 }
+letter_spacing = 0.01
+
+[secondary]
+scale = 0.34
+fill = "#45e6ff"
+weight = 700
+letter_spacing = 0.26
+transform = "upper"
+opacity = 1.0
+
+[glow]
+radius = 12
+color = "#ff2d95a6"
+strength = 1.2
+
+[panel]
+fill = { linear = ["#1c0b3cf2", "#2b0c47f2", "#14062cf5"], angle = 180 }
+radius = 6
+padding = [20, 12]
+border = { width = 1.5, color = "#ff3d9a8c" }
+
+[[panel.shadow]]
+offset = [0, 0]
+blur = 16
+color = "#ff2d954d"
+
+[[panel.shadow]]
+offset = [0, 6]
+blur = 20
+color = "#00000066"
+
+[analog]
+ticks = "#45e6ff"
+second_hand = "#45e6ff"
+hands = "tapered"
+
+[binary]
+on = "#ff3d9a"
+off = "#45e6ff2e"
+shape = "diamond"
+gap = 0.45
+
+[word]
+dim = "#45e6ff26"

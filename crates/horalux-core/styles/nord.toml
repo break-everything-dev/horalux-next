@@ -29,7 +29,7 @@ color = "#0000004d"
 
 [analog]
 second_hand = "#bf616a"
-ticks = "#81a1c1"
+ticks = "#88c0d0"
 
 [binary]
 on = "#88c0d0"

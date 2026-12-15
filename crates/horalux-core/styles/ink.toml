@@ -1,10 +1,10 @@
 name = "Ink"
-description = "Dark type with a soft white halo, for light wallpapers"
+description = "Near-black type in a bright halo; made for light wallpapers, readable on any"
 tags = ["modern", "no-panel", "light"]
 
 [font]
 family = "Inter,Noto Sans,sans-serif"
-weight = 600
+weight = 650
 
 [text]
 size = 42
@@ -13,25 +13,31 @@ letter_spacing = -0.015
 
 [secondary]
 scale = 0.38
-weight = 600
-opacity = 0.85
+weight = 650
+opacity = 0.9
 letter_spacing = 0.03
 
-[glow]
-radius = 6
+# A crisp white contour and a dense halo: the letters stay dark on dark
+# wallpapers too, cut out of a soft white glow.
+[outline]
+width = 1
 color = "#ffffffd9"
-strength = 2.0
+
+[glow]
+radius = 5
+color = "#ffffffe6"
+strength = 2.5
 
 [[shadow]]
 offset = [0, 0]
-blur = 18
-color = "#ffffff73"
+blur = 20
+color = "#ffffff66"
 
 [analog]
 second_hand = "#d92d20"
 
 [binary]
-off = "#16181d26"
+off = "#6b6b6b4d"
 
 [word]
-dim = "#16181d29"
+dim = "#6b6b6b45"
