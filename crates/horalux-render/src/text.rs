@@ -149,8 +149,13 @@ impl Shaper {
         // Split into runs of one source; spaces join the run before them.
         let mut runs: Vec<(Source, usize, usize)> = Vec::new();
         for (i, c) in text.char_indices() {
+            // Emoji joiners and variation selectors stay in the run before them;
+            // spaces too, unless that run is an emoji font (its spaces are wide).
+            let emoji_run = runs.last().is_some_and(|&(s, ..)| db.is_emoji_source(s));
+            let joiner =
+                (c == ' ' && !emoji_run) || c == '\u{200D}' || ('\u{FE00}'..='\u{FE0F}').contains(&c);
             let src = match runs.last() {
-                Some(&(s, ..)) if c == ' ' => s,
+                Some(&(s, ..)) if joiner => s,
                 _ => db.source_for(&style.req, c),
             };
             match runs.last_mut() {
@@ -163,7 +168,14 @@ impl Shaper {
             let run = &text[start..end];
             match src {
                 Source::Proc(p, _) => {
+                    let mut prev = None;
                     for (i, c) in run.char_indices() {
+                        // Seven-segment displays write AM/PM as A/P: no legible M.
+                        let after_ap = matches!(prev, Some('A' | 'a' | 'P' | 'p'));
+                        prev = Some(c);
+                        if p == Procedural::Segment && matches!(c, 'M' | 'm') && after_ap {
+                            continue;
+                        }
                         let adv = p.advance(c) * size;
                         let glyph = GlyphRef::Char(c);
                         line.glyphs.push(Glyph {
@@ -285,6 +297,9 @@ impl Shaper {
                         let b = p.bounds();
                         top = top.max(b.bottom() * line.size - g.y);
                         bottom = bottom.max(-b.top() * line.size + g.y);
+                    } else if let Some(b) = db.bitmap(id, gid, line.size) {
+                        top = top.max(b.top * line.size - g.y);
+                        bottom = bottom.max((b.height - b.top) * line.size + g.y);
                     }
                 }
                 _ => {}
@@ -292,6 +307,33 @@ impl Shaper {
         }
         line.top = top + line.embolden / 2.0;
         line.bottom = bottom.max(0.0) + line.embolden / 2.0;
+    }
+
+    /// The colour glyphs (emoji) of a line placed at `(x, baseline)`, as
+    /// images and the rectangles they fill.
+    pub(crate) fn images(
+        &mut self,
+        db: &mut FontDb,
+        line: &Line,
+        x: f32,
+        baseline: f32,
+    ) -> Vec<(std::sync::Arc<crate::fonts::Bitmap>, tiny_skia::Rect)> {
+        let mut out = Vec::new();
+        for g in &line.glyphs {
+            let (Source::Face(id), GlyphRef::Id(gid)) = (g.src, g.glyph) else { continue };
+            if db.glyph_path(id, gid).is_some() {
+                continue;
+            }
+            let Some(b) = db.bitmap(id, gid, line.size) else { continue };
+            let s = line.size;
+            let (l, t) = ((x + g.x + b.left * s).round(), (baseline + g.y - b.top * s).round());
+            if let Some(r) =
+                tiny_skia::Rect::from_xywh(l, t, b.pixmap.width() as f32, b.pixmap.height() as f32)
+            {
+                out.push((b, r));
+            }
+        }
+        out
     }
 
     /// The outline of a line placed at `(x, baseline)` (px), or of its
@@ -362,6 +404,21 @@ mod tests {
             assert!(w.iter().all(|x| (x - w[0]).abs() < 0.01), "{fam}: {w:?}");
             assert!(w[0] > 40.0, "{fam}: {w:?}");
         }
+    }
+
+    #[test]
+    fn seven_segment_am_pm_drop_the_m() {
+        let mut db = FontDb::new();
+        let mut sh = Shaper::default();
+        let st = style("builtin:segment");
+        let chars = |t: &str, sh: &mut Shaper, db: &mut FontDb| -> String {
+            sh.layout(db, t, &st, 1.0).glyphs.iter().map(|g| g.ch).collect()
+        };
+        assert_eq!(chars("9:41 PM", &mut sh, &mut db), "9:41 P");
+        assert_eq!(chars("9:41 am", &mut sh, &mut db), "9:41 a");
+        assert_eq!(chars("Mon", &mut sh, &mut db), "Mon");
+        let dots = style("builtin:dotmatrix");
+        assert_eq!(sh.layout(&mut db, "PM", &dots, 1.0).glyphs.len(), 2, "only segments drop it");
     }
 
     #[test]

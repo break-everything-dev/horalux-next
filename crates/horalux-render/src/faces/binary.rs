@@ -50,6 +50,8 @@ pub(crate) struct Binary {
     fill: Paint,
     h12: bool,
     zone: Zone,
+    /// 12-hour mode: centres of the `AM` and `PM` labels beside the dots.
+    ampm: Option<[(f32, f32); 2]>,
 }
 
 impl Binary {
@@ -156,6 +158,26 @@ impl Binary {
                 grid_h = top + f32::from(units - 1) * pitch + dot;
             }
         }
+        // 12-hour mode: AM above PM beside the dots, the current one lit.
+        let (rows_top, rows_h) = match s.clock.binary.layout {
+            BinaryLayout::Bcd => (0.0, 3.0 * pitch + dot),
+            BinaryLayout::Binary => {
+                let top = if labels_on { dot * 1.2 } else { 0.0 };
+                (top, f32::from(units - 1) * pitch + dot)
+            }
+        };
+        let mut width = width;
+        let mut ampm = None;
+        if h12 {
+            let am = ctx.shaper.layout(ctx.db, "AM", &label_style, ctx.k);
+            let pm = ctx.shaper.layout(ctx.db, "PM", &label_style, ctx.k);
+            let w = am.width.max(pm.width).ceil();
+            let x = width + dot * 0.8 + w / 2.0;
+            let mid = rows_top + rows_h / 2.0;
+            let half = (label_style.size * ctx.k * 0.68).max(dot * 0.55);
+            ampm = Some([(x, mid - half), (x, mid + half)]);
+            width += dot * 0.8 + w;
+        }
         let date = DateLine::new(ctx, now);
         let full_w = width.max(date.as_ref().map_or(0.0, |d| d.extent.width.ceil()));
         let dx = ((full_w - width) / 2.0).round();
@@ -164,6 +186,11 @@ impl Binary {
         }
         for l in &mut labels {
             l.x += dx;
+        }
+        if let Some(ap) = &mut ampm {
+            for p in ap.iter_mut() {
+                p.0 += dx;
+            }
         }
         let on = st.binary.on;
         let off = st.binary.off.unwrap_or_else(|| on.unwrap_or_else(|| s.base()).with_alpha_factor(0.2));
@@ -181,6 +208,7 @@ impl Binary {
             fill: st.text.fill.clone(),
             h12,
             zone: s.formatter.zone(),
+            ampm,
         }
     }
 
@@ -221,14 +249,33 @@ impl Binary {
                 draw_line(ctx, &mut layer, &line, &self.label_style, x.round(), baseline, bbox);
             }
         }
+        for (text, c) in ["AM", "PM"].into_iter().zip(self.ampm.iter().flatten()) {
+            if let Some(p) = self.label_path(ctx, origin, text, *c) {
+                layer.dim.push(Item::solid(p, self.off));
+            }
+        }
         if let Some(date) = &self.date {
             date.draw(ctx, &mut layer, origin, self.width, self.grid_h, now, Align::Center);
         }
         layer
     }
 
-    /// Lit dots.
-    pub fn dynamic_layer(&self, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
+    /// The outline of a short label centred on `c` (relative to `origin`).
+    fn label_path(
+        &self,
+        ctx: &mut Ctx<'_>,
+        origin: (f32, f32),
+        text: &str,
+        c: (f32, f32),
+    ) -> Option<tiny_skia::Path> {
+        let line = ctx.shaper.layout(ctx.db, text, &self.label_style, ctx.k);
+        let x = (origin.0 + c.0 - line.width / 2.0).round();
+        let baseline = (origin.1 + c.1 + (line.top - line.bottom) / 2.0).round();
+        ctx.shaper.path(ctx.db, &line, x, baseline, false)
+    }
+
+    /// Lit dots (and the lit AM/PM label).
+    pub fn dynamic_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
         let t = self.zone.wall_time(now);
         let h = if self.h12 { (t.hour() + 11) % 12 + 1 } else { t.hour() };
         let values = [h, t.minute(), t.second()];
@@ -249,6 +296,13 @@ impl Binary {
                 (Some(c), _) => layer.ink.push(Item::solid(p, c)),
                 (None, Some(b)) => layer.ink.push(Item::fill(p, self.fill.clone(), b)),
                 (None, None) => {}
+            }
+        }
+        if let Some(ap) = self.ampm {
+            let (text, c) = if t.hour() < 12 { ("AM", ap[0]) } else { ("PM", ap[1]) };
+            if let Some(p) = self.label_path(ctx, origin, text, c) {
+                let color = self.on.unwrap_or_else(|| self.fill.primary());
+                layer.ink.push(Item::solid(p, color));
             }
         }
         layer

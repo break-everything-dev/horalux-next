@@ -157,6 +157,14 @@ pub(crate) struct Scratch {
     ink: Option<Pixmap>,
 }
 
+impl Scratch {
+    /// Bytes held.
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.ink.as_ref().map_or(0, |p| p.data().len())
+    }
+}
+
 /// Draw a layer onto `canvas`: `under` items, shadows and glow, `dim`
 /// items, the ink with its outline, then `over` items. Effects are computed
 /// only over the ink's bounding box (plus the effects' reach), not the whole
@@ -294,6 +302,7 @@ fn coverage(m: &mut Mask, item: &Item, outline: f32, ts: Transform) {
                 m.fill_path(&p, FillRule::Winding, true, ts);
             }
         }
+        paint::Fill::Image { .. } => m.fill_path(&item.path, FillRule::Winding, true, ts),
     }
 }
 

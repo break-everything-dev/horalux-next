@@ -14,6 +14,8 @@ pub(crate) enum Fill {
     Paint { paint: Paint, bbox: Rect },
     /// Stroke the path (thin lines: hands, ticks, rims).
     Stroke { color: Color, width: f32, cap: LineCap },
+    /// Draw an image (a colour emoji) into `rect`; the path is the rect.
+    Image { pixmap: std::sync::Arc<crate::fonts::Bitmap>, rect: Rect },
 }
 
 /// One shape to draw.
@@ -33,6 +35,18 @@ pub(crate) struct Item {
 }
 
 impl Item {
+    /// An image (colour glyph) drawn into `rect`.
+    pub fn image(bitmap: std::sync::Arc<crate::fonts::Bitmap>, rect: Rect) -> Self {
+        Self {
+            path: PathBuilder::from_rect(rect),
+            fill: Fill::Image { pixmap: bitmap, rect },
+            alpha: 1.0,
+            embolden: 0.0,
+            outline_scale: 1.0,
+            full_effects: false,
+        }
+    }
+
     /// A filled item.
     pub fn fill(path: Path, paint: Paint, bbox: Rect) -> Self {
         Self {
@@ -85,6 +99,7 @@ impl Item {
                 Paint::Linear { linear: s, .. } | Paint::Radial { radial: s } => s.iter().all(|c| c.a == 0),
             },
             Fill::Stroke { color, .. } => color.a == 0,
+            Fill::Image { .. } => false,
         }
     }
 }
@@ -185,6 +200,18 @@ pub(crate) fn draw_item(pm: &mut Pixmap, item: &Item, outline: Option<(Color, f3
                 }
             }
         }
+        Fill::Image { pixmap, rect } => {
+            let pm_src = &pixmap.pixmap;
+            let ts = ts
+                .pre_translate(rect.x(), rect.y())
+                .pre_scale(rect.width() / pm_src.width() as f32, rect.height() / pm_src.height() as f32);
+            let paint = tiny_skia::PixmapPaint {
+                opacity: item.alpha.clamp(0.0, 1.0),
+                quality: tiny_skia::FilterQuality::Bilinear,
+                ..tiny_skia::PixmapPaint::default()
+            };
+            pm.draw_pixmap(0, 0, pm_src.as_ref(), &paint, ts, None);
+        }
         Fill::Stroke { color, width, cap } => {
             if let Some((oc, w)) = outline.filter(|(c, w)| *w > 0.0 && c.a > 0) {
                 let stroke = Stroke {
@@ -222,6 +249,7 @@ impl Item {
         let stroke = match &self.fill {
             Fill::Stroke { width, .. } => width / 2.0 + outline,
             Fill::Paint { .. } => outline + self.embolden / 2.0,
+            Fill::Image { .. } => 0.0,
         };
         // Square caps and round joins reach a little further than half a width.
         stroke * 1.5 + 1.0

@@ -100,8 +100,17 @@ impl Digital {
         }
         let mut layer = Layer::default();
         let Some(bbox) = paint::rect(origin.0, origin.1, self.width, self.height) else { return Some(layer) };
+        // In a panel the text block is centred so the padding stays even when
+        // the reserved width exceeds today's text; lines align within it.
+        // Without a panel the text hugs the anchored edge.
+        let (block_x, block_w) = if ctx.scene.style.panel.is_some() {
+            let w = lines.iter().map(|l| l.width).fold(0.0, f32::max);
+            (((self.width - w) / 2.0).round(), w)
+        } else {
+            (0.0, self.width)
+        };
         for (slot, l) in self.slots.iter().zip(&lines) {
-            let x = origin.0 + align_x(self.align, self.width, l.width);
+            let x = origin.0 + block_x + align_x(self.align, block_w, l.width);
             let baseline = origin.1 + slot.baseline;
             if let Some(t) = &slot.style.tiles {
                 tiles(

@@ -251,8 +251,16 @@ impl Session {
 
     /// The best font for a family name or fontconfig pattern
     /// (`"Inter"`, `"sans-serif"`, `"Fira Sans:style=Book"`), a CSS weight
-    /// and slant, optionally required to contain `ch`.
-    pub(crate) fn find(&self, family: &str, weight: u16, italic: bool, ch: Option<char>) -> Option<Match> {
+    /// and slant, optionally required to contain `ch`. With `outline`,
+    /// only scalable outline fonts qualify (colour bitmap fonts do not).
+    pub(crate) fn find(
+        &self,
+        family: &str,
+        weight: u16,
+        italic: bool,
+        ch: Option<char>,
+        outline: bool,
+    ) -> Option<Match> {
         let a = &*self.api;
         let _guard = lock(&CALLS);
         let name = CString::new(family.replace(['\0'], "")).ok()?;
@@ -280,7 +288,9 @@ impl Session {
                 (a.pattern_del)(pat, SLANT.as_ptr());
                 (a.pattern_add_integer)(pat, SLANT.as_ptr(), want_slant);
             }
-            (a.pattern_add_bool)(pat, OUTLINE.as_ptr(), 1);
+            if outline {
+                (a.pattern_add_bool)(pat, OUTLINE.as_ptr(), 1);
+            }
             if let Some(ch) = ch {
                 let cs = (a.char_set_create)();
                 if !cs.is_null() {
@@ -427,9 +437,9 @@ mod tests {
     #[test]
     fn finds_generic_families_when_available() {
         let Some(s) = Session::open() else { return };
-        let m = s.find("sans-serif", 400, false, None).expect("a sans-serif font");
+        let m = s.find("sans-serif", 400, false, None, true).expect("a sans-serif font");
         assert!(m.path.exists(), "{m:?}");
-        let digit = s.find("monospace", 700, false, Some('7'));
+        let digit = s.find("monospace", 700, false, Some('7'), true);
         assert!(digit.is_some());
         assert!(!s.list().is_empty());
     }

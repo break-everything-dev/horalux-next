@@ -30,6 +30,8 @@ struct Cached {
     layout: FaceLayout,
     geometry: Geometry,
     base: Pixmap,
+    /// The base plus this tick's dynamic layer; reused between ticks.
+    canvas: Option<Pixmap>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -60,13 +62,26 @@ impl Renderer {
         Self { db: FontDb::new(), ..Self::default() }
     }
 
+    /// Drop every cache (layers, buffers, open fonts). The next frame is
+    /// slower; call it when the clock is hidden for a while.
+    pub fn trim(&mut self) {
+        self.caches = Vec::new();
+        self.scratch = Scratch::default();
+        self.shaper = Shaper::default();
+        self.db.retain(&[]);
+        self.db.end_batch();
+        self.scene_id = 0;
+    }
+
     /// Render `scene` at `now` for an output with the given scale. The
     /// result has the same size for every `now` of a local day (it may change
     /// at midnight, when the date's width changes).
     pub fn render(&mut self, scene: &Scene, now: DateTime<Utc>, scale: Scale) -> Frame {
         if scene.id() != self.scene_id {
             self.scene_id = scene.id();
-            self.caches.clear();
+            // Nothing sized for the old scene survives (a scale-8 frame is tens of MB).
+            self.caches = Vec::new();
+            self.scratch = Scratch::default();
             self.shaper = Shaper::default();
             let keep = [scene.primary().req, scene.secondary().req];
             self.db.retain(&keep);
@@ -97,7 +112,13 @@ impl Renderer {
             let mut ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k: c.k };
             match c.layout.dynamic_layer(&mut ctx, c.geometry.origin, now) {
                 Some(layer) => {
-                    let mut canvas = c.base.clone();
+                    let mut canvas = match c.canvas.take() {
+                        Some(mut p) if p.width() == c.base.width() && p.height() == c.base.height() => {
+                            p.data_mut().copy_from_slice(c.base.data());
+                            p
+                        }
+                        _ => c.base.clone(),
+                    };
                     effects::draw_layer(
                         &mut canvas,
                         &layer,
@@ -106,6 +127,7 @@ impl Renderer {
                     );
                     let mut frame = to_frame(&canvas, scale, scene.opacity, c.geometry.blur);
                     frame.set_insets(c.geometry.insets);
+                    c.canvas = Some(canvas);
                     return frame;
                 }
                 None => {
@@ -130,7 +152,7 @@ impl Renderer {
             layout = FaceLayout::new(&mut ctx, now);
             (geometry, base) = base_layer(&mut ctx, &layout, now)?;
         }
-        Some(Cached { scale, day, k, layout, geometry, base })
+        Some(Cached { scale, day, k, layout, geometry, base, canvas: None })
     }
 }
 
@@ -246,6 +268,30 @@ pub fn encode_png(frame: &Frame) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_smaller_scene_releases_big_buffers() {
+        let reg = horalux_core::style::StyleRegistry::builtin();
+        let mut c = horalux_core::config::Config::default();
+        c.appearance.scale = 8.0;
+        let (big, _) = Scene::new(&c, &reg);
+        let now = chrono::Utc::now();
+        let mut r = Renderer::new();
+        let f = r.render(&big, now, Scale::ONE);
+        assert!(f.width() > 1000, "{f:?}");
+        c.appearance.scale = 1.0;
+        let (small, _) = Scene::new(&c, &reg);
+        let f = r.render(&small, now, Scale::ONE);
+        let held: usize = r
+            .caches
+            .iter()
+            .map(|c| c.base.data().len() + c.canvas.as_ref().map_or(0, |p| p.data().len()))
+            .sum::<usize>()
+            + r.scratch.bytes();
+        assert!(held <= 3 * 4 * (f.width() * f.height()) as usize, "{held} bytes held for a {f:?}");
+        r.trim();
+        assert!(r.caches.is_empty() && r.scratch.bytes() == 0);
+    }
 
     #[test]
     fn renderer_and_scene_can_move_between_threads() {

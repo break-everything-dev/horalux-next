@@ -146,7 +146,9 @@ Two procedural fonts need no font file at all:
 | `builtin:segment` (also `builtin:lcd`) | Slanted seven-segment LCD | digits, `: . , · - _ = °`, space, and the letters a seven-segment display can suggest (`A b C c d E F G H h I J L n o P q r S t U u Y`, plus `M` and `W`) |
 | `builtin:dotmatrix` (also `builtin:vfd`, `builtin:led`) | 5 × 7 LED / VFD matrix with round dots | printable ASCII, `° · ’ –`, accented lowercase letters |
 
-Other characters fall back to a normal sans-serif font. `font.weight` sets the
+Seven-segment displays cannot draw a legible M, so `builtin:segment` writes
+AM and PM the way digital alarm clocks do: `9:41 P`. Other characters fall
+back to a normal sans-serif font. `font.weight` sets the
 segment thickness or dot size. With `text.ghost` set, the unlit segments or
 dots are drawn too, like a real display:
 
@@ -191,7 +193,7 @@ Defaults are given for each key; "from the text" means derived from
 | `letter_spacing` | `0` | Extra space between letters, in em (`0.1` = a tenth of the size) |
 | `line_spacing` | `1.15` | Spacing between lines (larger is looser) |
 | `transform` | `"none"` | `"none"`, `"upper"`, `"lower"` |
-| `align` | `"auto"` | `"auto"` (follows `position.anchor`: left anchors align left, right anchors right, others centre), `"start"`, `"center"`, `"end"` |
+| `align` | `"auto"` | How lines line up: `"auto"` (follows `position.anchor`: left anchors align left, right anchors right, others centre), `"start"`, `"center"`, `"end"`. Without a panel the text also hugs that edge; in a panel the block of lines is centred, so the padding stays even when today's text is narrower than the widest of the day |
 | `ghost` | none | Unlit segments/dots of the built-in display fonts |
 
 ### `[secondary]`: the date and later lines

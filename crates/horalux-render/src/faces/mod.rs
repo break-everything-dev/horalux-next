@@ -96,7 +96,7 @@ impl FaceLayout {
         match self {
             Self::Digital(f) => f.dynamic_layer(ctx, origin, now),
             Self::Analog(f) => Some(f.dynamic_layer(origin, now)),
-            Self::Binary(f) => Some(f.dynamic_layer(origin, now)),
+            Self::Binary(f) => Some(f.dynamic_layer(ctx, origin, now)),
             Self::Word(f) => Some(f.dynamic_layer(ctx, origin, now)),
         }
     }
@@ -168,6 +168,9 @@ pub(crate) fn draw_line(
         && let Some(p) = ctx.shaper.path(ctx.db, line, x, baseline, true)
     {
         layer.dim.push(Item::solid(p, ghost).with_alpha(style.opacity));
+    }
+    for (bitmap, rect) in ctx.shaper.images(ctx.db, line, x, baseline) {
+        layer.ink.push(Item::image(bitmap, rect).with_alpha(style.opacity));
     }
     if let Some(p) = ctx.shaper.path(ctx.db, line, x, baseline, false) {
         let mut item = Item::fill(p, style.fill.clone(), bbox).with_alpha(style.opacity);

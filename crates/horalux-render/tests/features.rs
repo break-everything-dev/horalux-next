@@ -171,3 +171,74 @@ fn scenes_know_when_they_use_the_accent() {
     let f = Renderer::new().render(&scene, at(10, 9, 0), Scale::ONE);
     assert!(f.content_bounds().is_some());
 }
+
+/// Columns of the frame with white text pixels between `y0` and `y1`.
+fn text_columns(f: &Frame, y0: u32, y1: u32) -> (u32, u32) {
+    let white = |x: u32, y: u32| {
+        let [a, r, g, b] = px(f, x, y);
+        a > 200 && r > 200 && g > 200 && b > 200
+    };
+    let cols: Vec<u32> = (0..f.width()).filter(|&x| (y0..y1).any(|y| white(x, y))).collect();
+    (cols[0], *cols.last().unwrap())
+}
+
+#[test]
+fn text_is_centred_in_panels_and_hugs_the_edge_without() {
+    let mut c = config(Face::Digital);
+    c.clock.time = horalux_core::config::TimeFormat::H12;
+    c.clock.seconds = true;
+    c.clock.locale = "en_US".into();
+    let mut r = Renderer::new();
+    // 9:41:26 PM is narrower than the reserved 10:41:26 PM.
+    let panel = style("[text]\nfill = \"#ffffff\"\n[panel]\nfill = \"#202028\"\npadding = [16, 8]\n");
+    let (scene, _) = Scene::with_style(&c, panel);
+    let f = r.render(&scene, at(21, 41, 26), Scale::ONE);
+    let [t, right, b, l] = f.insets();
+    let (x0, x1) = text_columns(&f, t, f.height() - b);
+    let (left_gap, right_gap) = (x0 - l, f.width() - right - 1 - x1);
+    assert!(left_gap.abs_diff(right_gap) <= 4, "even padding: {left_gap} vs {right_gap}");
+    let g = r.render(&scene, at(22, 41, 26), Scale::ONE);
+    assert_eq!((g.width(), g.height(), g.insets()), (f.width(), f.height(), f.insets()));
+    // Without a panel, a top-right clock keeps its right edge.
+    let (bare, _) = Scene::with_style(&c, style("[text]\nfill = \"#ffffff\"\n"));
+    let f = r.render(&bare, at(21, 41, 26), Scale::ONE);
+    let [t, right, b, _] = f.insets();
+    let (_, x1) = text_columns(&f, t, f.height() - b);
+    assert!(f.width() - right - 1 - x1 <= 4, "hugs the right edge");
+}
+
+#[test]
+fn binary_shows_am_and_pm_in_12_hour_mode() {
+    let mut c = config(Face::Binary);
+    c.clock.time = horalux_core::config::TimeFormat::H12;
+    let s = style("[text]\nfill = \"#ffffff\"\n[binary]\noff = \"#ffffff30\"\n");
+    let mut r = Renderer::new();
+    let (scene, _) = Scene::with_style(&c, s.clone());
+    let am = r.render(&scene, at(9, 0, 0), Scale::ONE);
+    let pm = r.render(&scene, at(21, 0, 0), Scale::ONE);
+    assert_eq!((am.width(), am.height(), am.insets()), (pm.width(), pm.height(), pm.insets()));
+    // Same dots (9 o'clock both times), different lit label.
+    assert_ne!(am.pixels(), pm.pixels());
+    c.clock.time = horalux_core::config::TimeFormat::H24;
+    let (h24, _) = Scene::with_style(&c, s);
+    assert!(r.render(&h24, at(9, 0, 0), Scale::ONE).width() < am.width(), "no AM/PM column in 24-hour mode");
+}
+
+#[test]
+fn emoji_render_in_colour_when_a_colour_font_exists() {
+    let mut c = config(Face::Digital);
+    c.clock.custom = "%H:%M 🙂".into();
+    let (scene, _) = Scene::with_style(&c, style("[text]\nfill = \"#ffffff\"\n"));
+    let f = Renderer::new().render(&scene, at(10, 9, 0), Scale::ONE);
+    assert!(f.is_valid_premultiplied());
+    let has_emoji_font =
+        horalux_render::list_font_families().iter().any(|f| f.name.to_lowercase().contains("emoji"));
+    if has_emoji_font {
+        // Colour: some opaque pixels are clearly not grey.
+        let colourful = f.pixels().iter().filter(|p| {
+            let (r, g, b) = ((*p >> 16) & 0xff, (*p >> 8) & 0xff, *p & 0xff);
+            *p >> 24 == 255 && r.abs_diff(b) > 60 && g.abs_diff(b) > 30
+        });
+        assert!(colourful.count() > 20, "a yellow face");
+    }
+}

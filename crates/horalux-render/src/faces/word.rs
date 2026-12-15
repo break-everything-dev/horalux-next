@@ -38,6 +38,7 @@ pub(crate) struct Word {
     align: Align,
     zone: Zone,
     lower: bool,
+    panel: bool,
 }
 
 fn every_phrase(precision: WordPrecision) -> impl Iterator<Item = Phrase> {
@@ -112,6 +113,7 @@ impl Word {
             align: s.align(),
             zone: s.formatter.zone(),
             lower,
+            panel: s.style.panel.is_some(),
             style,
         }
     }
@@ -191,18 +193,26 @@ impl Word {
         match &self.mode {
             Mode::Sentence { extents, baselines } => {
                 let lines = Phrase::new(t.hour(), t.minute(), self.precision).lines();
+                let laid: Vec<_> =
+                    lines.iter().map(|l| ctx.shaper.layout(ctx.db, l, &self.style, ctx.k)).collect();
+                // Centred in a panel (even padding), aligned to the anchor without one.
+                let (block_x, block_w) = if self.panel {
+                    let w = laid.iter().map(|l| l.width).fold(0.0, f32::max);
+                    (((self.width - w) / 2.0).round(), w)
+                } else {
+                    (0.0, self.width)
+                };
                 // A single line ("noon") is centred on the two-line block.
                 let single = lines.len() == 1;
-                for (i, text) in lines.iter().enumerate().take(2) {
-                    let line = ctx.shaper.layout(ctx.db, text, &self.style, ctx.k);
+                for (i, line) in laid.iter().enumerate().take(2) {
                     let baseline = if single {
                         let block = baselines[1] + extents[1].bottom;
                         ((block - line.top - line.bottom) / 2.0 + line.top).round()
                     } else {
                         baselines[i]
                     };
-                    let x = origin.0 + align_x(self.align, self.width, line.width);
-                    draw_line(ctx, &mut layer, &line, &self.style, x, origin.1 + baseline, bbox);
+                    let x = origin.0 + block_x + align_x(self.align, block_w, line.width);
+                    draw_line(ctx, &mut layer, line, &self.style, x, origin.1 + baseline, bbox);
                 }
             }
             Mode::Grid { .. } => {

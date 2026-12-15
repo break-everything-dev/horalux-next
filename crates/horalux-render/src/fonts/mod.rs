@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use skrifa::font::{Blob, Font};
 use skrifa::{DrawMemory, GlyphId, PathSink, ScalerFont};
-use tiny_skia::{Path, PathBuilder};
+use tiny_skia::{FilterQuality, Path, PathBuilder, Pixmap, PixmapPaint, Transform};
 
 pub(crate) use self::procedural::Procedural;
 
@@ -64,7 +64,21 @@ pub(crate) struct Face {
     /// Synthesise italic by skewing.
     pub fake_italic: bool,
     glyphs: HashMap<u32, Option<Path>>,
+    /// Colour bitmap glyphs (CBDT, sbix), decoded and scaled per pixel size.
+    bitmaps: HashMap<(u32, u32), Option<Arc<Bitmap>>>,
     key: (PathBuf, u32, u16),
+}
+
+/// A colour glyph image scaled for one size, and where it goes.
+#[derive(Debug)]
+pub(crate) struct Bitmap {
+    /// Premultiplied pixels at (about) the size they are drawn at.
+    pub pixmap: Pixmap,
+    /// Left edge and top edge (y up) relative to the glyph origin, and the
+    /// height, in em.
+    pub left: f32,
+    pub top: f32,
+    pub height: f32,
 }
 
 impl std::fmt::Debug for Face {
@@ -163,7 +177,15 @@ impl FontDb {
             Source::Face(_) => req.clone(),
         };
         let mut found = None;
-        if let Source::Proc(..) = stack.primary {
+        if is_emoji(c) {
+            // Prefer the colour emoji font; accept it only if it can draw the
+            // glyph (a COLR-only font cannot be drawn yet).
+            let emoji = FontRequest { family: "emoji".into(), ..req.clone() };
+            found = self.resolve_with(&emoji, Some(c), false).filter(|s| self.can_draw(*s, c));
+        }
+        if found.is_none()
+            && let Source::Proc(..) = stack.primary
+        {
             let s = self.stack(&fallback_req).primary;
             if self.has_char(s, c) {
                 found = Some(s);
@@ -192,9 +214,28 @@ impl FontDb {
         }
     }
 
+    /// Whether a source draws something for `c` (an outline or a bitmap).
+    fn can_draw(&mut self, src: Source, c: char) -> bool {
+        match src {
+            Source::Proc(p, _) => p.has(c),
+            Source::Face(id) => {
+                let Some(gid) = self.faces.get(&id).and_then(|f| f.font.charmap().map_unicode(c)) else {
+                    return false;
+                };
+                let gid = gid.to_u32();
+                self.glyph_path(id, gid).is_some() || self.bitmap(id, gid, 64.0).is_some()
+            }
+        }
+    }
+
     /// Resolve through fontconfig (optionally requiring a character).
     fn resolve(&mut self, req: &FontRequest, ch: Option<char>) -> Option<Source> {
-        let m = self.session()?.find(&req.family, req.weight, req.italic, ch)?;
+        self.resolve_with(req, ch, true)
+    }
+
+    /// Resolve, optionally allowing fonts without outlines (colour bitmaps).
+    fn resolve_with(&mut self, req: &FontRequest, ch: Option<char>, outline: bool) -> Option<Source> {
+        let m = self.session()?.find(&req.family, req.weight, req.italic, ch, outline)?;
         if ch.is_none() {
             self.warn_if_substituted(&req.family, &m.family);
         }
@@ -258,10 +299,19 @@ impl FontDb {
                 embolden: if embolden { 0.035 } else { 0.0 },
                 fake_italic: italic,
                 glyphs: HashMap::new(),
+                bitmaps: HashMap::new(),
                 key,
             },
         );
         Some(id)
+    }
+
+    /// Whether a source is a colour bitmap (emoji) font.
+    pub(crate) fn is_emoji_source(&self, src: Source) -> bool {
+        match src {
+            Source::Face(id) => self.faces.get(&id).is_some_and(|f| !f.font.bitmap_strikes().is_empty()),
+            Source::Proc(..) => false,
+        }
     }
 
     /// The bundled font (always available).
@@ -291,11 +341,69 @@ impl FontDb {
         face.glyphs.get(&gid).and_then(Option::as_ref)
     }
 
+    /// A colour bitmap glyph scaled for `px` pixels per em (cached), if the
+    /// face has one: PNG (CBDT, sbix) or premultiplied BGRA strikes.
+    pub(crate) fn bitmap(&mut self, id: FaceId, gid: u32, px: f32) -> Option<Arc<Bitmap>> {
+        let face = self.faces.get_mut(&id)?;
+        let key = (gid, px.round().clamp(1.0, 4096.0) as u32);
+        if !face.bitmaps.contains_key(&key) {
+            let b = decode_bitmap(face, gid, key.1 as f32).map(Arc::new);
+            face.bitmaps.insert(key, b);
+        }
+        face.bitmaps.get(&key).cloned().flatten()
+    }
+
     /// The nominal glyph of `c` in a face.
     #[cfg(test)]
     pub(crate) fn glyph_of(&self, id: FaceId, c: char) -> Option<u32> {
         self.faces.get(&id)?.font.charmap().map_unicode(c).map(|g| g.to_u32())
     }
+}
+
+/// Whether `c` is an emoji or emoji component (best served by an emoji font).
+fn is_emoji(c: char) -> bool {
+    matches!(u32::from(c),
+        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2300..=0x23FF | 0x2B00..=0x2BFF)
+}
+
+/// Decode a face's bitmap for `gid` and scale it to `px` per em.
+fn decode_bitmap(face: &Face, gid: u32, px: f32) -> Option<Bitmap> {
+    let strikes = face.font.bitmap_strikes();
+    let glyph = strikes.select_bitmap(GlyphId::new(gid), Some(px))?;
+    let mut pixmap = match glyph.pixels() {
+        skrifa::font::glyph::bitmap::Pixels::Png(data) => Pixmap::decode_png(data).ok()?,
+        skrifa::font::glyph::bitmap::Pixels::Bgra(bgra) => {
+            let (w, h) = (bgra.width(), bgra.height());
+            let rgba: Vec<u8> = bgra.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+            Pixmap::from_vec(rgba, tiny_skia::IntSize::from_wh(w, h)?)?
+        }
+        // Monochrome strikes look worse than outlines; let the caller fall back.
+        skrifa::font::glyph::bitmap::Pixels::Mask(_) => return None,
+    };
+    let ext = glyph.extents();
+    let upem = face.upem;
+    let left = (glyph.x_bearing() as f32 + ext.x_bearing) / upem;
+    let top = (glyph.y_bearing() as f32 + ext.y_bearing) / upem;
+    let (width, height) = (ext.width / upem, ext.height / upem);
+    // Shrink in halves (a box filter), then once more to the final size, so
+    // large strikes stay smooth at small sizes.
+    let target = ((width * px).round().max(1.0) as u32, (height * px).round().max(1.0) as u32);
+    while pixmap.width() >= target.0 * 2 && pixmap.height() >= target.1 * 2 {
+        pixmap = resize(&pixmap, pixmap.width() / 2, pixmap.height() / 2)?;
+    }
+    if (pixmap.width(), pixmap.height()) != target {
+        pixmap = resize(&pixmap, target.0, target.1)?;
+    }
+    Some(Bitmap { pixmap, left, top, height })
+}
+
+fn resize(src: &Pixmap, w: u32, h: u32) -> Option<Pixmap> {
+    let mut out = Pixmap::new(w.max(1), h.max(1))?;
+    let ts = Transform::from_scale(w as f32 / src.width() as f32, h as f32 / src.height() as f32);
+    // Bilinear: bicubic can overshoot and break premultiplied alpha.
+    let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..PixmapPaint::default() };
+    out.draw_pixmap(0, 0, src.as_ref(), &paint, ts, None);
+    Some(out)
 }
 
 /// Collects outline commands into a tiny-skia path, scaled to em units.

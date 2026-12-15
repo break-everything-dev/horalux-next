@@ -65,10 +65,15 @@ impl TextSampler {
                 return None;
             }
             let mut pm = Pixmap::new(w.min(8192), h.min(8192))?;
-            let path = self.shaper.path(&mut self.db, &line, 1.0, (line.top + 1.0).round(), false)?;
-            let mut item = Item::solid(path, color);
-            item.embolden = line.embolden;
-            paint::draw_item(&mut pm, &item, None, Transform::identity());
+            let baseline = (line.top + 1.0).round();
+            for (bitmap, rect) in self.shaper.images(&mut self.db, &line, 1.0, baseline) {
+                paint::draw_item(&mut pm, &Item::image(bitmap, rect), None, Transform::identity());
+            }
+            if let Some(path) = self.shaper.path(&mut self.db, &line, 1.0, baseline, false) {
+                let mut item = Item::solid(path, color);
+                item.embolden = line.embolden;
+                paint::draw_item(&mut pm, &item, None, Transform::identity());
+            }
             Some(crate::renderer::pixmap_to_frame(&pm, scale))
         })()
         .unwrap_or_else(|| Frame::new(0, 0, scale));

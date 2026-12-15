@@ -138,6 +138,17 @@ the hour. `%{fuzzy}` follows `clock.word.precision`:
 | `week %{week} · day %{doy}` | `week 51 · day 349` |
 | `%H:%M\n%{day%} of the day` | `21:05` / `87% of the day` |
 
+## Emoji and other scripts
+
+Patterns may contain any text, emoji included (`"%H:%M ☕"`). Characters the
+style's font lacks come from another installed font, chosen by fontconfig.
+Emoji are drawn **in colour** from bitmap emoji fonts such as Noto Color Emoji
+in its usual CBDT form (also Apple-style `sbix` fonts), with skin tones, flags
+and joined sequences. Emoji fonts that only have vector colour layers (COLR)
+are not drawn in colour yet; Horalux then uses a black-and-white emoji font
+such as Noto Emoji or Symbola if one is installed. Emoji take the style's
+shadows and glow but not its outline or text colour.
+
 ## Checking a pattern
 
 `horalux set` (and the GUI) check a pattern before saving it and refuse an
