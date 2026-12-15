@@ -1,0 +1,360 @@
+# Platform layer (`horalux-platform`)
+
+The platform crate puts the clock on screen: it takes premultiplied ARGB
+[`Frame`](../../crates/horalux-core/src/frame.rs)s from the renderer and shows
+them as **click-through overlays** on Wayland (layer-shell) and X11 (also
+GNOME through XWayland). It has no GPU code: pixels go straight into `wl_shm`
+buffers or X pixmaps. It plugs into the daemon's single-threaded **calloop**
+loop and costs nothing between presents: no timers, no frame callbacks, no
+polling, no threads.
+
+Environment detection, the X11 connection retry, Xft/RandR helpers, Wayland
+output conversion and the verification approach are adapted from
+[Sonolux](https://github.com/break-everything-dev/sonolux) (MIT, same owner).
+
+## API in one page
+
+```rust
+pub use calloop; // the daemon must use this calloop (0.14)
+
+impl Overlay {
+    pub fn new<D: 'static>(handle: &calloop::LoopHandle<'static, D>, opts: OverlayOptions,
+                           on_event: impl FnMut(PlatformEvent, &mut D) + 'static)
+        -> Result<Overlay, PlatformError>;
+    pub fn present(&mut self, target: &Target, render: &mut dyn FnMut(Scale) -> Frame);
+    pub fn set_opacity(&mut self, opacity: f32);       // 0..=1, re-blits cached frames
+    pub fn hide(&mut self);                             // destroy surfaces, free buffers
+    pub fn showing_on(&self) -> Vec<String>;            // output names (Wayland auto: "auto" until known)
+    pub fn is_visible(&self) -> bool;
+    pub fn outputs(&self) -> Vec<OutputInfo>;           // logical px, display server order
+    pub fn environment(&self) -> EnvironmentInfo;       // live (X11 compositing follows the compositor)
+    pub fn backend_name(&self) -> &'static str;         // "layer-shell" | "x11" | "xwayland" | "none"
+}
+pub fn detect_environment() -> EnvironmentInfo;         // probes both servers (doctor, no daemon)
+
+pub struct OverlayOptions { pub backend: BackendChoice, pub namespace: String,
+                            pub headless_outputs: Vec<OutputInfo> }
+pub enum BackendChoice { Auto, LayerShell, X11, None }  // FromStr: auto|layer-shell|x11|none
+pub struct Target { pub anchor: Anchor, pub offset: (i32, i32),
+                    pub output: OutputSelector, pub over_fullscreen: bool } // From<&Position>
+#[non_exhaustive] pub enum PlatformEvent {
+    OutputsChanged, ScaleChanged, SurfaceClosed { output: Option<String> },
+    CompositingChanged { active: bool }, ConnectionLost { reason: String } }
+#[non_exhaustive] pub enum PlatformError { NoDisplay, Unsupported(String), Wayland(String),
+                                           X11(String), EventLoop(String) }
+```
+
+`EnvironmentInfo` implements `Display` (one `key: value` line per field plus
+`note:` lines) for `horalux doctor`.
+
+### Contract
+
+* **Events are delivered from the loop, never from inside an `Overlay`
+  method.** Source callbacks borrow the shared backend state only to read
+  the display connection and *queue* events; the borrow is released before
+  `on_event` runs, so `on_event` may call any `Overlay` method (the daemon
+  owns the `Overlay` in its loop data `D`). Events queued by a method (a lost
+  connection noticed while presenting) are delivered through a calloop
+  `Ping`. Repeated notifications are coalesced.
+* **What to do with each event:** `OutputsChanged`, `ScaleChanged`,
+  `SurfaceClosed`: present again if the clock is visible (a new monitor may
+  need a surface; a new scale needs a new render). `CompositingChanged`:
+  nothing (the backend already switched modes with its cached frames).
+  `ConnectionLost`: exit with status 75; every call is a no-op afterwards and
+  the source has removed itself from the loop (a dead socket would otherwise
+  wake the loop forever).
+* **`present`** creates or updates one surface per selected output and calls
+  `render` once per *distinct* scale among them. An empty frame hides the
+  clock. A frame equal to the one on screen is not uploaded again (cheap
+  re-presents after events). Size changes and moves are applied atomically
+  with the new picture.
+* **Output selection** (`select.rs`): `auto` = the compositor's choice on
+  Wayland (no output given to layer-shell; usually the focused monitor), the
+  primary RandR monitor on X11; `primary` = primary (KDE's output order on
+  KWin Wayland, RandR primary on X11) else the first; a name or index that is
+  not connected falls back to the primary, so a stale name never makes the
+  clock disappear (it moves back on `OutputsChanged` + present); `all` = one
+  surface per output.
+* **Scale:** the scale passed to `render` is the compositor's preferred scale
+  for that surface when known (`wp_fractional_scale_v1`, in 1/120 like
+  `Scale`), else the output's (xdg-output logical size, or integer). On X11
+  it is `Xft.dpi / 96` for every monitor. When it changes after a present,
+  `ScaleChanged` asks for a re-render (once per change).
+* **`set_opacity`** multiplies the cached frames (same arithmetic as
+  `Frame::write_with_opacity`) and shows them again without rendering; it
+  also applies to later presents. Without an X11 compositor there is no
+  alpha: 0.5 and above shows the clock, below hides it.
+* **`hide`** destroys every surface and frees what the backend owns
+  (`wl_shm` memory, X server pixmaps, cached frames). The connection stays
+  open. The frame memory itself belongs to the caller: with glibc, freed
+  heap pages may stay in the process until `malloc_trim`.
+* Dropping the `Overlay` removes its sources and closes the connection.
+
+## Backend selection
+
+`BackendChoice::Auto` (rule in `env::resolve`, unit-tested):
+
+| Session | Backend | Surface |
+|---|---|---|
+| Wayland with `zwlr_layer_shell_v1` (KDE Plasma, sway, Hyprland, COSMIC) | **layer-shell** | layer surface per output, `wl_shm` |
+| Wayland without it (GNOME/Mutter) | **xwayland** (X11 backend through XWayland) | override-redirect X window |
+| X11 | **x11** | override-redirect X window |
+| `backend = none` | headless | nothing |
+
+`auto` connects to Wayland first and never touches X11 when layer-shell is
+there (connecting to `DISPLAY` can start XWayland on demand on GNOME). The
+Wayland compositor is named from the socket's peer process (`SO_PEERCRED`),
+the X11 window manager from `_NET_SUPPORTING_WM_CHECK`, XWayland from its
+`XWAYLAND` extension.
+
+## Wayland: layer-shell backend
+
+smithay-client-toolkit 0.21 (pure-Rust `wayland-client`, no libwayland),
+`wayland-protocols` (fractional scale, viewporter) and
+`wayland-protocols-plasma` (blur, output order).
+
+Surface setup, all before the first commit (verified with `WAYLAND_DEBUG=1`
+on sway and KWin):
+
+```
+get_layer_surface(surface, output|null, overlay(3) | top(2), "horalux")
+set_exclusive_zone(0)  set_keyboard_interactivity(none)
+set_input_region(<region with no rectangles>)          # click-through, always
+wp_viewporter.get_viewport   wp_fractional_scale_manager.get_fractional_scale
+set_size(logical w, h)  set_anchor(edges)  set_margin(t, r, b, l)    # horalux_core::placement
+commit                                                  # no buffer yet
+<- configure -> ack (sctk) -> attach buffer, damage, viewport.set_destination, commit
+```
+
+* **Layers.** `over_fullscreen = true` uses `overlay`, `false` uses `top`.
+  Observed (screenshots): on KWin 5.27 and sway 1.9 an `overlay` surface is
+  drawn above an active full-screen window and `top` is hidden under it. A
+  change of `over_fullscreen` uses `set_layer` (layer-shell v2+) or recreates
+  the surface.
+* **Anchors and margins** come from `layer_anchor_edges` / `layer_margins`;
+  a centred axis with a non-zero shift is anchored to its start edge with a
+  computed margin, which needs the output's logical size (the bound output,
+  else the output the surface entered, else the primary).
+* **Fractional scaling.** The compositor's `preferred_scale` (1/120) is the
+  render scale; the buffer is `round(logical * scale)` and a viewport maps it
+  onto the logical size, so buffer pixels land 1:1 on screen pixels (`geometry::buffer_layout`).
+  Frames whose size is not an exact multiple are padded by at most a pixel or
+  two, on the side away from the anchored edge. Without fractional scale the
+  output's xdg-output ratio is used with the viewport; without a viewport,
+  the integer `wl_surface.set_buffer_scale`.
+* **Buffers.** Two `wl_shm` ARGB8888 buffers per surface, each with its own
+  memfd (so a buffer of a new size never waits for the other). A buffer is
+  reused after `wl_buffer.release`; if both are busy the picture waits for
+  the next release (no tearing, no extra allocation). Pixels are copied with
+  the opacity multiply straight into the mapping.
+* **Atomic changes.** New size, anchors, margins, buffer, viewport and blur
+  region go out in one commit, so a resize or a move never shows a
+  half-updated state (checked in the protocol trace on sway).
+* **No frame callbacks, no idle traffic.** A commit happens only when the
+  picture, opacity or placement changes (0 requests in 2 s of idle, sway).
+* **KDE extras.** `org_kde_kwin_blur` behind `Frame::blur_behind()` (region
+  converted to surface coordinates, rounded corners approximated by stepped
+  rectangles); KWin only advertises it when its OpenGL blur effect runs.
+  `kde_output_order_v1` names the primary output (KWin 5.27 offers it to
+  ordinary clients).
+* **Hotplug.** sctk's output tracking (`wl_output` v4 names, `xdg_output`
+  logical geometry) raises `OutputsChanged`; a surface on a removed output is
+  closed (`SurfaceClosed`), whether or not the compositor sends `closed`.
+* **Connection.** Our own calloop source (`Generic` on a dup of the socket)
+  reads with `prepare_read`, dispatches pending events and flushes; any
+  error becomes `ConnectionLost` instead of an error out of the daemon's
+  `dispatch` (which is what `calloop-wayland-source` does).
+
+## X11 backend (and GNOME through XWayland)
+
+x11rb 0.14 (pure Rust, no Xlib/xcb), extensions SHAPE (input regions), RandR
+1.5 (monitors), XFixes (selection notify).
+
+### Why override-redirect
+
+The classic xosd approach: an **override-redirect** window per shown
+monitor. No window manager manages it, so it is on every workspace, never
+focused, in no taskbar, pager or Alt+Tab, never tiled (i3), never moved, and
+it appears exactly where we put it. The EWMH hints a managed window would
+need (`_NET_WM_STATE` above/sticky/skip-taskbar/skip-pager,
+`_KDE_NET_WM_STATE_SKIP_SWITCHER`, `_KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY`
++ `_NET_WM_WINDOW_TYPE_NOTIFICATION`, `WM_HINTS input = False`,
+`_NET_WM_DESKTOP = all`) are still set, for compositors and tools that look.
+`_NET_WM_BYPASS_COMPOSITOR = 2` (never unredirect us) and `_COMPTON_SHADOW =
+0` (no picom shadow) are honoured by compositors.
+
+A managed `ABOVE` window was tried on Mutter: it stays above a focused
+full-screen window just like an override-redirect one (see below), so a
+managed type buys nothing for `over_fullscreen` and costs the per-WM
+special cases Sonolux needed (tiling, focus stealing, show-desktop).
+
+### Window contents
+
+* 32-bit ARGB visual + colormap (falls back to the root visual, shaped mode
+  only, if the server has none).
+* The picture lives in a server-side **pixmap that is the window's
+  background**: the X server repaints exposed areas itself (no Expose
+  handling) and a new picture appears in one step with `ClearArea`. A size
+  change fills a new pixmap first, then swaps background, bounding shape and
+  geometry and frees the old pixmap, so it never flickers.
+* Upload: `PutImage` in bands of about 64 KiB (well under the maximum
+  request size) from a small reusable buffer; neither our heap nor x11rb's
+  write buffer ever holds a whole frame. MIT-SHM is not used: at one
+  240x80 frame per second the upload costs microseconds (CPU measured at 1
+  tick per minute), and SHM segments would add a resource to clean up.
+* **Click-through:** an empty XShape *input* region, always. Override-redirect
+  windows are never reparented, so no WM frame can keep a full input region
+  (the Openbox lesson from Sonolux does not apply).
+* **No compositing manager** (`_NET_WM_CM_Sn` has no owner): alpha is
+  ignored by the X server, so the backend switches to the classic xosd look:
+  pixels with alpha >= 50 % become opaque with their un-premultiplied colour,
+  and an XShape **bounding** region (y-x-banded rectangles from the alpha
+  channel, `geometry::shaped`) cuts away the rest. XFixes selection
+  notifications on `_NET_WM_CM_Sn` switch modes live, from the cached frames,
+  and raise `CompositingChanged`.
+* **KDE blur on X11:** `_KDE_NET_WM_BLUR_BEHIND_REGION` (sent only when it
+  changes).
+
+### Stacking (event-driven)
+
+Window managers restack the windows they manage; some (KWin, and any WM
+when a client raises itself) put managed windows above an override-redirect
+window. While the clock is shown the backend selects `SubstructureNotify` on
+the root and, when the stacking order may have changed (a `ConfigureNotify`
+whose `above_sibling` changed, a map, a circulate; filtered per window by
+`stack::StackFilter`, so moving a window costs nothing), re-reads the
+stacking order (`QueryTree` + pipelined attribute requests) and applies
+`stack::decide`:
+
+* raise when a **managed** window is above us. "Managed" = not
+  override-redirect, or the root-level ancestor of a client in
+  `_NET_CLIENT_LIST` (i3's frames are themselves override-redirect). Other
+  unmanaged windows above us (menus, tooltips, screen lockers, other OSDs)
+  are left alone, so two always-on-top programs never fight;
+* `over_fullscreen = false`: while the topmost managed window covering our
+  monitor holds a `_NET_WM_STATE_FULLSCREEN` client, the window is
+  **unmapped**, and mapped again when that changes. Restacking *below* the
+  full-screen window was tried first and is correct in the X stacking order,
+  but Mutter's compositor (and, intermittently, Xfwm4's) paints
+  override-redirect windows above everything regardless, so it is not
+  enough. New windows are created unmapped and mapped by this rule, so they
+  never flash above a full-screen window.
+
+Root events are selected only while the clock is shown (plus
+`StructureNotify`, which is rare), so a hidden clock is not woken by other
+windows. Measured restacks: KWin 2 and none-WM 2 in the test sequence,
+Openbox/Xfwm4/i3/Mutter 0 (they never stack managed windows above
+override-redirect ones).
+
+### Monitors and scale
+
+RandR 1.5 monitors (falling back to the whole screen) in physical pixels;
+`OutputInfo` holds them divided by `Xft.dpi / 96`. Frames are rendered at
+that scale and placed in physical pixels with the offset scaled
+(`geometry::place_physical`). RandR screen/CRTC/output notifications and
+the root's `ConfigureNotify` (which is how `xrandr --setmonitor` changes
+arrive) raise `OutputsChanged`; windows on a vanished monitor close at once
+(`SurfaceClosed`). `RESOURCE_MANAGER` changes (`xrdb`) raise `ScaleChanged`.
+
+### Event reading
+
+The connection is a calloop `Generic` source on a dup of the socket. x11rb
+buffers events that arrive while it waits for a reply, so every entry point
+ends by draining events (`events.rs`), which also keeps the source from
+sleeping on an event that is already read.
+
+### GNOME (Mutter) through XWayland
+
+Mutter has no layer-shell, so `auto` uses XWayland. Verified on headless
+Mutter 46: the override-redirect ARGB window is placed from XWayland's RandR
+monitor and injected clicks pass through it to a native Wayland window.
+Native Wayland windows are invisible to X11, so on GNOME Wayland the clock
+always stays above full-screen windows (`over_fullscreen = false` is not
+honoured there).
+
+## Verification
+
+Everything runs headless in the container (no GPU, software rendering):
+Xvfb 21.1, Xwayland 23.2, picom 10.2 (xrender), Openbox 3.6.1, Xfwm4 4.18, i3
+4.23, KWin 5.27.11 (X11, Wayland virtual and nested), Mutter 46.2 (X11 and
+headless Wayland), sway 1.9 (headless, pixman renderer).
+
+Checks by pixel use a test pattern from `examples/overlay_demo.rs` (3 px
+opaque green border, 40 % white fill, opaque red block, a fully transparent
+hole) and screenshots (`import`, `grim`), comparing the exact bounding box
+of the border colour with the expected rectangle. Click-through is proven
+with **injected clicks reaching a logging window underneath**
+(`x11_click_logger`, `wl_click_logger`), with a control: an ordinary window
+on top does take the click.
+
+| Environment | 9 anchors + offset | Transparency | Above windows (restack) | Over full-screen: on / off | Click-through + control | Other |
+|---|---|---|---|---|---|---|
+| X11 Openbox + picom | ✓ pixels | ✓ blended; shaped when picom stops, back when it starts | ✓ | ✓ / ✓ (unmapped) | ✓ 4/4, control 1/0; ✓ shaped | workspaces ✓, RandR monitors ✓, Xft.dpi 1.5 ✓, opacity ✓, resize ✓, hide ✓ (50/50) |
+| X11 KWin (own compositor) | ✓ | ✓ blended | ✓ (KWin restacks; we re-raise) | ✓ / ✓ | ✓ 4/4, control 1/0 | RandR ✓, Xft.dpi ✓ (42/42) |
+| X11 Mutter (own compositor) | ✓ | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | RandR + primary ✓ (42/42) |
+| X11 Xfwm4 (own compositor) | ✓ | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | (43/43) |
+| X11 i3 + picom | ✓ | ✓ | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | (49/49) |
+| X11 no WM + picom | ✓ | ✓; shaped fallback ✓ | ✓ (client raises: 2 restacks) | n/a | ✓ 4/4, control 1/0 | (43/43) |
+| Wayland sway | ✓ pixels | ✓ blended | ✓ overlay layer | ✓ / ✓ (overlay / top) | ✓ 4/4, control 1/0 (virtual pointer) | fractional 1.5 ✓ (360x120 buffer, 1:1), hotplug ✓, atomic resize ✓, idle 0 requests ✓ (44/44) |
+| Wayland KWin (virtual) | protocol | | | layer 3 / 2 | protocol: empty input region | fractional 1.5 ✓, KDE output order (primary) ✓, blur: not offered without GL |
+| Wayland KWin (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | (28/28 incl. virtual) |
+| GNOME: Mutter Wayland + XWayland | ✓ window geometry | not observable (no screenshots) | | ✓ / ✗ (limitation) | ✓ 4/4 to a native Wayland window, control 1/0 | auto → xwayland ✓ (16/16) |
+
+Performance (`scripts/verify-perf.sh`, release build, `overlay_demo`
+presenting a changed 240x80 frame once per second for 60 s; the demo's own
+renderer is trivial, so this is the backend's cost):
+
+| Backend | RSS | CPU over 60 s | Wake-ups per present | Idle (20 s) | After `hide` |
+|---|---|---|---|---|---|
+| X11 (Xvfb + picom) | 3.8 MiB | 1 tick (0.017 %) | ~2 (timer + 1 X event) | 0 wake-ups, 0 ticks | X server pixmaps 2812 → 0 KiB |
+| layer-shell (sway) | 3.8 MiB | 1 tick (0.017 %) | ~2 (timer + `wl_buffer.release`) | 0 wake-ups, 0 ticks | `wl_shm` memory 2816 → 0 KiB |
+
+(1200x600 frame for the `hide` measurement. Process RSS drops by the shm
+size on Wayland; the caller's freed frame stays in glibc's heap on both.)
+
+### How to reproduce
+
+```sh
+cargo build -p horalux-platform --examples
+scripts/verify-x11.sh openbox 51     # kwin 52, mutter 53, xfwm4 54, i3 55, none 56
+scripts/verify-sway.sh
+scripts/verify-kwin-wayland.sh 57    # virtual + nested KWin
+scripts/verify-gnome.sh              # headless Mutter + XWayland
+cargo build -p horalux-platform --examples --release && scripts/verify-perf.sh 60 58
+```
+
+Each script starts its own servers (displays :50-:69, Wayland sockets
+`wayland-hx-plat-*`, a private `XDG_RUNTIME_DIR`), prints `PASS`/`FAIL`/`SKIP`
+lines and kills what it started. Helpers: `examples/overlay_demo.rs`
+(`--anchor --offset --output --over-fullscreen --seconds --size --tick
+--grow --fade --opacity --blur --hide-after --env`), `x11_click_logger`,
+`wl_click_logger`, `wl_virtual_pointer` (gives headless sway a pointer for
+`swaymsg seat - cursor`), `x11_probe` (root background, shape rectangles,
+stacking order, XRes pixmap bytes), `scripts/platform/common.sh`,
+`scripts/platform/mutter_rd.py` (Mutter RemoteDesktop input).
+
+Sandbox notes: `kwin_wayland`'s file capability cannot be exec'd in a
+container; a plain copy runs. KWin's virtual backend has no input devices,
+so clicks go through KWin nested in an Xvfb window. Xvfb needs `-noreset`
+(it resets when the last client leaves, dropping the root background).
+Mutter picks XWayland's display number itself. Headless Mutter has no
+screenshot path without PipeWire.
+
+## Known limitations
+
+* GNOME Wayland: the clock is an XWayland window; it stays above full-screen
+  Wayland windows even with `over_fullscreen = false`, and fractional
+  scaling follows XWayland's (usually scaled-up) rendering.
+* X11 without a compositing manager: no translucency (shaped, opaque
+  pixels), fades are all-or-nothing.
+* X11 `over_fullscreen = false` relies on `_NET_WM_STATE_FULLSCREEN` (EWMH
+  WMs); full-screen windows of WMs without EWMH are not detected.
+* While shown on X11, every top-level `ConfigureNotify` wakes the process
+  (dragging a window: ~60 cheap wake-ups per second); idle desktops cost
+  nothing.
+* KDE blur on Wayland could not be observed (KWin offers the protocol only
+  with its OpenGL blur effect).
+* Not verified anywhere: real GPUs and input devices, a full Plasma or GNOME
+  Shell session (plasmashell, panels, effects), Hyprland and COSMIC (same
+  protocols as sway), multi-monitor Wayland with mixed scales, real HiDPI
+  hardware.

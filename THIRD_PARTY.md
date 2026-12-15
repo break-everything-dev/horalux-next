@@ -10,6 +10,8 @@ in CI against the allow-list in `deny.toml`.
 | What | Where | Source | Licence |
 |---|---|---|---|
 | Platform, IPC and service code patterns | `crates/horalux-platform`, `crates/horalux-core/src/ipc`, `crates/horalux/src` | [Sonolux](https://github.com/break-everything-dev/sonolux) (same owner) | MIT |
+| Platform layer: session detection, X11 connection retry, RandR/`Xft.dpi` helpers, Wayland output conversion | `crates/horalux-platform/src/{env.rs,x11/,wayland/outputs.rs}` (modules say "adapted from Sonolux") | [Sonolux](https://github.com/break-everything-dev/sonolux) `sonolux-platform` (same owner) | MIT |
+| Click-through test clients, virtual pointer, Mutter RemoteDesktop input helper, the compositor verification method (KWin nested in Xvfb, headless sway/Mutter) | `crates/horalux-platform/examples/{x11_click_logger,wl_click_logger,wl_virtual_pointer}.rs`, `scripts/platform/mutter_rd.py`, `scripts/verify-*.sh` | [Sonolux](https://github.com/break-everything-dev/sonolux) `sonolux-platform` (same owner) | MIT |
 | Settings window: IPC worker threads, widget kit, painting helpers, theme detection, mock daemon | `crates/horalux-gui` (modules say "adapted from Sonolux") | [Sonolux](https://github.com/break-everything-dev/sonolux) `sonolux-gui` (same owner) | MIT |
 
 ## Fonts

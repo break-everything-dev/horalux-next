@@ -1,0 +1,88 @@
+# Compatibility: what was tested, and what was not
+
+Horalux is new, so here is exactly what has been tried rather than a list of
+promises. Everything below was tested **headlessly in a container without a
+GPU**: virtual X servers, headless or nested compositors, screenshots checked
+pixel by pixel, and injected (fake) mouse clicks. That is a good way to check
+the logic, and no substitute for your real desktop. Please treat the ✗ and ~
+marks as invitations to report back.
+
+**Legend:** ✓ checked and working. ~ partly checked (see the note). ✗ not
+checked or not possible.
+
+## The on-screen clock, by environment
+
+| Environment | Placed correctly (all 9 positions) | Transparent | Stays above windows | Above full-screen windows (`over_fullscreen = true`) | Hidden by full-screen windows (`over_fullscreen = false`) | Click-through |
+|---|---|---|---|---|---|---|
+| **KDE Plasma, Wayland** (KWin) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ [1] |
+| KDE Plasma, X11 (KWin) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| GNOME, Wayland (Mutter, through XWayland) | ✓ [2] | ~ [2] | ✓ | ✓ | ✗ [3] | ✓ |
+| GNOME, X11 (Mutter) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| sway (and other wlroots compositors) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Xfce (Xfwm4 with its compositor) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Openbox + picom | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| i3 + picom | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Any X11 window manager **without** a compositor | ✓ | ~ [4] | ✓ | ✓ | ✓ | ✓ |
+| Hyprland, COSMIC, river, other layer-shell compositors | ✗ [5] | ✗ | ✗ | ✗ | ✗ | ✗ |
+
+On every environment the clock is never focused, never shows up in a taskbar,
+pager or Alt+Tab, and is on every workspace (checked where the window manager
+has workspaces).
+
+### Also checked
+
+* **Fractional scaling** (125 %, 150 % ... as KDE users often run): checked at
+  150 % on KWin and sway. The clock is rendered at exactly 1.5× and shown
+  pixel for pixel, so text stays sharp.
+* **HiDPI on X11** (`Xft.dpi`, as KDE, GNOME and Xfce set it): checked at
+  144 dpi (1.5×), including a change while the clock is shown.
+* **Several monitors:** `output = "all"`, a named monitor and the primary
+  monitor, monitors added and removed while the clock is shown (sway,
+  KWin's primary output, X11 RandR monitors).
+* **Turning the compositor off and on** (X11): the clock switches between
+  translucent and the shaped look by itself.
+* **Fades and size changes:** opacity changes and frames growing and
+  shrinking keep the clock exactly in its corner; the new size and the new
+  picture are applied together (checked in the Wayland protocol on sway).
+* **Cost:** about 3.8 MB of memory and one CPU tick (10 ms) per minute while
+  updating every second; nothing at all while nothing changes; when the clock
+  is hidden its buffers are freed.
+
+### Notes
+
+1. KWin was run nested inside a virtual X display, which made screenshots and
+   real pointer clicks possible: every click on the clock reached the window
+   behind it. This is KWin's own Wayland server, but not a full Plasma
+   desktop on real hardware. Glass styles ask KWin to blur behind the panel;
+   that could not be observed (KWin's blur needs a GPU).
+2. GNOME's compositor has no layer-shell protocol, so the clock is an X11
+   window through XWayland there. Its position was checked from the window
+   geometry; headless GNOME offers no screenshots, so transparency was not
+   seen.
+3. The XWayland window cannot see GNOME's native Wayland windows, so on GNOME
+   Wayland the clock stays above full-screen windows even with
+   `over_fullscreen = false`.
+4. Without a compositor, X11 cannot blend: the clock is drawn like the
+   classic `osd_clock` (solid pixels, cut to shape), and fades become a
+   simple show/hide. Start a compositor (picom, or your window manager's
+   own) for smooth edges.
+5. Hyprland, COSMIC and other compositors with the layer-shell protocol use
+   the same code path as KDE Plasma and sway, so they are expected to work,
+   but nobody has checked yet.
+
+Versions used: KWin 5.27, Mutter 46, sway 1.9, Xfwm4 4.18, Openbox 3.6, i3
+4.23, picom 10.2, Xvfb 21.1, XWayland 23.2. How each check works, and the
+commands to repeat them, are in the developer document,
+[`dev/platform.md`](dev/platform.md#verification).
+
+## Never verified anywhere
+
+* **Real hardware:** real GPUs, displays, mice and keyboards.
+* **Full desktops:** Plasma with `plasmashell` and its panels and effects,
+  GNOME Shell with extensions, Xfce with real panels.
+* **Hyprland, COSMIC, Cinnamon, MATE**, and other desktops.
+* **Multi-monitor setups with different scales** on Wayland.
+
+If your setup is not in the table, run `horalux doctor` and tell us what it
+says, whether the clock worked or not:
+<https://github.com/break-everything-dev/horalux/issues>.
