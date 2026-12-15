@@ -406,13 +406,21 @@ impl Daemon {
         let now = self.clock.now();
         let view = self.view(now);
         let interval = self.configs.live.behavior.mode == Mode::Interval;
+        let showing_on = self.display.showing_on();
+        let mut warnings = self.warnings.clone();
+        if self.shown.visible && showing_on.is_empty() {
+            warnings.push(format!(
+                "position.output {:?} matches no monitor, so nothing is shown (see `horalux doctor`)",
+                self.configs.live.position.output.to_string()
+            ));
+        }
         StatusInfo {
             version: horalux_core::VERSION.into(),
             pid: std::process::id(),
             uptime_secs: self.started.elapsed().as_secs(),
             backend: self.display.backend(),
             environment: self.display.environment(),
-            visible: self.shown.visible,
+            visible: self.shown.visible && !showing_on.is_empty(),
             paused: self.vis.paused(),
             mode: self.configs.live.behavior.mode,
             next_show_unix_ms: if interval && !self.vis.paused() {
@@ -421,9 +429,9 @@ impl Daemon {
                 None
             },
             config_path: self.config_path.display().to_string(),
-            showing_on: self.display.showing_on(),
+            showing_on,
             rss_kib: rss_kib(),
-            warnings: self.warnings.clone(),
+            warnings,
         }
     }
 
