@@ -194,6 +194,7 @@ impl DateLine {
 
     /// Draw the date centred (or aligned) in a box of width `box_w` whose
     /// date area starts at `top`.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         ctx: &mut Ctx<'_>,

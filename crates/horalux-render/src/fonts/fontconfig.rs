@@ -16,7 +16,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Weak};
 
 use libloading::Library;
 
@@ -123,18 +123,34 @@ impl Api {
     }
 }
 
-/// The loaded library (or why it could not be loaded), and a lock: calls are
-/// serialised because older fontconfig versions are not thread-safe.
-fn api() -> Option<&'static (Api, Mutex<()>)> {
-    static API: OnceLock<Option<(Api, Mutex<()>)>> = OnceLock::new();
-    API.get_or_init(|| match Api::load() {
-        Ok(api) => Some((api, Mutex::new(()))),
+/// The library while at least one [`Session`] uses it. When the last session
+/// ends the library is unloaded again (`dlclose`), returning its code and
+/// data pages: a clock looks fonts up only when its settings change.
+static LOADED: Mutex<Weak<Api>> = Mutex::new(Weak::new());
+/// Serialises every call: older fontconfig versions are not thread-safe.
+static CALLS: Mutex<()> = Mutex::new(());
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn api() -> Option<Arc<Api>> {
+    let mut loaded = lock(&LOADED);
+    if let Some(api) = loaded.upgrade() {
+        return Some(api);
+    }
+    match Api::load() {
+        Ok(api) => {
+            let api = Arc::new(api);
+            *loaded = Arc::downgrade(&api);
+            Some(api)
+        }
         Err(e) => {
-            tracing::info!("{e}; using the bundled font only");
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| tracing::info!("{e}; using the bundled font only"));
             None
         }
-    })
-    .as_ref()
+    }
 }
 
 /// A font file chosen by fontconfig.
@@ -163,8 +179,7 @@ pub(crate) struct ListedFamily {
 
 /// A loaded configuration; destroyed when dropped.
 pub(crate) struct Session {
-    api: &'static Api,
-    lock: &'static Mutex<()>,
+    api: Arc<Api>,
     config: *mut FcConfig,
 }
 
@@ -180,7 +195,7 @@ impl std::fmt::Debug for Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _guard = self.guard();
+        let _guard = lock(&CALLS);
         // SAFETY: `config` came from FcInitLoadConfigAndFonts and is
         // destroyed exactly once, under the lock.
         unsafe { (self.api.config_destroy)(self.config) };
@@ -225,25 +240,21 @@ const OUTLINE: &CStr = c"outline";
 impl Session {
     /// Load the configuration and font caches, or `None` without fontconfig.
     pub(crate) fn open() -> Option<Self> {
-        let (api, lock) = api()?;
+        let api = api()?;
         let config = {
-            let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _guard = lock(&CALLS);
             // SAFETY: no preconditions; NULL means failure.
             unsafe { (api.init_load_config_and_fonts)() }
         };
-        (!config.is_null()).then_some(Self { api, lock, config })
-    }
-
-    fn guard(&self) -> std::sync::MutexGuard<'static, ()> {
-        self.lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        (!config.is_null()).then_some(Self { api, config })
     }
 
     /// The best font for a family name or fontconfig pattern
     /// (`"Inter"`, `"sans-serif"`, `"Fira Sans:style=Book"`), a CSS weight
     /// and slant, optionally required to contain `ch`.
     pub(crate) fn find(&self, family: &str, weight: u16, italic: bool, ch: Option<char>) -> Option<Match> {
-        let a = self.api;
-        let _guard = self.guard();
+        let a = &*self.api;
+        let _guard = lock(&CALLS);
         let name = CString::new(family.replace(['\0'], "")).ok()?;
         // SAFETY: `name` is NUL-terminated; NULL means a parse error.
         let pat = unsafe { (a.name_parse)(name.as_ptr().cast()) };
@@ -342,8 +353,8 @@ impl Session {
 
     /// Every outline font family installed, merged by family name.
     pub(crate) fn list(&self) -> Vec<ListedFamily> {
-        let a = self.api;
-        let _guard = self.guard();
+        let a = &*self.api;
+        let _guard = lock(&CALLS);
         let mut out: std::collections::BTreeMap<String, ListedFamily> = std::collections::BTreeMap::new();
         // SAFETY: every object created here is destroyed here; patterns in
         // the font set are only read while the set is alive.

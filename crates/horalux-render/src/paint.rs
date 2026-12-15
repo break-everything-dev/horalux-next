@@ -128,9 +128,9 @@ fn sk_paint(shader: Shader<'static>) -> tiny_skia::Paint<'static> {
     tiny_skia::Paint { shader, anti_alias: true, ..tiny_skia::Paint::default() }
 }
 
-/// Draw an item, optionally with an outline (colour, width px) under it.
-pub(crate) fn draw_item(pm: &mut Pixmap, item: &Item, outline: Option<(Color, f32)>) {
-    let ts = Transform::identity();
+/// Draw an item, optionally with an outline (colour, width px) under it,
+/// moved by `ts` (paths and gradients alike).
+pub(crate) fn draw_item(pm: &mut Pixmap, item: &Item, outline: Option<(Color, f32)>, ts: Transform) {
     let transparent = item.is_transparent();
     let outline = outline.map(|(c, w)| (c, w * item.outline_scale));
     match &item.fill {
@@ -185,6 +185,18 @@ pub(crate) fn draw_item(pm: &mut Pixmap, item: &Item, outline: Option<(Color, f3
                 );
             }
         }
+    }
+}
+
+impl Item {
+    /// How far the item's pixels can reach beyond its path's bounds, px.
+    pub fn bleed(&self, outline: f32) -> f32 {
+        let stroke = match &self.fill {
+            Fill::Stroke { width, .. } => width / 2.0 + outline,
+            Fill::Paint { .. } => outline + self.embolden / 2.0,
+        };
+        // Square caps and round joins reach a little further than half a width.
+        stroke * 1.5 + 1.0
     }
 }
 
@@ -257,10 +269,17 @@ mod tests {
             Paint::Radial { radial: vec![Color::WHITE, Color::TRANSPARENT] },
             Paint::Radial { radial: vec![] },
         ] {
-            draw_item(&mut pm, &Item::fill(path.clone(), paint, r), Some((Color::BLACK, 1.0)));
+            draw_item(
+                &mut pm,
+                &Item::fill(path.clone(), paint, r),
+                Some((Color::BLACK, 1.0)),
+                Transform::identity(),
+            );
         }
         let line = segment(2.0, 2.0, 30.0, 30.0).unwrap();
-        draw_item(&mut pm, &Item::stroke(line, Color::WHITE, 2.0, LineCap::Round), Some((Color::BLACK, 1.0)));
+        let item = Item::stroke(line, Color::WHITE, 2.0, LineCap::Round);
+        assert!(item.bleed(1.0) > 2.0);
+        draw_item(&mut pm, &item, Some((Color::BLACK, 1.0)), Transform::identity());
         assert!(pm.pixels().iter().any(|p| p.alpha() == 255));
         assert!(polygon(&[]).is_none());
         assert!(circle(5.0, 5.0, 0.0).is_some());

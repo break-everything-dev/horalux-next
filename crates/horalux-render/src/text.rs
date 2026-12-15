@@ -238,9 +238,7 @@ impl Shaper {
             let (path, skew) = match (g.src, g.glyph) {
                 (Source::Proc(p, w), GlyphRef::Char(c)) => {
                     let key = (p, c, w, ghost);
-                    if !self.proc_paths.contains_key(&key) {
-                        self.proc_paths.insert(key, p.outline(c, w, ghost));
-                    }
+                    self.proc_paths.entry(key).or_insert_with(|| p.outline(c, w, ghost));
                     (self.proc_paths.get(&key).and_then(Option::as_ref), 0.0)
                 }
                 (Source::Face(id), GlyphRef::Id(gid)) if !ghost => {

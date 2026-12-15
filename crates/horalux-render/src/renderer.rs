@@ -18,7 +18,7 @@ use crate::text::Shaper;
 
 /// Frames are never larger than this many pixels on a side; a bigger
 /// layout is scaled down to fit.
-pub const MAX_SIDE: u32 = 4096;
+pub const MAX_SIDE: u32 = 2048;
 /// How many output scales keep a cache at once.
 const MAX_SCALES: usize = 4;
 
@@ -187,7 +187,7 @@ fn to_frame(pm: &Pixmap, scale: Scale, opacity: f32, blur: Option<BlurRegion>) -
             if k >= 256 {
                 (a << 24) | (r << 16) | (g << 8) | b
             } else {
-                ((a * k >> 8) << 24) | ((r * k >> 8) << 16) | ((g * k >> 8) << 8) | (b * k >> 8)
+                (((a * k) >> 8) << 24) | (((r * k) >> 8) << 16) | (((g * k) >> 8) << 8) | ((b * k) >> 8)
             }
         })
         .collect();

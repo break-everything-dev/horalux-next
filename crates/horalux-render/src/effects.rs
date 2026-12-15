@@ -122,24 +122,28 @@ pub(crate) fn draw_panel(pm: &mut Pixmap, panel: &Panel, r: Rect, k: f32) {
         let (w, h) = (pm.width() as usize, pm.height() as usize);
         for s in &fx {
             let blurred = blur(mask.data(), w, h, s.blur / 2.0);
-            composite_mask(
-                pm,
-                &blurred,
-                s.dx.round() as i32,
-                s.dy.round() as i32,
-                s.color,
-                1.0,
-                Some(mask.data()),
-            );
+            let m = MaskRef {
+                data: &blurred,
+                width: w,
+                height: h,
+                x: s.dx.round() as i32,
+                y: s.dy.round() as i32,
+            };
+            composite_mask(pm, &m, s.color, 1.0, Some(mask.data()));
         }
     }
-    paint::draw_item(pm, &Item::fill(shape, panel.fill.clone(), r), None);
+    paint::draw_item(pm, &Item::fill(shape, panel.fill.clone(), r), None, Transform::identity());
     if let Some(b) = panel.border.as_ref().filter(|b| b.width > 0.0 && b.color.a > 0) {
         let w = b.width * k;
         let inner =
             Rect::from_ltrb(r.left() + w / 2.0, r.top() + w / 2.0, r.right() - w / 2.0, r.bottom() - w / 2.0);
         if let Some(path) = inner.and_then(|i| paint::rounded_rect(i, (radius - w / 2.0).max(0.0))) {
-            paint::draw_item(pm, &Item::stroke(path, b.color, w, tiny_skia::LineCap::Butt), None);
+            paint::draw_item(
+                pm,
+                &Item::stroke(path, b.color, w, tiny_skia::LineCap::Butt),
+                None,
+                Transform::identity(),
+            );
         }
     }
 }
@@ -151,15 +155,36 @@ pub(crate) struct Scratch {
 }
 
 /// Draw a layer onto `canvas`: `under` items, then shadows, glow, and the
-/// ink itself (with its outline).
+/// ink itself (with its outline). Effects are computed only over the ink's
+/// bounding box (plus the effects' reach), not the whole canvas.
 pub(crate) fn draw_layer(canvas: &mut Pixmap, layer: &Layer, fx: &Effects, scratch: &mut Scratch) {
     for item in &layer.under {
-        paint::draw_item(canvas, item, None);
+        paint::draw_item(canvas, item, None, Transform::identity());
     }
-    if layer.ink.is_empty() {
+    let outline = fx.outline.map_or(0.0, |(_, w)| w);
+    let Some(bounds) =
+        layer.ink.iter().map(|i| (i.path.bounds(), i.bleed(outline))).fold(None, |acc, (b, e)| {
+            let (l, t, r, bt) = (b.left() - e, b.top() - e, b.right() + e, b.bottom() + e);
+            Some(match acc {
+                None => (l, t, r, bt),
+                Some((al, at, ar, ab)) => {
+                    (f32::min(al, l), f32::min(at, t), f32::max(ar, r), f32::max(ab, bt))
+                }
+            })
+        })
+    else {
+        return;
+    };
+    let sides = fx.sides();
+    let (cw, ch) = (canvas.width() as f32, canvas.height() as f32);
+    let x0 = (bounds.0 - sides.left).floor().clamp(0.0, cw);
+    let y0 = (bounds.1 - sides.top).floor().clamp(0.0, ch);
+    let x1 = (bounds.2 + sides.right).ceil().clamp(0.0, cw);
+    let y1 = (bounds.3 + sides.bottom).ceil().clamp(0.0, ch);
+    let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+    if w == 0 || h == 0 {
         return;
     }
-    let (w, h) = (canvas.width(), canvas.height());
     let ink = match scratch.ink.take() {
         Some(mut p) if p.width() == w && p.height() == h => {
             p.fill(tiny_skia::Color::TRANSPARENT);
@@ -168,9 +193,11 @@ pub(crate) fn draw_layer(canvas: &mut Pixmap, layer: &Layer, fx: &Effects, scrat
         _ => Pixmap::new(w, h),
     };
     let Some(mut ink) = ink else { return };
+    let ts = Transform::from_translate(-x0, -y0);
     for item in &layer.ink {
-        paint::draw_item(&mut ink, item, fx.outline);
+        paint::draw_item(&mut ink, item, fx.outline, ts);
     }
+    let (ox, oy) = (x0 as i32, y0 as i32);
     if !fx.shadows.is_empty() || fx.glow.is_some() {
         let alpha: Vec<u8> = ink.pixels().iter().map(|p| p.alpha()).collect();
         let (wu, hu) = (w as usize, h as usize);
@@ -184,54 +211,54 @@ pub(crate) fn draw_layer(canvas: &mut Pixmap, layer: &Layer, fx: &Effects, scrat
         };
         for s in &fx.shadows {
             let i = blurred(&mut cache, s.blur / 2.0);
-            composite_mask(canvas, &cache[i].1, s.dx.round() as i32, s.dy.round() as i32, s.color, 1.0, None);
+            let (x, y) = (ox + s.dx.round() as i32, oy + s.dy.round() as i32);
+            let m = MaskRef { data: &cache[i].1, width: wu, height: hu, x, y };
+            composite_mask(canvas, &m, s.color, 1.0, None);
         }
         if let Some((r, color, strength)) = fx.glow {
             let i = blurred(&mut cache, r / 2.0);
-            composite_mask(canvas, &cache[i].1, 0, 0, color, strength, None);
+            let m = MaskRef { data: &cache[i].1, width: wu, height: hu, x: ox, y: oy };
+            composite_mask(canvas, &m, color, strength, None);
         }
     }
-    canvas.draw_pixmap(0, 0, ink.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    canvas.draw_pixmap(ox, oy, ink.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     scratch.ink = Some(ink);
 }
 
-/// Composite `color × mask × strength` onto `pm`, the mask shifted by
-/// `(dx, dy)`. With `cutout`, the shadow is hidden where the cutout mask is
-/// opaque (a panel's shadow must not darken a translucent panel itself).
-fn composite_mask(
-    pm: &mut Pixmap,
-    mask: &[u8],
-    dx: i32,
-    dy: i32,
-    color: Color,
-    strength: f32,
-    cutout: Option<&[u8]>,
-) {
+/// An alpha mask placed at `(x, y)` on a canvas.
+struct MaskRef<'a> {
+    data: &'a [u8],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+}
+
+/// Composite `color × mask × strength` onto `pm`. With `cutout` (a
+/// canvas-sized mask), the result is hidden where the cutout is opaque (a
+/// panel's shadow must not darken a translucent panel itself).
+fn composite_mask(pm: &mut Pixmap, m: &MaskRef<'_>, color: Color, strength: f32, cutout: Option<&[u8]>) {
     let (w, h) = (pm.width() as i32, pm.height() as i32);
     let ca = u32::from(color.a);
     let k = (strength.clamp(0.0, 8.0) * 256.0) as u32;
+    let (mw, mh) = (m.width as i32, m.height as i32);
+    let (ys, ye) = (m.y.max(0), (m.y + mh).min(h));
+    let (xs, xe) = (m.x.max(0), (m.x + mw).min(w));
     let data = pm.data_mut();
-    for y in 0..h {
-        let sy = y - dy;
-        if sy < 0 || sy >= h {
-            continue;
-        }
-        for x in 0..w {
-            let sx = x - dx;
-            if sx < 0 || sx >= w {
-                continue;
-            }
-            let m = u32::from(mask[(sy * w + sx) as usize]);
-            if m == 0 {
+    for y in ys..ye {
+        let mrow = ((y - m.y) * mw) as usize;
+        for x in xs..xe {
+            let mv = u32::from(m.data[mrow + (x - m.x) as usize]);
+            if mv == 0 {
                 continue;
             }
             let i = (y * w + x) as usize;
-            let m = ((m * k) >> 8).min(255);
-            let m = match cutout {
-                Some(c) => m * (255 - u32::from(c[i])) / 255,
-                None => m,
+            let mv = ((mv * k) >> 8).min(255);
+            let mv = match cutout {
+                Some(c) => mv * (255 - u32::from(c[i])) / 255,
+                None => mv,
             };
-            let a = m * ca / 255;
+            let a = mv * ca / 255;
             if a == 0 {
                 continue;
             }
@@ -371,7 +398,8 @@ mod tests {
     fn composite_stays_premultiplied() {
         let mut pm = Pixmap::new(8, 8).unwrap();
         let mask = vec![200u8; 64];
-        composite_mask(&mut pm, &mask, 2, -1, Color::rgba(255, 128, 0, 180), 2.0, None);
+        let m = MaskRef { data: &mask, width: 8, height: 8, x: 2, y: -1 };
+        composite_mask(&mut pm, &m, Color::rgba(255, 128, 0, 180), 2.0, None);
         assert!(pm.pixels().iter().all(|p| p.red() <= p.alpha() && p.green() <= p.alpha()));
         assert_eq!(pm.pixel(0, 0).map(|p| p.alpha()), Some(0), "shifted right by 2");
     }

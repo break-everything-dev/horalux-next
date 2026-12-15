@@ -86,9 +86,8 @@ impl Word {
                 for row in GRID {
                     for c in row.chars() {
                         let c = if lower { c.to_ascii_lowercase() } else { c };
-                        if !letters.contains_key(&c) {
-                            let line = ctx.shaper.layout(ctx.db, &c.to_string(), &style, ctx.k);
-                            letters.insert(c, line);
+                        if let std::collections::hash_map::Entry::Vacant(e) = letters.entry(c) {
+                            e.insert(ctx.shaper.layout(ctx.db, &c.to_string(), &style, ctx.k));
                         }
                     }
                 }
