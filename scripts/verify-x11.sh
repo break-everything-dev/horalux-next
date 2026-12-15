@@ -45,7 +45,7 @@ esac >"$OUT/wm.log" 2>&1
 for _ in $(seq 1 60); do
     "$EX/overlay_demo" --env >"$OUT/env.txt" 2>/dev/null
     if [ "$WM" = none ] || grep -q 'X11 WM: *[^ -]' "$OUT/env.txt"; then
-        case $WM in kwin) break ;; *) grep -q 'X11 compositing: *yes' "$OUT/env.txt" && break ;; esac
+        grep -q "X11 compositing: *yes" "$OUT/env.txt" && break # KWin may start compositing late
     fi
     sleep 0.5
 done
