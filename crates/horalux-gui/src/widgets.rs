@@ -509,47 +509,53 @@ pub fn segmented_enabled<T: PartialEq + Copy>(
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            let group = egui::UiBuilder::new()
-                .layout(Layout::left_to_right(Align::Center))
-                .accessibility_role(Role::RadioGroup)
-                .accessibility_label(name);
+            let group = egui::UiBuilder::new().accessibility_role(Role::RadioGroup).accessibility_label(name);
             ui.scope_builder(group, |ui| {
-                for (option, label) in options {
-                    let selected = *value == *option;
-                    let size = text_size(ui, label, font::label_small()) + vec2(22.0, 0.0);
-                    let sense = if enabled { Sense::click() } else { Sense::hover() };
-                    let (rect, response) = ui.allocate_exact_size(vec2(size.x.max(40.0), 26.0), sense);
-                    response
-                        .widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, selected, *label));
-                    let r = f32::from(radius::CONTROL - 1);
-                    if selected {
-                        let fill = if tokens.dark { tokens.hover() } else { tokens.surface };
-                        ui.painter().rect_filled(rect, r, fill);
-                        ui.painter().rect_stroke(
-                            rect,
-                            r,
-                            Stroke::new(
-                                1.0_f32,
-                                if tokens.dark { fade(tokens.text, 0.08) } else { tokens.line },
-                            ),
-                            StrokeKind::Inside,
+                ui.horizontal(|ui| {
+                    for (option, label) in options {
+                        let selected = *value == *option;
+                        let size = text_size(ui, label, font::label_small()) + vec2(22.0, 0.0);
+                        let sense = if enabled { Sense::click() } else { Sense::hover() };
+                        let (rect, response) = ui.allocate_exact_size(vec2(size.x.max(40.0), 26.0), sense);
+                        response.widget_info(|| {
+                            WidgetInfo::selected(Role::RadioButton, enabled, selected, *label)
+                        });
+                        let r = f32::from(radius::CONTROL - 1);
+                        if selected {
+                            let fill = if tokens.dark { tokens.hover() } else { tokens.surface };
+                            ui.painter().rect_filled(rect, r, fill);
+                            ui.painter().rect_stroke(
+                                rect,
+                                r,
+                                Stroke::new(
+                                    1.0_f32,
+                                    if tokens.dark { fade(tokens.text, 0.08) } else { tokens.line },
+                                ),
+                                StrokeKind::Inside,
+                            );
+                        } else if enabled && response.hovered() {
+                            ui.painter().rect_filled(rect, r, fade(tokens.hover(), 0.6));
+                        }
+                        let fg = if selected || (enabled && response.hovered()) {
+                            tokens.text
+                        } else {
+                            tokens.text_dim
+                        };
+                        let fg = if enabled { fg } else { fade(fg, 0.45) };
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            *label,
+                            font::label_small(),
+                            fg,
                         );
-                    } else if enabled && response.hovered() {
-                        ui.painter().rect_filled(rect, r, fade(tokens.hover(), 0.6));
+                        focus_ring(ui, &response, rect, r, tokens);
+                        if enabled && response.clicked() && !selected {
+                            *value = *option;
+                            changed = true;
+                        }
                     }
-                    let fg = if selected || (enabled && response.hovered()) {
-                        tokens.text
-                    } else {
-                        tokens.text_dim
-                    };
-                    let fg = if enabled { fg } else { fade(fg, 0.45) };
-                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, *label, font::label_small(), fg);
-                    focus_ring(ui, &response, rect, r, tokens);
-                    if enabled && response.clicked() && !selected {
-                        *value = *option;
-                        changed = true;
-                    }
-                }
+                })
             });
         });
     changed

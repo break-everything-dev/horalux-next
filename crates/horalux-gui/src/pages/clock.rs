@@ -95,8 +95,8 @@ impl HoraluxApp {
                 for &(face, name, blurb) in row {
                     let (rect, response) = ui.allocate_exact_size(vec2(w, 132.0), Sense::click());
                     let selected = config.clock.face == face;
-                    let name = format!("{name} face: {blurb}");
-                    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, &name));
+                    let spoken = format!("{name} face: {blurb}");
+                    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, &spoken));
                     let painter = ui.painter();
                     let r = f32::from(radius::TILE);
                     let fill = if response.hovered() { tokens.hover() } else { tokens.raised };
