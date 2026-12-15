@@ -115,6 +115,7 @@ fn pick_row(ui: &mut Ui, tokens: &Tokens, item: &PickItem, selected: bool, revea
     let painter = ui.painter();
     if selected {
         painter.rect_filled(rect, radius::CONTROL, tokens.accent_soft());
+        painter.rect_stroke(rect, radius::CONTROL, tokens.selected_stroke(), StrokeKind::Inside);
     } else if response.hovered() || response.has_focus() {
         painter.rect_filled(rect, radius::CONTROL, tokens.raised);
     }

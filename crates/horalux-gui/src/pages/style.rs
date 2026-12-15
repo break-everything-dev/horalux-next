@@ -378,6 +378,12 @@ impl HoraluxApp {
                             let p = ui.painter();
                             if selected {
                                 p.rect_filled(rect, radius::CONTROL, tokens.accent_soft());
+                                p.rect_stroke(
+                                    rect,
+                                    radius::CONTROL,
+                                    tokens.selected_stroke(),
+                                    egui::StrokeKind::Inside,
+                                );
                             } else if resp.hovered() {
                                 p.rect_filled(rect, radius::CONTROL, tokens.raised);
                             }
