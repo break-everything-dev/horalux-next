@@ -1,0 +1,415 @@
+//! Rendering clocks off the UI thread with `horalux-render`, exactly as the
+//! daemon draws them, and caching the results as textures.
+//!
+//! One background thread owns the style registry and the renderer. It serves
+//! two kinds of work:
+//!
+//! * the **main preview**: a single slot where the newest request replaces
+//!   any older one not yet started (typing or dragging never queues up stale
+//!   frames);
+//! * **thumbnails** (style gallery, face cards, font rows): a queue, served
+//!   after the main preview, deduplicated by key and kept in memory.
+//!
+//! The thread sleeps on a condition variable when there is nothing to do.
+//! Every finished job wakes the UI with `request_repaint`.
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+use chrono::{DateTime, NaiveTime, TimeZone as _, Utc};
+use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions, Vec2};
+use horalux_core::config::{Config, Face};
+use horalux_core::format::Zone;
+use horalux_core::frame::{Frame, Scale};
+use horalux_core::style::StyleRegistry;
+
+/// Most thumbnails kept in memory before the oldest are dropped.
+const MAX_THUMBS: usize = 360;
+
+/// What a thumbnail shows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ThumbKind {
+    /// A style in the gallery.
+    Style(String),
+    /// A face card on the Clock page.
+    Face(Face),
+    /// A row of the font picker.
+    Font(String),
+}
+
+/// Identifies a thumbnail: what it shows plus a hash of everything else
+/// that affects it (clock settings, scale, date).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ThumbKey {
+    /// What it shows.
+    pub kind: ThumbKind,
+    /// Hash of the inputs.
+    pub hash: u64,
+}
+
+/// A rendered clock as a texture.
+#[derive(Clone)]
+pub struct Rendered {
+    /// The texture.
+    pub texture: TextureHandle,
+    /// Size in points (logical pixels).
+    pub size: Vec2,
+}
+
+impl std::fmt::Debug for Rendered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rendered").field("size", &self.size).finish_non_exhaustive()
+    }
+}
+
+struct Job {
+    config: Config,
+    now: DateTime<Utc>,
+    scale: f32,
+}
+
+enum Slot {
+    Main(u64),
+    Thumb(ThumbKey),
+    Fonts,
+}
+
+struct Done {
+    slot: Slot,
+    image: Option<(ColorImage, Vec2)>,
+    warnings: Vec<String>,
+    fonts: Vec<FontChoice>,
+}
+
+/// A font the user can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontChoice {
+    /// The value for `appearance.font`.
+    pub family: String,
+    /// What the picker shows.
+    pub label: String,
+}
+
+#[derive(Default)]
+struct Queue {
+    main: Option<(u64, Job)>,
+    thumbs: VecDeque<(ThumbKey, Job)>,
+    fonts: bool,
+    stop: bool,
+}
+
+type Shared = Arc<(Mutex<Queue>, Condvar)>;
+
+fn lock(shared: &Shared) -> MutexGuard<'_, Queue> {
+    shared.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The render service and its texture cache.
+pub struct Renders {
+    shared: Shared,
+    done: Receiver<Done>,
+    ctx: egui::Context,
+    main: Option<Rendered>,
+    main_key: Option<u64>,
+    main_failed: bool,
+    thumbs: HashMap<ThumbKey, Option<Rendered>>,
+    pending: HashSet<ThumbKey>,
+    order: VecDeque<ThumbKey>,
+    fonts: Option<Vec<FontChoice>>,
+    fonts_requested: bool,
+    main_warnings: Vec<String>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for Renders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Renders").field("thumbs", &self.thumbs.len()).finish_non_exhaustive()
+    }
+}
+
+impl Renders {
+    /// Start the render thread with `registry` (built-in plus user styles).
+    pub fn new(ctx: &egui::Context, registry: StyleRegistry) -> Self {
+        let shared: Shared = Arc::default();
+        let (tx, rx) = mpsc::channel();
+        let thread = {
+            let shared = shared.clone();
+            let ctx = ctx.clone();
+            std::thread::Builder::new()
+                .name("horalux-render".into())
+                .spawn(move || render_loop(&shared, &registry, &tx, &ctx))
+                .map_err(|e| tracing::error!("cannot start the render thread: {e}"))
+                .ok()
+        };
+        Self {
+            shared,
+            done: rx,
+            ctx: ctx.clone(),
+            main: None,
+            main_key: None,
+            main_failed: false,
+            thumbs: HashMap::new(),
+            pending: HashSet::new(),
+            order: VecDeque::new(),
+            fonts: None,
+            fonts_requested: false,
+            main_warnings: Vec::new(),
+            thread,
+        }
+    }
+
+    /// Upload finished renders. Call once per frame.
+    pub fn poll(&mut self) {
+        while let Ok(done) = self.done.try_recv() {
+            let rendered = done.image.map(|(image, size)| Rendered {
+                texture: self.ctx.load_texture("horalux-clock", image, TextureOptions::LINEAR),
+                size,
+            });
+            match done.slot {
+                Slot::Main(key) => {
+                    self.main_failed = rendered.is_none();
+                    self.main_warnings = done.warnings;
+                    if Some(key) == self.main_key || rendered.is_some() {
+                        self.main = rendered.or(self.main.take());
+                    }
+                }
+                Slot::Thumb(key) => {
+                    self.pending.remove(&key);
+                    self.order.push_back(key.clone());
+                    self.thumbs.insert(key, rendered);
+                    while self.order.len() > MAX_THUMBS {
+                        if let Some(old) = self.order.pop_front() {
+                            self.thumbs.remove(&old);
+                        }
+                    }
+                }
+                Slot::Fonts => self.fonts = Some(done.fonts),
+            }
+        }
+    }
+
+    /// The main preview of `config` at `now`, rendered at `scale` (the
+    /// window's pixels per point). Requests a new render when the inputs
+    /// changed; until it arrives the previous one is returned.
+    pub fn main(&mut self, config: &Config, now: DateTime<Utc>, scale: f32) -> Option<&Rendered> {
+        let key = hash_of(&(config.to_toml_string(), now.timestamp(), scale.to_bits()));
+        if self.main_key != Some(key) {
+            self.main_key = Some(key);
+            let mut q = lock(&self.shared);
+            q.main = Some((key, Job { config: config.clone(), now, scale }));
+            self.shared.1.notify_one();
+        }
+        self.main.as_ref()
+    }
+
+    /// Whether the last main render failed (nothing to draw).
+    pub fn main_failed(&self) -> bool {
+        self.main_failed
+    }
+
+    /// What the renderer had to say about the main preview's settings
+    /// (missing font, invalid override ...).
+    pub fn main_warnings(&self) -> &[String] {
+        &self.main_warnings
+    }
+
+    /// A thumbnail, queued if needed. `basis` is a hash of every setting
+    /// that affects it besides `kind` (see [`hash_of`]); `make` builds its
+    /// configuration and is only called when the thumbnail is not cached.
+    pub fn thumb(
+        &mut self,
+        kind: ThumbKind,
+        scale: f32,
+        basis: u64,
+        make: impl FnOnce() -> Config,
+    ) -> Option<&Rendered> {
+        let today = chrono::Local::now().date_naive();
+        let key = ThumbKey { kind, hash: hash_of(&(basis, scale.to_bits(), today)) };
+        if !self.thumbs.contains_key(&key) && !self.pending.contains(&key) {
+            let config = make();
+            let now = sample_time(&config);
+            let mut q = lock(&self.shared);
+            q.thumbs.push_back((key.clone(), Job { config, now, scale }));
+            self.shared.1.notify_one();
+            self.pending.insert(key.clone());
+        }
+        self.thumbs.get(&key).and_then(Option::as_ref)
+    }
+
+    /// Every font the renderer can use (queried once, off the UI thread).
+    pub fn fonts(&mut self) -> Option<&[FontChoice]> {
+        if !self.fonts_requested {
+            self.fonts_requested = true;
+            lock(&self.shared).fonts = true;
+            self.shared.1.notify_one();
+        }
+        self.fonts.as_deref()
+    }
+}
+
+impl Drop for Renders {
+    fn drop(&mut self) {
+        lock(&self.shared).stop = true;
+        self.shared.1.notify_all();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// A stable hash of anything hashable.
+pub fn hash_of<T: Hash>(value: &T) -> u64 {
+    let mut h = DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
+}
+
+/// A hash of a whole configuration (it has floats and tables, so no `Hash`).
+pub fn config_hash(config: &Config) -> u64 {
+    hash_of(&config.to_toml_string())
+}
+
+/// The time shown on thumbnails: 10:09:30 today in the clock's time zone
+/// (the classic watch-advert time: both hands clear of the numerals), so
+/// thumbnails stay valid all day.
+pub fn sample_time(config: &Config) -> DateTime<Utc> {
+    let now = Utc::now();
+    let t = NaiveTime::from_hms_opt(10, 9, 30).unwrap_or_default();
+    let (date, local) = match Zone::from_setting(&config.clock.timezone) {
+        Zone::Local => {
+            let d = chrono::Local::now().date_naive();
+            (d, chrono::Local.from_local_datetime(&d.and_time(t)).earliest().map(|dt| dt.with_timezone(&Utc)))
+        }
+        Zone::Named(tz) => {
+            let d = now.with_timezone(&tz).date_naive();
+            (d, tz.from_local_datetime(&d.and_time(t)).earliest().map(|dt| dt.with_timezone(&Utc)))
+        }
+    };
+    local.unwrap_or_else(|| date.and_time(t).and_utc())
+}
+
+fn render_loop(shared: &Shared, registry: &StyleRegistry, out: &Sender<Done>, ctx: &egui::Context) {
+    let mut renderer = horalux_render::Renderer::new();
+    loop {
+        let (slot, job) = {
+            let mut q = lock(shared);
+            loop {
+                if q.stop {
+                    return;
+                }
+                if let Some((key, job)) = q.main.take() {
+                    break (Slot::Main(key), Some(job));
+                }
+                if q.fonts {
+                    q.fonts = false;
+                    break (Slot::Fonts, None);
+                }
+                if let Some((key, job)) = q.thumbs.pop_back() {
+                    // Newest first: what the user is looking at now.
+                    break (Slot::Thumb(key), Some(job));
+                }
+                q = shared.1.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+        };
+        let done = match job {
+            Some(job) => {
+                let (frame, warnings) =
+                    backend::render(&mut renderer, &job.config, registry, job.now, job.scale);
+                tracing::debug!("rendered {:?}", frame.as_ref().map(|f| (f.width(), f.height())));
+                let image = frame.map(|frame| {
+                    let size = Vec2::new(frame.width() as f32, frame.height() as f32) / job.scale;
+                    (to_image(&frame), size)
+                });
+                Done { slot, image, warnings, fonts: Vec::new() }
+            }
+            None => Done { slot, image: None, warnings: Vec::new(), fonts: backend::font_families() },
+        };
+        if out.send(done).is_err() {
+            return;
+        }
+        ctx.request_repaint();
+    }
+}
+
+/// Convert a premultiplied ARGB32 frame to an egui image (also premultiplied).
+pub fn to_image(frame: &Frame) -> ColorImage {
+    let pixels = frame
+        .pixels()
+        .iter()
+        .map(|&p| Color32::from_rgba_premultiplied((p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8))
+        .collect();
+    ColorImage::new([frame.width() as usize, frame.height() as usize], pixels)
+}
+
+/// The scale to render at for `pixels_per_point`.
+pub fn scale_for(pixels_per_point: f32) -> Scale {
+    Scale::from_f64(f64::from(pixels_per_point))
+}
+
+/// The bridge to `horalux-render`.
+mod backend {
+    use chrono::{DateTime, Utc};
+    use horalux_core::config::Config;
+    use horalux_core::frame::Frame;
+    use horalux_core::style::StyleRegistry;
+    use horalux_render::{BUILTIN_FAMILIES, Renderer, Scene, list_font_families};
+
+    use super::FontChoice;
+
+    /// Render `config` at `now` and `scale`, with the scene's warnings;
+    /// `None` when there is nothing to draw.
+    pub fn render(
+        renderer: &mut Renderer,
+        config: &Config,
+        registry: &StyleRegistry,
+        now: DateTime<Utc>,
+        scale: f32,
+    ) -> (Option<Frame>, Vec<String>) {
+        let (scene, warnings) = Scene::new(config, registry);
+        let frame = renderer.render(&scene, now, super::scale_for(scale));
+        if frame.is_empty() {
+            tracing::debug!("nothing to draw for this scene: {warnings:?}");
+        }
+        ((!frame.is_empty()).then_some(frame), warnings)
+    }
+
+    /// Every family the renderer can use: built-in procedural fonts (with
+    /// their descriptions), then the installed families.
+    pub fn font_families() -> Vec<FontChoice> {
+        list_font_families()
+            .into_iter()
+            .map(|f| {
+                let label = BUILTIN_FAMILIES
+                    .iter()
+                    .find(|(name, _)| *name == f.name)
+                    .map_or_else(|| f.name.clone(), |(_, desc)| (*desc).to_owned());
+                FontChoice { family: f.name, label }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_convert_to_premultiplied_images() {
+        let frame = Frame::from_pixels(2, 1, Scale::ONE, vec![0x80402010, 0xff_ff_ff_ff]).unwrap();
+        let image = to_image(&frame);
+        assert_eq!(image.size, [2, 1]);
+        assert_eq!(image.pixels[0], Color32::from_rgba_premultiplied(0x40, 0x20, 0x10, 0x80));
+        assert_eq!(image.pixels[1], Color32::WHITE);
+    }
+
+    #[test]
+    fn sample_time_is_ten_past_ten_in_the_clock_zone() {
+        let mut config = Config::default();
+        config.clock.timezone = "Asia/Tokyo".into();
+        let t = sample_time(&config).with_timezone(&chrono_tz::Asia::Tokyo);
+        assert_eq!(t.format("%H:%M:%S").to_string(), "10:09:30");
+    }
+}
