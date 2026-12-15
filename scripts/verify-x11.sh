@@ -7,7 +7,8 @@
 # off, compositor stop/start, opacity, resizing and hide/show.
 #
 # Usage: scripts/verify-x11.sh [openbox|kwin|mutter|xfwm4|i3|none] [display-number 50-69]
-#   openbox, i3 and none run picom (xrender) as the compositing manager;
+#   openbox, i3 and none run picom (xrender, shadows on, so the "no shadow"
+#   check means something) as the compositing manager;
 #   xfwm4 and mutter use their own; KWin's compositor cannot start without
 #   a GPU in a container, so KWin runs uncomposited (shaped fallback).
 # Needs: Xvfb, xdotool, xprop, xwininfo, wmctrl, ImageMagick, picom, the WM.
@@ -29,7 +30,7 @@ for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 "$EX/x11_probe" root-bg $BG
 
 COMPOSITOR=""
-start_picom() { picom --backend xrender --no-fading-openclose >>"$OUT/picom.log" 2>&1 & COMPOSITOR=$!; PIDS+=($!); }
+start_picom() { picom --backend xrender --shadow --no-fading-openclose >>"$OUT/picom.log" 2>&1 & COMPOSITOR=$!; PIDS+=($!); }
 case $WM in
     openbox) bg openbox --sm-disable; sleep 1; start_picom ;;
     kwin) bg dbus-run-session -- env QT_QPA_PLATFORM=xcb kwin_x11 --replace ;;

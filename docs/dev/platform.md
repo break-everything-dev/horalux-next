@@ -274,7 +274,9 @@ honoured there).
 
 ## Verification
 
-Everything runs headless in the container (no GPU, software rendering):
+Everything runs headless in the container (no GPU, software rendering; picom
+runs with shadows on, so the "no shadow" check is meaningful: ordinary windows
+get one, the clock does not):
 Xvfb 21.1, Xwayland 23.2, picom 10.2 (xrender), Openbox 3.6.1, Xfwm4 4.18, i3
 4.23, KWin 5.27.11 (X11, Wayland virtual and nested), Mutter 46.2 (X11 and
 headless Wayland), sway 1.9 (headless, pixman renderer).
