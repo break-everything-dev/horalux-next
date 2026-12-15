@@ -40,30 +40,87 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
-fn session_checks(out: &mut Vec<Check>) {
+/// Whether this is a KDE Plasma session.
+fn is_kde(env: &horalux_platform::EnvironmentInfo) -> bool {
+    env.desktop.as_deref().is_some_and(|d| d.to_uppercase().contains("KDE"))
+        || env.compositor.as_deref().is_some_and(|c| c.starts_with("kwin"))
+        || env.x11_wm.as_deref().is_some_and(|w| w.to_lowercase().contains("kwin"))
+}
+
+fn session_checks(out: &mut Vec<Check>, config: Option<&horalux_core::config::Config>) {
     let wayland = env("WAYLAND_DISPLAY");
     let x11 = env("DISPLAY");
-    let desktop = env("XDG_CURRENT_DESKTOP").unwrap_or_else(|| "unknown desktop".into());
-    let kind = env("XDG_SESSION_TYPE").unwrap_or_else(|| "unknown".into());
-    let mark = if wayland.is_some() || x11.is_some() { Mark::Ok } else { Mark::Fail };
-    out.push(check(
-        "session",
-        mark,
-        format!(
-            "{desktop}, session type {kind}, WAYLAND_DISPLAY={}, DISPLAY={}",
-            wayland.as_deref().unwrap_or("(unset)"),
-            x11.as_deref().unwrap_or("(unset)")
-        ),
-        (mark == Mark::Fail).then(|| "run Horalux inside a graphical session".to_owned()),
-    ));
-    // What the platform layer finds (only useful when there is a display).
-    if mark == Mark::Ok {
-        let mut seen = Vec::new();
-        for line in crate::daemon::integration::environment_report() {
-            if !seen.contains(&line) {
-                out.push(check("session", Mark::Info, line.clone(), None));
-                seen.push(line);
-            }
+    if wayland.is_none() && x11.is_none() {
+        out.push(check(
+            "session",
+            Mark::Fail,
+            "no display: neither WAYLAND_DISPLAY nor DISPLAY is set",
+            Some("run Horalux inside your desktop session (not over ssh or from a plain console)".into()),
+        ));
+        return;
+    }
+    let info = crate::daemon::integration::environment();
+    let kind = if wayland.is_some() { "Wayland" } else { "X11" };
+    let desktop = info.desktop.clone().unwrap_or_else(|| "unknown desktop".into());
+    let server = info.compositor.clone().or_else(|| info.x11_wm.clone());
+    let summary = match &server {
+        Some(s) => format!("{desktop} ({kind}), {s}"),
+        None => format!("{desktop} ({kind})"),
+    };
+    match info.backend {
+        Some("layer-shell") => {
+            out.push(check(
+                "session",
+                Mark::Ok,
+                format!("{summary}: layer-shell overlay, click-through"),
+                None,
+            ));
+        }
+        Some(b) => out.push(check("session", Mark::Ok, format!("{summary}: {b} overlay"), None)),
+        None => out.push(check(
+            "session",
+            Mark::Fail,
+            format!("{summary}: no way to show an overlay here"),
+            Some("`horalux daemon` logs the reason; please report it with this output".into()),
+        )),
+    }
+    // Glass styles ask for blur behind their panel (KWin only).
+    if let Some(config) = config {
+        let (blur, style) = crate::daemon::integration::style_blur(config);
+        if blur {
+            let (mark, message, hint) = if info.kde_blur {
+                (Mark::Ok, format!("KWin's blur is on: the {style:?} panel blurs what is behind it"), None)
+            } else if is_kde(&info) && info.backend == Some("layer-shell") {
+                (
+                    Mark::Warn,
+                    format!("KWin offers no blur right now, so the {style:?} panel is not frosted"),
+                    Some(
+                        "turn on System Settings \u{2192} Window Management \u{2192} Desktop Effects \u{2192} \
+                         Blur (it needs OpenGL compositing)"
+                            .into(),
+                    ),
+                )
+            } else if is_kde(&info) {
+                (
+                    Mark::Info,
+                    format!("on X11 the {style:?} panel is frosted when KWin's Blur effect is on"),
+                    None,
+                )
+            } else {
+                (
+                    Mark::Info,
+                    format!("this desktop cannot blur behind windows: the {style:?} panel is plain"),
+                    None,
+                )
+            };
+            out.push(check("session", mark, message, hint));
+        }
+    }
+    let mut seen = Vec::new();
+    for note in info.notes {
+        if !seen.contains(&note) {
+            out.push(check("session", Mark::Warn, note.clone(), None));
+            seen.push(note);
         }
     }
 }
@@ -116,8 +173,12 @@ fn daemon_checks(out: &mut Vec<Check>) {
                     None,
                 ));
                 if let Some(kib) = s.rss_kib {
-                    let mark = if kib > 12 * 1024 { Mark::Warn } else { Mark::Ok };
-                    out.push(check("daemon", mark, format!("memory {:.1} MB", kib as f64 / 1024.0), None));
+                    out.push(check(
+                        "daemon",
+                        Mark::Info,
+                        format!("memory {:.1} MB", kib as f64 / 1024.0),
+                        None,
+                    ));
                 }
                 for w in s.warnings {
                     out.push(check("config", Mark::Warn, w, None));
@@ -148,7 +209,9 @@ fn daemon_checks(out: &mut Vec<Check>) {
     }
 }
 
-fn config_checks(out: &mut Vec<Check>) {
+/// `effective`: the settings in effect (the daemon's, which may not be
+/// saved yet), used for the font check; the file is checked as written.
+fn config_checks(out: &mut Vec<Check>, effective: Option<&horalux_core::config::Config>) {
     let path = paths::config_file();
     match horalux_core::config::Config::load(&path) {
         Ok((config, warnings)) => {
@@ -160,9 +223,7 @@ fn config_checks(out: &mut Vec<Check>) {
             for w in all {
                 out.push(check("config", Mark::Warn, w, Some("`horalux config edit`".into())));
             }
-            for line in crate::daemon::integration::font_report(&config) {
-                out.push(check("fonts", Mark::Info, line, None));
-            }
+            font_checks(out, effective.unwrap_or(&config));
         }
         Err(e) => out.push(check(
             "config",
@@ -170,6 +231,97 @@ fn config_checks(out: &mut Vec<Check>) {
             e.to_string(),
             Some("fix it with `horalux config edit` (the clock uses defaults meanwhile)".into()),
         )),
+    }
+}
+
+fn font_checks(out: &mut Vec<Check>, config: &horalux_core::config::Config) {
+    use crate::daemon::integration::FontCheck;
+    let (font, overridden, warnings) = crate::daemon::integration::font_check(config);
+    let whose = if overridden { "your font" } else { "the style's font" };
+    let hint = |f: &str| {
+        Some(format!(
+            "install the {f:?} font family, or pick another: `horalux font list`, then `horalux font set FAMILY`"
+        ))
+    };
+    out.push(match font {
+        FontCheck::Builtin(f) => check("fonts", Mark::Ok, format!("{whose} is {f} (built in)"), None),
+        FontCheck::Installed(f) => check("fonts", Mark::Ok, format!("{whose} {f:?} is installed"), None),
+        FontCheck::Fallback { wanted, used } => check(
+            "fonts",
+            Mark::Info,
+            format!("{whose} {wanted:?} is not installed; {used:?} is used instead"),
+            hint(&wanted),
+        ),
+        FontCheck::Missing(f) => check(
+            "fonts",
+            Mark::Warn,
+            format!("{whose} {f:?} is not installed; the bundled font is used"),
+            hint(&f),
+        ),
+    });
+    for w in warnings {
+        out.push(check("fonts", Mark::Warn, w, None));
+    }
+}
+
+/// What a systemd-started daemon would see, compared with this session.
+/// `WAYLAND_DISPLAY` and `DISPLAY`.
+type DisplayVars = (Option<String>, Option<String>);
+
+/// Compare the display variables systemd would give the daemon (`systemd`)
+/// with this session's (`session`).
+fn systemd_display_finding(
+    systemd: &DisplayVars,
+    session: &DisplayVars,
+    uses_systemd: bool,
+    kde: bool,
+) -> Option<Check> {
+    let fix = "systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP";
+    let hint = Some(format!("run: {fix}{}", if kde { " (Plasma normally does this at login)" } else { "" }));
+    let shown = |v: &Option<String>| v.clone().unwrap_or_else(|| "unset".into());
+    match (systemd, session) {
+        ((None, None), _) => uses_systemd.then(|| {
+            check(
+                "autostart",
+                Mark::Warn,
+                "systemd does not know your display (no WAYLAND_DISPLAY or DISPLAY), so the unit cannot start",
+                hint,
+            )
+        }),
+        ((None, Some(_)), (Some(_), _)) => Some(check(
+            "autostart",
+            Mark::Warn,
+            "systemd knows only DISPLAY: a clock it starts would run through XWayland, not as a Wayland overlay",
+            hint,
+        )),
+        ((Some(sd_wl), _), (Some(wl), _)) if sd_wl != wl => Some(check(
+            "autostart",
+            Mark::Warn,
+            format!("systemd's WAYLAND_DISPLAY is {sd_wl}, this session's is {wl}: a clock started by systemd would not show here"),
+            hint,
+        )),
+        ((_, sd_x), (None, Some(x))) if sd_x.as_ref() != Some(x) => Some(check(
+            "autostart",
+            Mark::Warn,
+            format!("systemd's DISPLAY is {}, this session's is {x}", shown(sd_x)),
+            hint,
+        )),
+        _ => uses_systemd.then(|| check("autostart", Mark::Ok, "systemd knows your display", None)),
+    }
+}
+
+fn systemd_checks(out: &mut Vec<Check>, st: &service::AutostartStatus) {
+    let uses_systemd = matches!(st.active.as_str(), "systemd" | "both") || st.unit_active == "active";
+    let kde = env("XDG_CURRENT_DESKTOP").is_some_and(|d| d.to_uppercase().contains("KDE"));
+    let session = (env("WAYLAND_DISPLAY"), env("DISPLAY"));
+    out.extend(systemd_display_finding(&service::systemd_display_vars(), &session, uses_systemd, kde));
+    if st.unit_active == "active" {
+        out.push(check(
+            "autostart",
+            Mark::Info,
+            "the clock runs under systemd; logs: journalctl --user -u horalux",
+            None,
+        ));
     }
 }
 
@@ -190,23 +342,21 @@ fn autostart_checks(out: &mut Vec<Check>) {
         )),
         how => out.push(check("autostart", Mark::Ok, format!("enabled ({how})"), None)),
     }
-    if st.systemd_available && st.active == "systemd" && !st.systemd_has_display {
-        out.push(check(
-            "autostart",
-            Mark::Warn,
-            "the systemd user manager has no WAYLAND_DISPLAY or DISPLAY, so the unit will not start",
-            Some("systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP".into()),
-        ));
+    if st.systemd_available {
+        systemd_checks(out, &st);
     }
 }
 
 /// Run every check and print the findings.
 pub fn run(out: &Out) -> Result<i32> {
     let mut checks = Vec::new();
-    session_checks(&mut checks);
+    // The settings in effect: the running daemon's (they may not be saved
+    // yet), else the file's.
+    let config = super::settings_cmd::Target::open().ok().and_then(|mut t| t.config().ok());
+    session_checks(&mut checks, config.as_ref());
     runtime_checks(&mut checks);
     daemon_checks(&mut checks);
-    config_checks(&mut checks);
+    config_checks(&mut checks, config.as_ref());
     autostart_checks(&mut checks);
     let failed = checks.iter().any(|c| c.state == "fail");
     if out.json {
@@ -231,4 +381,37 @@ pub fn run(out: &Out) -> Result<i32> {
         }
     }
     Ok(i32::from(failed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(wl: Option<&str>, x: Option<&str>) -> DisplayVars {
+        (wl.map(str::to_owned), x.map(str::to_owned))
+    }
+
+    #[test]
+    fn systemd_display_problems_are_explained() {
+        let session = vars(Some("wayland-0"), Some(":0"));
+        // Nothing in the user manager: only a problem when systemd starts the clock.
+        assert!(systemd_display_finding(&vars(None, None), &session, false, true).is_none());
+        let c = systemd_display_finding(&vars(None, None), &session, true, true).unwrap();
+        assert_eq!(c.state, "warn");
+        assert!(c.hint.unwrap().contains("import-environment") && c.message.contains("cannot start"));
+        // A stale value from another login.
+        let c = systemd_display_finding(&vars(Some("wayland-1"), None), &session, false, false).unwrap();
+        assert!(c.message.contains("wayland-1") && c.message.contains("wayland-0"), "{}", c.message);
+        let c = systemd_display_finding(&vars(None, Some(":0")), &session, true, true).unwrap();
+        assert!(c.message.contains("XWayland"), "{}", c.message);
+        // X11 session: DISPLAY is what matters.
+        let x11 = vars(None, Some(":0"));
+        assert_eq!(
+            systemd_display_finding(&vars(None, Some(":1")), &x11, true, false).unwrap().state,
+            "warn"
+        );
+        // All good.
+        assert_eq!(systemd_display_finding(&session, &session, true, true).unwrap().state, "ok");
+        assert!(systemd_display_finding(&session, &session, false, true).is_none());
+    }
 }

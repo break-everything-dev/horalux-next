@@ -146,6 +146,15 @@ pub fn systemd_has_display() -> bool {
     env.lines().any(|l| l.starts_with("WAYLAND_DISPLAY=") || l.starts_with("DISPLAY="))
 }
 
+/// `WAYLAND_DISPLAY` and `DISPLAY` as the user manager knows them (what a
+/// unit started by systemd gets).
+pub fn systemd_display_vars() -> (Option<String>, Option<String>) {
+    let env = systemctl_query(&["show-environment"]);
+    let get =
+        |k: &str| env.lines().find_map(|l| l.strip_prefix(k)).map(str::to_owned).filter(|v| !v.is_empty());
+    (get("WAYLAND_DISPLAY="), get("DISPLAY="))
+}
+
 /// Write `content` to `path` unless identical; returns whether it changed.
 pub fn write_if_changed(path: &Path, content: &str) -> Result<bool> {
     if std::fs::read_to_string(path).is_ok_and(|old| old == content) {

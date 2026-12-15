@@ -127,43 +127,106 @@ pub fn font_families() -> anyhow::Result<Vec<String>> {
     Ok(horalux_render::list_font_families().into_iter().map(|f| f.name).collect())
 }
 
-/// Lines describing the session as the platform layer sees it (`doctor`).
-pub fn environment_report() -> Vec<String> {
-    let env = horalux_platform::detect_environment();
-    let mut lines: Vec<String> = env.to_string().lines().map(|l| l.trim_end().to_owned()).collect();
-    lines.extend(env.notes.iter().map(|n| format!("note: {n}")));
-    lines
+/// What the platform layer finds in this session (`doctor`).
+pub fn environment() -> EnvironmentInfo {
+    horalux_platform::detect_environment()
 }
 
-/// Lines describing the font the configuration resolves to (`doctor`).
-pub fn font_report(config: &Config) -> Vec<String> {
+/// Whether the style the configuration resolves to asks the compositor to
+/// blur behind its panel (glass-like styles), and the style's id.
+pub fn style_blur(config: &Config) -> (bool, String) {
     let styles = StyleRegistry::load(&horalux_core::paths::user_styles_dir()).0;
     let (style, _) = styles.resolve(&config.appearance);
-    let family = style.font.family.trim().to_owned();
-    let mut out = Vec::new();
-    if family.is_empty() {
-        out.push("font: the default (bundled Inter)".to_owned());
-    } else if family.starts_with("builtin:") {
-        out.push(format!("font {family:?}: built in, needs no font file"));
-    } else {
-        // A family may be a fallback list: "Inter, Noto Sans, sans-serif".
-        let installed: Vec<String> =
-            horalux_render::list_font_families().into_iter().map(|f| f.name.to_lowercase()).collect();
-        let first = family
-            .split(',')
-            .map(|f| f.split(':').next().unwrap_or(f).trim())
-            .find(|f| installed.iter().any(|i| i == &f.to_lowercase()));
-        out.push(match first {
-            Some(f) if f.eq_ignore_ascii_case(family.split(',').next().unwrap_or("").trim()) => {
-                format!("font {f:?} is installed")
-            }
-            Some(f) => format!("font {family:?}: the first installed one is {f:?}"),
-            None => format!(
-                "none of the fonts {family:?} is installed; the bundled font is used (see `horalux font list`)"
-            ),
-        });
+    (style.panel.as_ref().is_some_and(|p| p.blur_behind), style.id)
+}
+
+/// How a font family request resolves, for `doctor`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FontCheck {
+    /// A built-in procedural font (no file needed).
+    Builtin(String),
+    /// The first family asked for is installed.
+    Installed(String),
+    /// The first family is missing; a later one in the list is used.
+    Fallback {
+        /// The family asked for first.
+        wanted: String,
+        /// The family used instead (may be a generic such as `sans-serif`).
+        used: String,
+    },
+    /// Nothing in the list is installed; the bundled font is used.
+    Missing(String),
+}
+
+/// Generic names fontconfig always resolves to some installed font.
+const GENERIC_FAMILIES: [&str; 7] =
+    ["sans-serif", "sans", "serif", "monospace", "mono", "system-ui", "ui-sans-serif"];
+
+/// Resolve a family list such as `"Inter, Noto Sans, sans-serif"` against
+/// the `installed` family names.
+pub fn check_family(list: &str, installed: &[String]) -> FontCheck {
+    // Drop fontconfig pattern properties ("Inter:weight=600"), but keep the
+    // `builtin:` prefix of procedural fonts.
+    let family = |f: &str| -> String {
+        let f = f.trim();
+        if f.starts_with("builtin:") {
+            f.to_owned()
+        } else {
+            f.split(':').next().unwrap_or(f).trim().to_owned()
+        }
+    };
+    let owned: Vec<String> = list.split(',').map(family).filter(|f| !f.is_empty()).collect();
+    let names: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let Some(first) = names.first().copied() else { return FontCheck::Builtin("the bundled Inter".into()) };
+    if first.starts_with("builtin:") {
+        return FontCheck::Builtin(first.into());
     }
+    let available = |f: &str| {
+        f.starts_with("builtin:")
+            || GENERIC_FAMILIES.contains(&f.to_lowercase().as_str())
+            || installed.iter().any(|i| i.eq_ignore_ascii_case(f))
+    };
+    if available(first) {
+        return FontCheck::Installed(first.into());
+    }
+    match names.iter().skip(1).find(|f| available(f)) {
+        Some(used) => FontCheck::Fallback { wanted: first.into(), used: (*used).into() },
+        None => FontCheck::Missing(first.into()),
+    }
+}
+
+/// The font the configuration resolves to, whether it came from
+/// `appearance.font` (else the style), and the renderer's warnings.
+pub fn font_check(config: &Config) -> (FontCheck, bool, Vec<String>) {
+    let styles = StyleRegistry::load(&horalux_core::paths::user_styles_dir()).0;
+    let (style, _) = styles.resolve(&config.appearance);
+    let installed: Vec<String> = horalux_render::list_font_families().into_iter().map(|f| f.name).collect();
+    let check = check_family(&style.font.family, &installed);
     let (_, warnings) = Scene::new(config, &styles);
-    out.extend(warnings);
-    out
+    (check, !config.appearance.font.trim().is_empty(), warnings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn family_lists_resolve_like_fontconfig_would() {
+        let installed = vec!["Noto Sans".to_owned(), "DejaVu Sans".to_owned()];
+        assert_eq!(check_family("Noto Sans", &installed), FontCheck::Installed("Noto Sans".into()));
+        assert_eq!(
+            check_family("Inter, Noto Sans, sans-serif", &installed),
+            FontCheck::Fallback { wanted: "Inter".into(), used: "Noto Sans".into() }
+        );
+        assert_eq!(
+            check_family("Inter,Cantarell,sans-serif", &installed),
+            FontCheck::Fallback { wanted: "Inter".into(), used: "sans-serif".into() }
+        );
+        assert_eq!(check_family("Fancy Font", &installed), FontCheck::Missing("Fancy Font".into()));
+        assert_eq!(check_family("builtin:segment", &installed), FontCheck::Builtin("builtin:segment".into()));
+        assert_eq!(
+            check_family("noto sans:weight=600", &installed),
+            FontCheck::Installed("noto sans".into())
+        );
+    }
 }

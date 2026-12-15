@@ -165,10 +165,11 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 : Start the clock with every login; see [Autostart](autostart.md).
 
 `horalux doctor`
-: Check the session (Wayland or X11, compositor, layer-shell, compositing,
-  click-through support), the daemon, the config file, the font and
-  autostart, with a hint for every problem. Exit status 1 if something is
-  broken.
+: Check the session (Wayland or X11, compositor, how the overlay is shown,
+  compositing), whether KWin can blur the panel of glass styles, the daemon,
+  the config file, whether the style's font is installed, and autostart
+  (including whether systemd knows your display), with a hint for every
+  problem. Exit status 1 if something is broken.
 
 `horalux gui`
 : Open the settings window (`horalux-gui`), starting the clock first.

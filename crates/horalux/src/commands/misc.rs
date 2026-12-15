@@ -30,8 +30,28 @@ pub fn preview(out: &Out, style: Option<&str>, path: &Path, scale: f64) -> Resul
     }
     std::fs::write(path, horalux_render::encode_png(&frame))
         .with_context(|| format!("cannot write {}", path.display()))?;
-    out.say(format!("Wrote {} ({} x {} px)", pretty_path(path), frame.width(), frame.height()));
+    out.say(preview_summary(path, &frame));
     Ok(0)
+}
+
+/// What `preview` wrote. The image keeps the transparent margins that hold
+/// shadows and glows (cutting them would cut the shadow); the clock itself
+/// is the frame minus [`Frame::insets`], which is also what
+/// `position.offset` measures to on screen.
+///
+/// [`Frame::insets`]: horalux_core::frame::Frame::insets
+fn preview_summary(path: &Path, frame: &horalux_core::frame::Frame) -> String {
+    let (w, h) = (frame.width(), frame.height());
+    let [top, right, bottom, left] = frame.insets();
+    let (cw, ch) = (w.saturating_sub(left + right), h.saturating_sub(top + bottom));
+    if (cw, ch) == (w, h) {
+        format!("Wrote {} ({w} x {h} px)", pretty_path(path))
+    } else {
+        format!(
+            "Wrote {} ({w} x {h} px: the clock is {cw} x {ch}, the rest is room for its shadow)",
+            pretty_path(path)
+        )
+    }
 }
 
 /// The `horalux-gui` binary: next to this one, else from `PATH`.
@@ -73,4 +93,20 @@ pub fn man(out: &Out, dir: Option<&Path>) -> Result<i32> {
         None => clap_mangen::Man::new(cmd).render(&mut std::io::stdout())?,
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use horalux_core::frame::{Frame, Scale};
+
+    use super::*;
+
+    #[test]
+    fn preview_reports_the_clock_without_its_shadow_margins() {
+        let mut f = Frame::new(200, 100, Scale::ONE);
+        assert_eq!(preview_summary(Path::new("/x.png"), &f), "Wrote /x.png (200 x 100 px)");
+        f.set_insets([10, 20, 30, 40]);
+        let s = preview_summary(Path::new("/x.png"), &f);
+        assert!(s.contains("200 x 100 px: the clock is 140 x 60"), "{s}");
+    }
 }
