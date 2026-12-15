@@ -32,6 +32,8 @@ if ! "$KWIN" --help >/dev/null 2>&1; then
     mkdir -p "$OUT/bin" && cp "$KWIN" "$OUT/bin/kwin_wayland" && KWIN="$OUT/bin/kwin_wayland"
 fi
 kill_kwin() { pkill -f "$KWIN .*--socket $1" 2>/dev/null; sleep 1; }
+# dbus-run-session does not always take KWin down with it.
+trap 'cleanup; pkill -f "$KWIN .*--socket wayland-hx-plat-kwin" 2>/dev/null' EXIT
 
 demo() { # log args... ; sets DEMO
     WAYLAND_DEBUG=${WDEBUG:-0} RUST_LOG=info,horalux_platform=debug env -u DISPLAY "$EX/overlay_demo" "${@:2}" \
