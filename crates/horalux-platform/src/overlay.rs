@@ -226,6 +226,10 @@ impl Overlay {
     /// scale among those outputs and must return a frame rendered at that
     /// scale (an empty frame hides the clock).
     ///
+    /// `target.offset` measures to the visible clock, excluding the frame's
+    /// insets (shadow and glow margins); a frame sticking out of its output
+    /// is cropped there, never shown on a neighbouring monitor.
+    ///
     /// Moves and size changes are applied atomically with the new picture
     /// (no flicker); an unchanged frame is not uploaded again. Problems are
     /// logged, or reported as events (a lost connection).

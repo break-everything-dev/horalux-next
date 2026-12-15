@@ -80,6 +80,15 @@ pub struct Target { pub anchor: Anchor, pub offset: (i32, i32),
   `Scale`), else the output's (xdg-output logical size, or integer). On X11
   it is `Xft.dpi / 96` for every monitor. When it changes after a present,
   `ScaleChanged` asks for a re-render (once per change).
+* **Placement by insets.** `Target::offset` measures to the **visible
+  clock**, not to the frame: `Frame::insets()` (transparent margins kept for
+  shadows and glows) are excluded (`layout.rs`). On an anchored axis the
+  visible edge lands exactly `offset` from the output's edge; on a centred
+  axis the visible box is centred, then shifted. Each frame uses its own
+  insets (with `output = "all"` and mixed scales, every surface gets the
+  frame rendered for its scale). The frame may then stick out of its output:
+  that part is **cropped** (the surface or window covers only the part on
+  the output), so a shadow never shows up on a neighbouring monitor.
 * **`set_opacity`** multiplies the cached frames (same arithmetic as
   `Frame::write_with_opacity`) and shows them again without rendering; it
   also applies to later presents. Without an X11 compositor there is no
@@ -131,10 +140,22 @@ commit                                                  # no buffer yet
   drawn above an active full-screen window and `top` is hidden under it. A
   change of `over_fullscreen` uses `set_layer` (layer-shell v2+) or recreates
   the surface.
-* **Anchors and margins** come from `layer_anchor_edges` / `layer_margins`;
-  a centred axis with a non-zero shift is anchored to its start edge with a
-  computed margin, which needs the output's logical size (the bound output,
-  else the output the surface entered, else the primary).
+* **Anchors and margins** come from `layout::surface_layout`: the visible
+  clock is placed in physical px, the frame around it is cropped to the
+  output, and the result becomes an anchored edge, a margin (whole logical
+  px, always >= 0) and a sub-logical-pixel padding inside the buffer, so the
+  visible edge lands on the exact physical pixel at fractional scales too. A
+  centred axis with a shift (or asymmetric insets) is anchored to its start
+  edge, which needs the output's logical size (the bound output, else the
+  output the surface entered, else the primary); a symmetric, unshifted one
+  is left unanchored and centred by the compositor.
+* **Why not negative margins.** The protocol allows them, and both
+  compositors honour them (tested with screenshots): **sway 1.9** clips the
+  overhang at the output edge, but **KWin 5.27** paints it on the
+  neighbouring output (a surface on output 2 with margin -100 drew 100 px of
+  the frame on output 1's right edge). Cropping ourselves gives the same
+  picture on the clock's own output everywhere, never bleeds, and does not
+  depend on compositor behaviour.
 * **Fractional scaling.** The compositor's `preferred_scale` (1/120) is the
   render scale; the buffer is `round(logical * scale)` and a viewport maps it
   onto the logical size, so buffer pixels land 1:1 on screen pixels (`geometry::buffer_layout`).
@@ -250,8 +271,10 @@ override-redirect ones).
 
 RandR 1.5 monitors (falling back to the whole screen) in physical pixels;
 `OutputInfo` holds them divided by `Xft.dpi / 96`. Frames are rendered at
-that scale and placed in physical pixels with the offset scaled
-(`geometry::place_physical`). RandR screen/CRTC/output notifications and
+that scale and placed in physical pixels with the offset scaled, the visible
+clock `offset` from the edges (`layout::place_frame`); a frame sticking out
+of its monitor is cropped (`geometry::crop`) so its shadow never appears on
+the next monitor. RandR screen/CRTC/output notifications and
 the root's `ConfigureNotify` (which is how `xrandr --setmonitor` changes
 arrive) raise `OutputsChanged`; windows on a vanished monitor close at once
 (`SurfaceClosed`). `RESOURCE_MANAGER` changes (`xrdb`) raise `ScaleChanged`.
@@ -283,23 +306,33 @@ headless Wayland), sway 1.9 (headless, pixman renderer).
 
 Checks by pixel use a test pattern from `examples/overlay_demo.rs` (3 px
 opaque green border, 40 % white fill, opaque red block, a fully transparent
-hole) and screenshots (`import`, `grim`), comparing the exact bounding box
+hole; `--insets N` adds an N px dark translucent "shadow" declared as the
+frame's insets) and screenshots (`import`, `grim`), comparing the exact bounding box
 of the border colour with the expected rectangle. Click-through is proven
 with **injected clicks reaching a logging window underneath**
 (`x11_click_logger`, `wl_click_logger`), with a control: an ordinary window
 on top does take the click.
 
+**Placement by insets** (`insets_checks` in `scripts/platform/common.sh`):
+with a 30 px shadow, the visible panel's edge is exactly 24 px (and 0 px)
+from the screen edges for `top-right` and `bottom-left` on sway, KWin
+Wayland (nested) and X11 (Openbox); the shadow is drawn beside the panel; at
+offset 0 the overhang is cropped (sway/KWin: a 270x110 surface with margins
+0, never negative; X11: a 270x110 window inside the monitor). sway also at
+scale 1.5 with a 35 px shadow (panel still at 45,30 physical px). KWin with
+two outputs: nothing of a cropped frame appears on the neighbour.
+
 | Environment | 9 anchors + offset | Transparency | Above windows (restack) | Over full-screen: on / off | Click-through + control | Other |
 |---|---|---|---|---|---|---|
-| X11 Openbox + picom | ✓ pixels | ✓ blended; shaped when picom stops, back when it starts | ✓ | ✓ / ✓ (unmapped) | ✓ 4/4, control 1/0; ✓ shaped | workspaces ✓, RandR monitors ✓, Xft.dpi 1.5 ✓, opacity ✓, resize ✓, hide ✓ (50/50) |
+| X11 Openbox + picom | ✓ pixels | ✓ blended; shaped when picom stops, back when it starts | ✓ | ✓ / ✓ (unmapped) | ✓ 4/4, control 1/0; ✓ shaped | insets ✓, workspaces ✓, RandR monitors ✓, Xft.dpi 1.5 ✓, opacity ✓, resize ✓, hide ✓ (57/57) |
 | X11 KWin (own compositor) | ✓ | ✓ blended | ✓ (KWin restacks; we re-raise) | ✓ / ✓ | ✓ 4/4, control 1/0 | RandR ✓, Xft.dpi ✓ (42/42) |
 | X11 Mutter (own compositor) | ✓ | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | RandR + primary ✓ (42/42) |
 | X11 Xfwm4 (own compositor) | ✓ | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | (43/43) |
 | X11 i3 + picom | ✓ | ✓ | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | (49/49) |
 | X11 no WM + picom | ✓ | ✓; shaped fallback ✓ | ✓ (client raises: 2 restacks) | n/a | ✓ 4/4, control 1/0 | (43/43) |
-| Wayland sway | ✓ pixels | ✓ blended | ✓ overlay layer | ✓ / ✓ (overlay / top) | ✓ 4/4, control 1/0 (virtual pointer) | fractional 1.5 ✓ (360x120 buffer, 1:1), hotplug ✓, atomic resize ✓, idle 0 requests ✓ (44/44) |
+| Wayland sway | ✓ pixels | ✓ blended | ✓ overlay layer | ✓ / ✓ (overlay / top) | ✓ 4/4, control 1/0 (virtual pointer) | insets ✓ (also at 1.5), fractional 1.5 ✓ (360x120 buffer, 1:1), hotplug ✓, atomic resize ✓, idle 0 requests ✓ (52/52) |
 | Wayland KWin (virtual) | protocol | | | layer 3 / 2 | protocol: empty input region | fractional 1.5 ✓, KDE output order (primary) ✓, blur: not offered without GL |
-| Wayland KWin (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | (28/28 incl. virtual) |
+| Wayland KWin (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | insets ✓ (33/33 incl. virtual) |
 | GNOME: Mutter Wayland + XWayland | ✓ window geometry | not observable (no screenshots) | | ✓ / ✗ (limitation) | ✓ 4/4 to a native Wayland window, control 1/0 | auto → xwayland ✓ (16/16) |
 
 Performance (`scripts/verify-perf.sh`, release build, `overlay_demo`

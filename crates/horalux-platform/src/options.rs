@@ -90,8 +90,10 @@ impl OverlayOptions {
 pub struct Target {
     /// One of the nine screen positions.
     pub anchor: Anchor,
-    /// Logical px: inwards from anchored edges, a signed shift on centred
-    /// axes (see [`horalux_core::placement`]).
+    /// Logical px from the output's edges to the **visible clock** (the
+    /// frame minus its [`insets`](horalux_core::frame::Frame::insets)):
+    /// inwards on anchored axes, a signed shift of the centred visible box on
+    /// centred axes. Shadows may extend past the edge; that part is cropped.
     pub offset: (i32, i32),
     /// Which monitor(s).
     pub output: OutputSelector,
