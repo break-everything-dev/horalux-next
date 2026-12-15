@@ -89,7 +89,7 @@ fn an_idle_daemon_sleeps_between_ticks() {
 }
 
 #[test]
-#[ignore = "BUG-12: `horalux status` says \"hidden\" while a flash shows the clock"]
+#[ignore = "BUG-8: `horalux status` says \"hidden\" while a flash shows the clock"]
 fn status_text_says_visible_during_a_flash_while_paused() {
     let mut env = Env::new("qa-flashtext");
     env.spawn_daemon(&[]);
@@ -101,8 +101,8 @@ fn status_text_says_visible_during_a_flash_while_paused() {
     assert!(!line.contains("hidden"), "status text during a flash: {line:?}");
 }
 
+/// Regression test for BUG-11 (fixed in 4087f57).
 #[test]
-#[ignore = "BUG-13: load warnings embed newlines and internal type names"]
 fn configuration_warnings_are_single_readable_lines() {
     let mut env = Env::new("qa-warnings");
     env.write_config(
@@ -118,7 +118,7 @@ fn configuration_warnings_are_single_readable_lines() {
 }
 
 #[test]
-#[ignore = "BUG-14: an unknown --backend exits 75, which makes systemd retry a typo"]
+#[ignore = "BUG-7: an unknown --backend exits 75, which makes systemd retry a typo"]
 fn an_unknown_backend_is_a_configuration_error() {
     let env = Env::new("qa-backend");
     let out = env.output(&["daemon", "--backend", "bogus"]);
@@ -127,13 +127,18 @@ fn an_unknown_backend_is_a_configuration_error() {
 }
 
 #[test]
-#[ignore = "BUG-16: `set` hides the real problem behind \"invalid type: string\""]
-fn set_explains_what_is_wrong_with_a_value() {
+#[ignore = "BUG-10: `set` accepts NaN silently and wrongly typed style overrides"]
+fn set_refuses_what_cannot_be_used() {
     let env = Env::new("qa-setmsg");
+    // Messages name the problem, not "invalid type: string" (fixed in 4087f57).
     for (key, value) in [("position.offset", "[99999999999, 0]"), ("clock.analog.size", "-1")] {
         let err = env.fail(&["set", key, value]);
         assert!(!err.contains("invalid type: string"), "{key} {value}: {err}");
     }
+    // NaN is not a scale: refused, or at least a warning (today: silently 1.0).
+    let out = env.output(&["set", "appearance.scale", "nan"]);
+    let said = String::from_utf8_lossy(&out.stderr).to_lowercase();
+    assert!(!out.status.success() || said.contains("warning"), "nan accepted silently");
     // A wrong type for a style key under appearance.override is refused too.
     env.fail(&["set", "appearance.override.text.size", "abc"]);
 }
