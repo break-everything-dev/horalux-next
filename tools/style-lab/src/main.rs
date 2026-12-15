@@ -13,8 +13,12 @@
 //! ```sh
 //! style-lab [--styles DIR] [--out DIR] [--only ID,ID] [--configs NAME,NAME]
 //!           [--scales 1,2] [--time HH:MM:SS] [--anchor top-right|center|top-left]
-//!           [--no-probe] [--list-configs]
+//!           [--accent #rrggbb] [--no-probe] [--list-configs]
 //! ```
+//!
+//! `"accent"` colours resolve to `--accent` (default: Breeze blue, the
+//! fallback the daemon uses without a desktop accent), so renders never
+//! depend on the machine's desktop settings.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,7 +29,8 @@ use horalux_core::config::{
 };
 use horalux_core::frame::Scale;
 use horalux_core::placement::Anchor;
-use horalux_core::style::Style;
+use horalux_core::color::Color;
+use horalux_core::style::{Style, substitute_accent};
 use horalux_render::{Renderer, Scene, encode_png};
 
 /// A named clock configuration.
@@ -257,6 +262,14 @@ fn probe(mut t: toml::Table) -> toml::Table {
     if t.get("analog").and_then(|a| a.get("rim")).is_some() {
         set(&mut t, &["analog", "rim", "color"], INK);
     }
+    if let Some(tl) = t.get_mut("tiles").and_then(toml::Value::as_table_mut) {
+        tl.insert("fill".into(), toml::Value::String(INVISIBLE.into()));
+        for k in ["hinge", "border"] {
+            if let Some(b) = tl.get_mut(k).and_then(toml::Value::as_table_mut) {
+                b.insert("color".into(), toml::Value::String(INVISIBLE.into()));
+            }
+        }
+    }
     set(&mut t, &["binary", "on"], INK);
     set(&mut t, &["binary", "off"], INVISIBLE);
     set(&mut t, &["word", "dim"], INVISIBLE);
@@ -303,6 +316,9 @@ fn main() {
         _ => Anchor::TopRight,
     };
     let with_probe = !args.iter().any(|a| a == "--no-probe");
+    let accent: Color = arg_list(&args, "--accent")
+        .and_then(|v| v.first().and_then(|c| c.parse().ok()))
+        .unwrap_or(horalux_core::desktop::DEFAULT_ACCENT);
 
     let mut renderer = Renderer::new();
     let mut index = Vec::new();
@@ -311,7 +327,11 @@ fn main() {
             continue;
         }
         let text = std::fs::read_to_string(styles_dir.join(format!("{id}.toml"))).expect("read style");
-        let table: toml::Table = match text.parse() {
+        let table: Result<toml::Table, _> = text.parse().map(|mut t: toml::Table| {
+            substitute_accent(&mut t, &mut || accent);
+            t
+        });
+        let table: toml::Table = match table {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("{id}: {e}");

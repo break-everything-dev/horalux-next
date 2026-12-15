@@ -6,11 +6,13 @@ minimal
 pill
 frost
 breeze
+plasma
 paper
 outline
 contrast
 material
 mono
+flip
 neon
 synthwave
 gradient

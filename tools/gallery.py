@@ -88,7 +88,14 @@ def group_of(tags: list[str]) -> str:
     return "Modern"
 
 
-def thumbs(frames: Path) -> None:
+def uses_accent(sid: str) -> bool:
+    text = (STYLES_DIR / f"{sid}.toml").read_text()
+    return '"accent' in text
+
+
+def thumbs(frames: Path, accent_frames: list[Path]) -> None:
+    """Thumbnails; styles that follow the desktop accent show their strip of
+    faces in the accents of `accent_frames` (one directory per accent)."""
     index = L.frames_index(frames)
     THUMBS.mkdir(parents=True, exist_ok=True)
     keep = {f"{s['id']}.png" for s in index}
@@ -104,7 +111,9 @@ def thumbs(frames: Path) -> None:
         # The largest strip scale whose three faces fit beside the digital face.
         zone, min_gap = TW - LEFT - 16, 16
         for scale in STRIP_SCALES:
-            strip = [Frame(frames, sid, f"{c}@{scale:g}x", st) for c in ("a-mini", "b-plain", "w-plain")]
+            dirs = accent_frames if (accent_frames and uses_accent(sid)) else [frames] * 3
+            strip = [Frame(d, sid, f"{c}@{scale:g}x", st)
+                     for d, c in zip(dirs, ("a-mini", "b-plain", "w-plain"))]
             if sum(f.vw for f in strip) + min_gap * (len(strip) + 1) <= zone:
                 break
         gap = (zone - sum(f.vw for f in strip)) / (len(strip) + 1)
@@ -155,6 +164,8 @@ def write_markdown(index: list[dict]) -> None:
                 "Tags: " + ", ".join(st["tags"]),
                 "",
             ]
+            if uses_accent(st["id"]):
+                out += ["Shown with Breeze blue, then with three other accent colours.", ""]
             if st.get("credits"):
                 out += [st["credits"].rstrip(".") + ".", ""]
     (DOCS / "styles.md").write_text("\n".join(out).rstrip() + "\n")
@@ -194,7 +205,7 @@ def hero_backdrop() -> np.ndarray:
 HERO_MAIN = ("glass", "d-date@2.5x", 330)
 HERO_ROWS = [
     (138, [("minimal", "a-clean@1x"), ("led", "d-sec@1x"), ("frost", "w-sentence@1x"), ("gradient", "a-mini@1.25x")]),
-    (372, [("neon", "d-hm@1x"), ("catppuccin", "b-bcd@1x"), ("synthwave", "d-hm@1x"), ("vfd", "d-hm@1x"),
+    (372, [("neon", "d-hm@1x"), ("catppuccin", "b-bcd@1x"), ("synthwave", "d-hm@1x"), ("flip", "d-hm@1x"),
            ("classic", "d-hm@1x")]),
 ]
 HERO_ZONE = (660, 1575)
@@ -220,9 +231,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", choices=["thumbs", "hero"])
     ap.add_argument("frames", type=Path)
+    ap.add_argument("--accent-frames", default="", help="comma-separated frame directories, one per accent")
     a = ap.parse_args()
     if a.what == "thumbs":
-        thumbs(a.frames)
+        thumbs(a.frames, [Path(p) for p in a.accent_frames.split(",") if p])
     else:
         hero(a.frames)
 

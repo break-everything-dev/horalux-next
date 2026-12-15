@@ -2,7 +2,7 @@
 
 # Style gallery
 
-Horalux ships 31 built-in styles. Choose one in the settings window's
+Horalux ships 33 built-in styles. Choose one in the settings window's
 **Style** page, or from a terminal:
 
 ```console
@@ -59,6 +59,16 @@ Tags: modern, dark, panel, kde
 
 Colours inspired by the KDE Breeze colour scheme.
 
+### Plasma Accent
+
+![Plasma Accent: digital, analog, binary and word faces](_static/styles/plasma.png)
+
+`plasma`: A blurred Breeze panel in your desktop's accent colour; follows the accent when you change it.
+
+Tags: modern, kde, accent, dark, panel
+
+Shown with Breeze blue, then with three other accent colours.
+
 ### Paper
 
 ![Paper: digital, analog, binary and word faces](_static/styles/paper.png)
@@ -98,6 +108,14 @@ Tags: modern, light, panel
 `mono`: A crisp monospace readout on a black bar.
 
 Tags: modern, monospace, dark, panel
+
+### Flip
+
+![Flip: digital, analog, binary and word faces](_static/styles/flip.png)
+
+`flip`: Bold white digits on split-flap cards in a dark housing, like a desk flip clock.
+
+Tags: retro, tiles, dark, panel
 
 ### Neon
 

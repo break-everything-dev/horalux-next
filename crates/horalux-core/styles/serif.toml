@@ -1,6 +1,8 @@
 name = "Serif"
 description = "Warm ivory serif numerals with a letter-spaced date, softly lifted off any wallpaper"
 tags = ["modern", "no-panel", "serif", "elegant"]
+# Unlit dots and letters get a trace of the halo: visible, never loud.
+dim_effects = 0.15
 
 [font]
 family = "Noto Serif Display,Noto Serif,Lora,Gelasio,Source Serif 4,DejaVu Serif,serif"
@@ -43,7 +45,7 @@ hands = "tapered"
 second_hand = "#e8a54b"
 
 [binary]
-off = "#a0968a5c"
+off = "#fff8ec4d"
 
 [word]
-dim = "#a0968a52"
+dim = "#fff8ec47"

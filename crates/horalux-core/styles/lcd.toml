@@ -13,8 +13,12 @@ letter_spacing = 0.04
 ghost = "#1d26181a"
 
 [secondary]
+# The date in a printed-legend face: seven segments cannot spell "Dec".
+family = "Roboto Condensed,Liberation Sans Narrow,Nimbus Sans Narrow,DejaVu Sans Condensed,sans-serif:width=75"
+weight = 700
+letter_spacing = 0.12
+transform = "upper"
 scale = 0.42
-transform = "lower"    # "dEc", as a seven-segment display spells it
 opacity = 0.9
 
 [panel]

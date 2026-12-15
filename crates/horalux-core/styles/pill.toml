@@ -19,9 +19,7 @@ opacity = 0.7
 
 [panel]
 fill = "#101014e6"
-# Half the height of a one- or two-line clock (a capsule), yet small enough
-# that the corners never cut into a word grid or a dial.
-radius = 40
+radius = 999           # a capsule; a circle around a dial
 padding = [18, 9]
 border = { width = 1, color = "#ffffff1f" }
 blur_behind = true

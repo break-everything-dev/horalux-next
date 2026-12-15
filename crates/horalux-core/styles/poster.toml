@@ -1,6 +1,8 @@
 name = "Poster"
 description = "Heavy condensed type with a bold offset shadow"
 tags = ["modern", "bold", "no-panel"]
+# Unlit dots and letters get a trace of the halo: visible, never loud.
+dim_effects = 0.15
 
 [font]
 family = "Anton,Oswald,Bebas Neue,Archivo Black,Roboto Condensed,sans-serif:width=75"

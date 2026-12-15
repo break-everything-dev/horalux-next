@@ -1,6 +1,8 @@
 name = "Outline"
 description = "White letters with a strong dark contour; legible on anything"
 tags = ["modern", "no-panel", "high-contrast"]
+# Unlit dots and letters get a trace of the halo: visible, never loud.
+dim_effects = 0.15
 
 [font]
 family = "Inter,Noto Sans,DejaVu Sans,sans-serif"
@@ -28,7 +30,7 @@ color = "#00000066"
 second_hand = "#ff3b30"
 
 [binary]
-off = "#8a8a8a66"
+off = "#ffffff4d"
 
 [word]
-dim = "#8a8a8a59"
+dim = "#ffffff47"

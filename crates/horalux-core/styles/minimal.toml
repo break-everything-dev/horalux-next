@@ -1,6 +1,8 @@
 name = "Minimal"
 description = "Light white type with a soft halo that keeps it readable on bright wallpapers"
 tags = ["modern", "no-panel", "light-weight"]
+# Unlit dots and letters get a trace of the halo: visible, never loud.
+dim_effects = 0.15
 
 [font]
 family = "Inter Display,Inter,Noto Sans,sans-serif"
@@ -41,9 +43,8 @@ strength = 2.5
 [analog]
 second_hand = "#ff5f57"
 
-# Unlit dots and letters in a neutral grey show on light and dark wallpapers alike.
 [binary]
-off = "#9a9a9a5c"
+off = "#ffffff4d"
 
 [word]
-dim = "#9a9a9a52"
+dim = "#ffffff47"

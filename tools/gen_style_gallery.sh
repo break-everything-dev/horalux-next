@@ -16,14 +16,22 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 cargo build --quiet --release --manifest-path tools/style-lab/Cargo.toml
 lab="$CARGO_TARGET_DIR/release/style-lab"
 out=out/lab
-rm -rf "$out/gallery" "$out/hero"
+rm -rf "$out"/gallery* "$out/hero"
 
 "$lab" --out "$out/gallery" --anchor center --no-probe \
     --configs d-date,a-mini,b-plain,w-plain --scales 0.5,0.6,0.7,1.25
-python3 tools/gallery.py thumbs "$out/gallery"
+# Styles that follow the desktop accent: their faces again in three of
+# Plasma's accent presets (orange, violet, green).
+accents=""
+for a in e9643a 926ee4 3dd425; do
+    "$lab" --out "$out/gallery-$a" --anchor center --no-probe --accent "#$a" \
+        --configs a-mini,b-plain,w-plain --scales 0.5,0.6,0.7 >/dev/null
+    accents="$accents${accents:+,}$out/gallery-$a"
+done
+python3 tools/gallery.py thumbs "$out/gallery" --accent-frames "$accents"
 
 "$lab" --out "$out/hero" --anchor center --no-probe \
-    --only glass,minimal,neon,led,synthwave,catppuccin,frost,vfd,classic,gradient \
+    --only glass,minimal,neon,led,synthwave,catppuccin,frost,flip,classic,gradient \
     --configs d-date,d-hm,d-sec,a-clean,a-mini,b-bcd,w-sentence --scales 1,1.25,2.5
 python3 tools/gallery.py hero "$out/hero"
 

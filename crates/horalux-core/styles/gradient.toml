@@ -1,6 +1,8 @@
 name = "Sunset"
 description = "Bold type filled with a warm sunset gradient"
 tags = ["modern", "gradient", "no-panel"]
+# Unlit dots and letters get a trace of the halo: visible, never loud.
+dim_effects = 0.15
 
 [font]
 family = "Inter,Noto Sans,sans-serif"

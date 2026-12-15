@@ -1,6 +1,8 @@
 name = "Classic OSD"
 description = "The original xosd look: bright green, a hard 2 px shadow and a thin black outline, no panel"
 tags = ["classic", "retro", "no-panel"]
+# Unlit dots and letters get a trace of the halo: visible, never loud.
+dim_effects = 0.15
 
 [font]
 family = "Liberation Sans,Arimo,Helvetica,Nimbus Sans,sans-serif"

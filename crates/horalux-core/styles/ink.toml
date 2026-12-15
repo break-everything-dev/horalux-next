@@ -1,6 +1,8 @@
 name = "Ink"
 description = "Near-black type in a bright halo; made for light wallpapers, readable on any"
 tags = ["modern", "no-panel", "light"]
+# Unlit dots and letters get a trace of the halo: visible, never loud.
+dim_effects = 0.15
 
 [font]
 family = "Inter,Noto Sans,sans-serif"

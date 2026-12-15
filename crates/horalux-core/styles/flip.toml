@@ -1,0 +1,52 @@
+name = "Flip"
+description = "Bold white digits on split-flap cards in a dark housing, like a desk flip clock"
+tags = ["retro", "tiles", "dark", "panel"]
+
+[font]
+family = "Inter,Roboto,Noto Sans,sans-serif"
+weight = 700
+
+[text]
+size = 46
+fill = "#f4f4f5"
+
+[secondary]
+scale = 0.3
+fill = "#b9b9bf"
+weight = 600
+letter_spacing = 0.2
+transform = "upper"
+opacity = 1.0
+
+# One card per pair of digits; the top flap a shade lighter than the bottom,
+# a dark hinge across the middle.
+[tiles]
+fill = { linear = ["#38383c", "#303034", "#2b2b2f", "#1f1f22", "#1b1b1e", "#17171a"], angle = 180 }
+radius = 7
+padding = [10, 6]
+gap = 4
+hinge = { width = 2, color = "#08080ae6" }
+border = { width = 1, color = "#ffffff12" }
+split = "group"
+
+[panel]
+fill = "#0b0b0df2"
+radius = 14
+padding = [14, 12]
+border = { width = 1, color = "#ffffff14" }
+
+[[panel.shadow]]
+offset = [0, 5]
+blur = 18
+color = "#00000070"
+
+[analog]
+dial = { linear = ["#2b2b2f", "#1b1b1e"], angle = 180 }
+second_hand = "#ff9f0a"
+
+[binary]
+shape = "rounded"
+off = "#ffffff1f"
+
+[word]
+dim = "#ffffff1c"
