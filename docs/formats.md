@@ -140,11 +140,19 @@ the hour. `%{fuzzy}` follows `clock.word.precision`:
 
 ## Checking a pattern
 
-An invalid pattern never stops the clock: unknown specifiers and tokens are
-shown as written. `horalux config check` (and the GUI) report them:
+`horalux set` (and the GUI) check a pattern before saving it and refuse an
+invalid one, saying what is wrong; nothing changes:
 
 ```console
 $ horalux set clock.custom '%H:%M %Q'
+horalux: invalid value for clock.custom: unknown or incomplete specifier "%Q" (see `docs/formats.md`)
+```
+
+A pattern typed into `config.toml` by hand is not checked when it is saved,
+but it never stops the clock either: unknown specifiers and tokens are shown
+as written, and `horalux config check` reports them:
+
+```console
 $ horalux config check
 clock.custom: unknown or incomplete specifier "%Q" (see `docs/formats.md`)
 ```
