@@ -20,7 +20,11 @@ use crate::paint::{self, Item};
 use crate::scene::LineStyle;
 use crate::text::Shaper;
 
-/// Renders font samples; see the [module documentation](self).
+/// Renders font samples for pickers: a short text in one family, plain (no
+/// panel, no effects). It keeps fontconfig loaded while it lives, so samples
+/// after the first are cheap, but keeps only the last [`TextSampler::KEEP`]
+/// families' font files open. Drop it, or call [`TextSampler::release`], when
+/// the picker closes.
 #[derive(Debug, Default)]
 pub struct TextSampler {
     db: FontDb,
