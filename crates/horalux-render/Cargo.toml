@@ -25,6 +25,7 @@ libloading = "0.9"
 memmap2 = "0.9"
 
 [dev-dependencies]
+toml.workspace = true
 
 [lints]
 workspace = true

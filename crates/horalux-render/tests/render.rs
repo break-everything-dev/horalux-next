@@ -106,13 +106,50 @@ fn alpha(f: &Frame, x: u32, y: u32) -> u32 {
     f.pixels()[(y * f.width() + x) as usize] >> 24
 }
 
+/// A panel style for the inset test, independent of the built-in styles.
+fn panel_fixture() -> Style {
+    toml::from_str(
+        r##"
+        [text]
+        fill = "#ffffff"
+        [panel]
+        fill = "#202028f0"
+        radius = 12
+        padding = [18, 10]
+        [[panel.shadow]]
+        offset = [0, 6]
+        blur = 20
+        color = "#00000080"
+        "##,
+    )
+    .unwrap()
+}
+
+/// A panel-less style with a hard shadow down-right and an optional outline.
+fn shadow_fixture(outline: Option<f32>) -> Style {
+    let mut s: Style = toml::from_str(
+        r##"
+        [text]
+        fill = "#00ff00"
+        [[shadow]]
+        offset = [3, 3]
+        blur = 0
+        color = "#000000"
+        "##,
+    )
+    .unwrap();
+    s.outline =
+        outline.map(|width| horalux_core::style::Stroke { width, color: horalux_core::color::Color::BLACK });
+    s
+}
+
 #[test]
 fn insets_mark_the_visible_clock() {
-    let reg = StyleRegistry::builtin();
     let mut r = Renderer::new();
-    // Glass: the insets are the panel's edges; outside is only its soft shadow.
-    let (glass, _) = Scene::new(&Config::default(), &reg);
-    let f = r.render(&glass, day(), Scale::ONE);
+    let cfg = Config::default();
+    // With a panel the insets are the panel's edges; outside is only its soft shadow.
+    let (panel, _) = Scene::with_style(&cfg, panel_fixture());
+    let f = r.render(&panel, day(), Scale::ONE);
     let [t, right, b, l] = f.insets();
     assert!(t > 10 && l > 10 && right > 10 && b > 10, "the shadow needs room: {:?}", f.insets());
     let mid_y = t + (f.height() - t - b) / 2;
@@ -122,21 +159,31 @@ fn insets_mark_the_visible_clock() {
     assert!(alpha(&f, mid_x, t + 2) > 150 && alpha(&f, mid_x, t.saturating_sub(3)) < 100, "top edge");
     assert!(alpha(&f, f.width() - right - 3, mid_y) > 150, "inside the right edge");
     // At scale 2 the logical insets are the same.
-    let f2 = r.render(&glass, day(), Scale::from_f64(2.0));
+    let f2 = r.render(&panel, day(), Scale::from_f64(2.0));
     for (a, b) in f.logical_insets().iter().zip(f2.logical_insets()) {
         assert!((a - b).abs() <= 1, "{:?} vs {:?}", f.logical_insets(), f2.logical_insets());
     }
-    // Classic (no panel, hard shadow down-right): the text's box, with the
-    // shadow outside it on the right and bottom only.
-    let mut c = Config::default();
-    c.appearance.style = "classic".into();
-    let (classic, _) = Scene::new(&c, &reg);
-    let f = r.render(&classic, day(), Scale::ONE);
-    let [t, right, b, l] = f.insets();
-    assert!(right >= 2 && b >= 2 && t <= 2 && l <= 2, "{:?}", f.insets());
-    let (x, y, w, h) = f.content_bounds().unwrap();
-    assert!(x + 1 >= l && y + 1 >= t, "ink starts at the box");
-    assert!(x + w > f.width() - right && y + h > f.height() - b, "the shadow lies beyond the box");
+    // Without a panel: the text's box, grown by the outline if any; the hard
+    // shadow lies outside it on the right and bottom only.
+    for (outline, scale) in [(None, 1.0), (Some(1.0), 1.0), (Some(1.0), 1.5), (Some(2.5), 2.0)] {
+        let (scene, _) = Scene::with_style(&cfg, shadow_fixture(outline));
+        let f = r.render(&scene, day(), Scale::from_f64(scale));
+        let what = format!("outline {outline:?} at scale {scale}: insets {:?}", f.insets());
+        let [t, right, b, l] = f.insets();
+        let (x, y, w, h) = f.content_bounds().unwrap();
+        // Horizontally the box is the advance width: side bearings may leave a
+        // gap or (antialiasing) bleed one pixel; vertically it hugs the ink.
+        assert!(x + 1 >= l && y >= t, "{what}: the ink starts inside the box at ({x}, {y})");
+        assert!(y <= t + 2, "{what}: the box hugs the ink at ({x}, {y})");
+        assert!(
+            x + w > f.width() - right && y + h > f.height() - b,
+            "{what}: the shadow lies beyond the box"
+        );
+        // Stable across the day.
+        for t in times() {
+            assert_eq!(r.render(&scene, t, Scale::from_f64(scale)).insets(), f.insets(), "{what} at {t}");
+        }
+    }
 }
 
 #[test]

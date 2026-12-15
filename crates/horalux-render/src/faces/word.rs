@@ -70,8 +70,8 @@ impl Word {
                 let e1 = measure(ctx, seconds.iter().map(String::as_str), &style);
                 let size = style.size * ctx.k;
                 let gap = (size * (s.style.text.line_spacing - 0.75)).max(size * 0.1);
-                let b0 = e0.top.round();
-                let b1 = (b0 + e0.bottom + gap + e1.top).round();
+                let b0 = e0.top.ceil();
+                let b1 = (b0 + e0.bottom + gap + e1.top).ceil();
                 width = e0.width.max(e1.width).ceil();
                 body_h = (b1 + e1.bottom).ceil();
                 mode = Mode::Sentence { extents: [e0, e1], baselines: [b0, b1] };

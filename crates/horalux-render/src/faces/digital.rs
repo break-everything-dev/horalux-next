@@ -55,7 +55,7 @@ impl Digital {
                 y += (size * (spacing - 0.75)).max(size * 0.1);
             }
             let s = &mut self.slots[i];
-            s.baseline = (y + s.extent.top).round();
+            s.baseline = (y + s.extent.top).ceil();
             y = s.baseline + s.extent.bottom;
             width = width.max(s.extent.width);
         }

@@ -180,8 +180,12 @@ fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: DateTime<Utc>) -> Opt
     let layer = layout.static_layer(ctx, origin, now);
     let mut scratch = Scratch::default();
     effects::draw_layer(&mut base, &layer, &fx, &mut scratch);
-    // The visible clock: the panel, or the face's box (shadows and glow excluded).
-    let (bx, by, bw, bh) = panel_rect.unwrap_or((0.0, 0.0, cw, ch));
+    // The visible clock: the panel, or the face's box grown by the outline
+    // (an outline is part of the letters); shadows and glow are excluded.
+    let (bx, by, bw, bh) = panel_rect.unwrap_or_else(|| {
+        let o = fx.outline.map_or(0.0, |(_, w)| w.ceil());
+        (-o, -o, cw + 2.0 * o, ch + 2.0 * o)
+    });
     let (bx, by) = (origin.0 + bx, origin.1 + by);
     let inset = |v: f32| v.round().max(0.0) as u32;
     let insets = [inset(by), inset(width as f32 - bx - bw), inset(height as f32 - by - bh), inset(bx)];
