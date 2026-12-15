@@ -17,6 +17,7 @@ successor to the classic X11 `osd_clock`.
 | Start the clock with every login | {doc}`autostart` |
 | Change a setting | {doc}`configuration` |
 | Write your own time pattern | {doc}`formats` |
+| Browse every style | {doc}`styles` |
 | Design your own style | {doc}`custom-styles` |
 | See what was tested, on which desktops | {doc}`compatibility` |
 
@@ -28,6 +29,7 @@ successor to the classic X11 `osd_clock`.
 gui
 cli
 autostart
+styles
 ```
 
 ```{toctree}

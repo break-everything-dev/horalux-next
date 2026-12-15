@@ -9,7 +9,7 @@ all the time, or let it flash the time every few minutes like a quiet hourly
 chime.
 
 <p align="center">
-  <img src="docs/_static/gui/style-dark.png" alt="The Horalux settings window showing the style gallery" width="80%">
+  <img src="docs/_static/hero.png" alt="A selection of Horalux clock styles: digital, analog, binary and word clocks in glass, neon, nixie, LCD and other looks" width="100%">
 </p>
 
 Horalux is a clean-room, MIT-licensed successor to the classic X11
@@ -36,7 +36,7 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
   past ten"), as a sentence or a letter grid; and fully custom strftime
   patterns with extras such as `%{unix}`, `%{hex}`, `%{beat}` and
   `%{tz:Asia/Tokyo}`.
-- **26 styles**, from the original xosd look, LCD, VFD, nixie and amber CRT
+- **31 styles**, from the original xosd look, LCD, VFD, nixie and amber CRT
   to glass, pill, neon, paper and palettes from Catppuccin, Nord, Dracula,
   Gruvbox, Tokyo Night, Rosé Pine and Solarized. Any installed font. Write
   your own style in a few lines of TOML.
@@ -82,12 +82,22 @@ horalux flash                              # show it now (bind this to a key)
 horalux doctor                             # what Horalux sees on your desktop
 ```
 
+## The settings window
+
+<p align="center">
+  <img src="docs/_static/gui/style-dark.png" alt="The Horalux settings window showing the style gallery" width="80%">
+</p>
+
+Every setting has a live preview, and the clock on your screen follows your
+edits as you make them; **Apply** keeps them, **Revert** goes back.
+
 ## Documentation
 
 - [Settings window](docs/gui.md)
 - [Command line](docs/cli.md)
 - [Configuration reference](docs/configuration.md)
 - [Formats and patterns](docs/formats.md)
+- [Style gallery](docs/styles.md)
 - [Custom styles](docs/custom-styles.md)
 - [Starting at login](docs/autostart.md)
 - [Architecture](docs/dev/ARCHITECTURE.md) (for contributors)

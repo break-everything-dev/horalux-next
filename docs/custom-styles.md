@@ -2,7 +2,7 @@
 
 A **style** decides how the clock looks: font, colours, outline, shadows,
 glow, the background panel, and the colours and shapes of the analog, binary
-and word faces. Horalux ships 26 built-in styles; pick one with
+and word faces. Horalux ships 31 built-in styles (see the {doc}`styles`); pick one with
 
 ```console
 $ horalux set appearance.style nord
@@ -304,34 +304,9 @@ light and dark wallpapers:
 
 ## Built-in styles
 
-| Id | Name | Description | Tags |
-|---|---|---|---|
-| `glass` | Glass | Frosted dark glass with crisp white type; the default | modern, dark, panel, default |
-| `minimal` | Minimal | Light white type on nothing but a soft shadow | modern, no-panel, light-weight |
-| `pill` | Pill | A compact dark capsule, like a notification badge | modern, dark, panel, compact |
-| `breeze` | Breeze | KDE Breeze colours: charcoal panel, Noto Sans, blue accent | modern, dark, panel, kde |
-| `paper` | Paper | Dark ink on a light card with a soft shadow | modern, light, panel |
-| `material` | Tonal | A soft Material-style tonal card with rounded corners | modern, light, panel |
-| `neon` | Neon | Electric cyan tubes with a magenta accent | modern, glow, dark, panel |
-| `gradient` | Sunset | Bold type filled with a warm sunset gradient | modern, gradient, no-panel |
-| `outline` | Outline | White letters with a strong dark contour; legible on anything | modern, no-panel, high-contrast |
-| `poster` | Poster | Heavy condensed type with a bold offset shadow | modern, bold, no-panel |
-| `hairline` | Hairline | Large, ultra-thin numerals for an airy look | modern, light-weight, no-panel, elegant |
-| `ink` | Ink | Dark type with a soft white halo, for light wallpapers | modern, no-panel, light |
-| `mono` | Mono | A crisp monospace readout on a black bar | modern, monospace, dark, panel |
-| `classic` | Classic OSD | The original xosd look: bright green, a hard 2 px shadow, no panel | classic, retro, no-panel |
-| `terminal` | Terminal | Phosphor green monospace on a black console | classic, retro, monospace, dark, panel |
-| `lcd` | LCD | A seven-segment liquid crystal display with ghost segments | classic, retro, segment, light, panel |
-| `vfd` | VFD | A glowing vacuum fluorescent dot-matrix display | classic, retro, dot-matrix, glow, dark, panel |
-| `nixie` | Nixie | Warm orange filaments glowing in a dark tube | classic, retro, glow, dark, panel |
-| `amber` | Amber CRT | Amber monospace with a phosphor bloom, like an old terminal | classic, retro, monospace, glow, dark, panel |
-| `catppuccin` | Catppuccin Mocha | Soothing pastel on Catppuccin Mocha's base | palette, dark, panel, pastel |
-| `nord` | Nord | Arctic frost blue on Nord's polar night | palette, dark, panel |
-| `dracula` | Dracula | Dracula's purple and pink on its dark background | palette, dark, panel |
-| `gruvbox` | Gruvbox | Gruvbox's retro warm yellow on dark brown, in monospace | palette, dark, panel, monospace, retro |
-| `tokyo-night` | Tokyo Night | Neon-lit blues of Tokyo Night | palette, dark, panel |
-| `rose-pine` | Rosé Pine | Rosé Pine's muted rose and iris on a deep base | palette, dark, panel, pastel |
-| `solarized` | Solarized Light | Solarized's calm base tones on a cream card | palette, light, panel |
+Every built-in style, with pictures, is in the {doc}`styles`. Their files are
+in `crates/horalux-core/styles/` in the source tree: a good starting point
+for your own.
 
 The palettes of the theme-based styles are used with thanks; see
 `THIRD_PARTY.md`. Only colours were taken, never theme code or assets.

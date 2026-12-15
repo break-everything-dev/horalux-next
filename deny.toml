@@ -28,9 +28,6 @@ exceptions = [
     # `directories` -> `dirs-sys` -> `option-ext`: MPL-2.0 (file-level copyleft;
     # used unmodified, so it imposes nothing on Horalux's own code).
     { allow = ["MPL-2.0"], crate = "option-ext" },
-    # egui's built-in UI fonts in the settings window (font data, credited in
-    # THIRD_PARTY.md).
-    { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
 ]
 
 [licenses.private]
