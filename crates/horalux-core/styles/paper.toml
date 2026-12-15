@@ -1,0 +1,45 @@
+name = "Paper"
+description = "Dark ink on a light card with a soft shadow"
+tags = ["modern", "light", "panel"]
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 600
+
+[text]
+size = 38
+fill = "#1f2328"
+letter_spacing = -0.01
+
+[secondary]
+scale = 0.4
+fill = "#6e7781"
+weight = 500
+opacity = 1.0
+letter_spacing = 0.02
+
+[panel]
+fill = "#fbfaf7f7"
+radius = 14
+padding = [20, 12]
+border = { width = 1, color = "#0000000f" }
+
+[[panel.shadow]]
+offset = [0, 1]
+blur = 3
+color = "#00000026"
+
+[[panel.shadow]]
+offset = [0, 8]
+blur = 24
+color = "#00000033"
+
+[analog]
+second_hand = "#e5484d"
+ticks = "#1f2328"
+
+[binary]
+off = "#1f23281c"
+
+[word]
+dim = "#1f23281a"

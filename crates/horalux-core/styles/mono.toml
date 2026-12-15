@@ -1,0 +1,32 @@
+name = "Mono"
+description = "A crisp monospace readout on a black bar"
+tags = ["modern", "monospace", "dark", "panel"]
+
+[font]
+family = "JetBrains Mono,Fira Code,Source Code Pro,DejaVu Sans Mono,monospace"
+weight = 400
+
+[text]
+size = 30
+fill = "#f2f2f2"
+letter_spacing = 0.02
+
+[secondary]
+scale = 0.5
+opacity = 0.6
+
+[panel]
+fill = "#000000d9"
+radius = 3
+padding = [14, 8]
+
+[analog]
+hands = "line"
+second_hand = "#ff9500"
+
+[binary]
+shape = "square"
+off = "#ffffff24"
+
+[word]
+dim = "#ffffff1f"

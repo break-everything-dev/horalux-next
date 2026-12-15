@@ -1,0 +1,40 @@
+name = "Neon"
+description = "Electric cyan tubes with a magenta accent"
+tags = ["modern", "glow", "dark", "panel"]
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 500
+
+[text]
+size = 42
+fill = "#e8fdff"
+letter_spacing = 0.02
+
+[secondary]
+scale = 0.38
+fill = "#ff7ae6"
+opacity = 1.0
+letter_spacing = 0.12
+transform = "upper"
+
+[glow]
+radius = 14
+color = "#00d9ffcc"
+strength = 1.5
+
+[panel]
+fill = "#090b1ad9"
+radius = 14
+padding = [20, 12]
+border = { width = 1, color = "#00d9ff40" }
+
+[analog]
+second_hand = "#ff4fd8"
+ticks = "#9cf3ff"
+
+[binary]
+off = "#00d9ff24"
+
+[word]
+dim = "#00d9ff1f"

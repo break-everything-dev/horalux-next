@@ -1,0 +1,39 @@
+name = "VFD"
+description = "A glowing vacuum fluorescent dot-matrix display"
+tags = ["classic", "retro", "dot-matrix", "glow", "dark", "panel"]
+
+[font]
+family = "builtin:dotmatrix"
+weight = 500
+
+[text]
+size = 40
+fill = "#8afce0"
+letter_spacing = 0.06
+ghost = "#8afce012"
+
+[secondary]
+scale = 0.45
+opacity = 0.85
+
+[glow]
+radius = 7
+color = "#3cf0c080"
+strength = 1.2
+
+[panel]
+fill = "#06110fee"
+radius = 6
+padding = [18, 12]
+border = { width = 1, color = "#8afce026" }
+
+[analog]
+hands = "line"
+
+[binary]
+shape = "circle"
+off = "#8afce01a"
+gap = 0.4
+
+[word]
+dim = "#8afce014"

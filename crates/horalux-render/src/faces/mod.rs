@@ -160,6 +160,8 @@ pub(crate) fn draw_line(
     if let Some(p) = ctx.shaper.path(ctx.db, line, x, baseline, false) {
         let mut item = Item::fill(p, style.fill.clone(), bbox).with_alpha(style.opacity);
         item.embolden = line.embolden;
+        let primary = ctx.scene.style.text.size * ctx.k;
+        item.outline_scale = (line.size / primary).sqrt().clamp(0.4, 1.0);
         layer.ink.push(item);
     }
 }

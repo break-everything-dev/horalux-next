@@ -1,0 +1,42 @@
+name = "Sunset"
+description = "Bold type filled with a warm sunset gradient"
+tags = ["modern", "gradient", "no-panel"]
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 800
+
+[text]
+size = 46
+fill = { linear = ["#ffd36e", "#ff7a59", "#ff3d7f"], angle = 135 }
+letter_spacing = -0.02
+
+[secondary]
+scale = 0.36
+fill = "#ffffff"
+weight = 700
+opacity = 0.95
+letter_spacing = 0.06
+transform = "upper"
+
+[[shadow]]
+offset = [0, 2]
+blur = 3
+color = "#2a0a1499"
+
+[[shadow]]
+offset = [0, 4]
+blur = 16
+color = "#2a0a1466"
+
+[analog]
+dial = { radial = ["#2a0f1ccc", "#1a0812e6"] }
+second_hand = "#ffd36e"
+ticks = "#ffb38a"
+
+[binary]
+off = "#ffffff33"
+shape = "rounded"
+
+[word]
+dim = "#ffffff38"

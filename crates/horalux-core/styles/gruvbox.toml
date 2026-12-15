@@ -1,0 +1,39 @@
+name = "Gruvbox"
+description = "Gruvbox's retro warm yellow on dark brown, in monospace"
+tags = ["palette", "dark", "panel", "monospace", "retro"]
+credits = "Palette: Gruvbox by Pavel Pertsev (MIT), https://github.com/morhetz/gruvbox"
+
+[font]
+family = "JetBrains Mono,Fira Code,DejaVu Sans Mono,monospace"
+weight = 700
+
+[text]
+size = 36
+fill = "#fabd2f"
+
+[secondary]
+scale = 0.44
+fill = "#ebdbb2"
+weight = 500
+opacity = 1.0
+
+[panel]
+fill = "#282828f2"
+radius = 6
+padding = [16, 10]
+border = { width = 2, color = "#504945" }
+
+[analog]
+second_hand = "#fb4934"
+ticks = "#a89984"
+hour_hand = "#ebdbb2"
+minute_hand = "#ebdbb2"
+hands = "line"
+
+[binary]
+on = "#fe8019"
+off = "#ebdbb21f"
+shape = "square"
+
+[word]
+dim = "#ebdbb21c"

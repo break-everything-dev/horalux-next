@@ -1,0 +1,39 @@
+name = "Nord"
+description = "Arctic frost blue on Nord's polar night"
+tags = ["palette", "dark", "panel"]
+credits = "Palette: Nord by Arctic Ice Studio (MIT), https://www.nordtheme.com"
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 500
+
+[text]
+size = 38
+fill = "#eceff4"
+
+[secondary]
+scale = 0.42
+fill = "#88c0d0"
+opacity = 1.0
+
+[panel]
+fill = "#2e3440f0"
+radius = 10
+padding = [18, 10]
+border = { width = 1, color = "#4c566a" }
+
+[[panel.shadow]]
+offset = [0, 3]
+blur = 12
+color = "#0000004d"
+
+[analog]
+second_hand = "#bf616a"
+ticks = "#81a1c1"
+
+[binary]
+on = "#88c0d0"
+off = "#88c0d026"
+
+[word]
+dim = "#eceff41f"

@@ -1,0 +1,41 @@
+name = "Dracula"
+description = "Dracula's purple and pink on its dark background"
+tags = ["palette", "dark", "panel"]
+credits = "Palette: Dracula Theme (MIT), https://draculatheme.com"
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 700
+
+[text]
+size = 38
+fill = { linear = ["#ff79c6", "#bd93f9"], angle = 90 }
+
+[secondary]
+scale = 0.42
+fill = "#f8f8f2"
+weight = 500
+opacity = 0.9
+
+[panel]
+fill = "#282a36f2"
+radius = 12
+padding = [18, 11]
+border = { width = 1, color = "#44475a" }
+
+[[panel.shadow]]
+offset = [0, 4]
+blur = 14
+color = "#0000004d"
+
+[analog]
+second_hand = "#50fa7b"
+ticks = "#6272a4"
+hour_hand = "#f8f8f2"
+minute_hand = "#f8f8f2"
+
+[binary]
+off = "#bd93f926"
+
+[word]
+dim = "#f8f8f21c"

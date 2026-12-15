@@ -1,0 +1,37 @@
+name = "Minimal"
+description = "Light white type on nothing but a soft shadow"
+tags = ["modern", "no-panel", "light-weight"]
+
+[font]
+family = "Inter Display,Inter,Noto Sans,sans-serif"
+weight = 400
+
+[text]
+size = 44
+fill = "#ffffff"
+letter_spacing = -0.015
+
+[secondary]
+scale = 0.36
+weight = 500
+opacity = 0.9
+letter_spacing = 0.04
+
+[[shadow]]
+offset = [0, 1]
+blur = 2.5
+color = "#000000b8"
+
+[[shadow]]
+offset = [0, 3]
+blur = 16
+color = "#00000073"
+
+[analog]
+second_hand = "#ff5f57"
+
+[binary]
+off = "#ffffff40"
+
+[word]
+dim = "#ffffff38"

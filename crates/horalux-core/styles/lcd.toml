@@ -1,0 +1,40 @@
+name = "LCD"
+description = "A seven-segment liquid crystal display with ghost segments"
+tags = ["classic", "retro", "segment", "light", "panel"]
+
+[font]
+family = "builtin:segment"
+weight = 500
+
+[text]
+size = 44
+fill = "#1d2618"
+letter_spacing = 0.04
+ghost = "#1d26181a"
+
+[secondary]
+scale = 0.42
+opacity = 0.9
+
+[panel]
+fill = { linear = ["#c3d0a8", "#a9b98c"], angle = 170 }
+radius = 6
+padding = [18, 12]
+border = { width = 2, color = "#5d6a4c" }
+
+[[panel.shadow]]
+offset = [0, 2]
+blur = 8
+color = "#00000059"
+
+[analog]
+hands = "line"
+ticks = "#1d2618"
+
+[binary]
+shape = "square"
+off = "#1d26181c"
+gap = 0.25
+
+[word]
+dim = "#1d26181c"

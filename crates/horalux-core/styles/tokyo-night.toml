@@ -1,0 +1,44 @@
+name = "Tokyo Night"
+description = "Neon-lit blues of Tokyo Night"
+tags = ["palette", "dark", "panel"]
+credits = "Palette: Tokyo Night by enkia (MIT), https://github.com/enkia/tokyo-night-vscode-theme"
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 600
+
+[text]
+size = 38
+fill = "#c0caf5"
+
+[secondary]
+scale = 0.42
+fill = "#7aa2f7"
+opacity = 1.0
+weight = 500
+
+[glow]
+radius = 10
+color = "#7aa2f733"
+
+[panel]
+fill = "#1a1b26f0"
+radius = 12
+padding = [18, 11]
+border = { width = 1, color = "#3b4261" }
+
+[[panel.shadow]]
+offset = [0, 4]
+blur = 14
+color = "#00000059"
+
+[analog]
+second_hand = "#f7768e"
+ticks = "#7aa2f7"
+
+[binary]
+on = "#7dcfff"
+off = "#7aa2f726"
+
+[word]
+dim = "#c0caf51c"

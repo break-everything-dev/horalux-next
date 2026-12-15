@@ -1,0 +1,40 @@
+name = "Hairline"
+description = "Large, ultra-thin numerals for an airy look"
+tags = ["modern", "light-weight", "no-panel", "elegant"]
+
+[font]
+family = "Inter Display,Inter,Noto Sans,Fira Sans,sans-serif"
+weight = 250
+
+[text]
+size = 58
+fill = "#ffffff"
+letter_spacing = -0.02
+
+[secondary]
+scale = 0.26
+weight = 400
+letter_spacing = 0.3
+transform = "upper"
+opacity = 0.92
+
+[[shadow]]
+offset = [0, 1]
+blur = 1.5
+color = "#000000c7"
+
+[[shadow]]
+offset = [0, 3]
+blur = 18
+color = "#00000059"
+
+[analog]
+hands = "line"
+second_hand = "#ffffff"
+
+[binary]
+off = "#ffffff33"
+gap = 0.6
+
+[word]
+dim = "#ffffff33"

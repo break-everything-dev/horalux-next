@@ -1,0 +1,38 @@
+name = "Terminal"
+description = "Phosphor green monospace on a black console"
+tags = ["classic", "retro", "monospace", "dark", "panel"]
+
+[font]
+family = "JetBrains Mono,Fira Code,DejaVu Sans Mono,monospace"
+weight = 500
+
+[text]
+size = 34
+fill = "#3dff7a"
+
+[secondary]
+scale = 0.46
+opacity = 0.75
+
+[glow]
+radius = 8
+color = "#1aff5c66"
+strength = 1.0
+
+[panel]
+fill = "#050a06eb"
+radius = 4
+padding = [16, 10]
+border = { width = 1, color = "#3dff7a40" }
+
+[analog]
+hands = "line"
+rim = { width = 1.5, color = "#3dff7a80" }
+
+[binary]
+shape = "square"
+off = "#3dff7a1f"
+gap = 0.3
+
+[word]
+dim = "#3dff7a1f"

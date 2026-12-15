@@ -1,0 +1,40 @@
+name = "Poster"
+description = "Heavy condensed type with a bold offset shadow"
+tags = ["modern", "bold", "no-panel"]
+
+[font]
+family = "Anton,Oswald,Bebas Neue,Archivo Black,Roboto Condensed,sans-serif:width=75"
+weight = 900
+
+[text]
+size = 60
+fill = "#fff4d6"
+letter_spacing = 0.01
+transform = "upper"
+line_spacing = 1.0
+
+[secondary]
+scale = 0.3
+fill = "#ffd400"
+opacity = 1.0
+letter_spacing = 0.18
+
+[outline]
+width = 1.5
+color = "#16120c"
+
+[[shadow]]
+offset = [4, 4]
+blur = 0
+color = "#e8433fe6"
+
+[analog]
+hands = "rounded"
+second_hand = "#e8433f"
+
+[binary]
+shape = "square"
+off = "#fff4d633"
+
+[word]
+dim = "#fff4d633"

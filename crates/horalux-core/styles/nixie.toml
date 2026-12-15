@@ -1,0 +1,39 @@
+name = "Nixie"
+description = "Warm orange filaments glowing in a dark tube"
+tags = ["classic", "retro", "glow", "dark", "panel"]
+
+[font]
+family = "Roboto Condensed,Liberation Sans Narrow,Nimbus Sans Narrow,DejaVu Sans Condensed,sans-serif:width=75"
+weight = 300
+
+[text]
+size = 46
+fill = "#ffb26b"
+letter_spacing = 0.08
+
+[secondary]
+scale = 0.38
+weight = 400
+opacity = 0.8
+letter_spacing = 0.12
+
+[glow]
+radius = 12
+color = "#ff6a00b3"
+strength = 1.6
+
+[panel]
+fill = { radial = ["#2a160ce8", "#120a06f2"] }
+radius = 10
+padding = [18, 10]
+border = { width = 1.5, color = "#7a4a2a99" }
+
+[analog]
+hands = "tapered"
+second_hand = "#ffd2a1"
+
+[binary]
+off = "#ff8a3d1a"
+
+[word]
+dim = "#ff8a3d1f"

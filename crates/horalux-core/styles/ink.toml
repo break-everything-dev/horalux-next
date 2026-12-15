@@ -1,0 +1,37 @@
+name = "Ink"
+description = "Dark type with a soft white halo, for light wallpapers"
+tags = ["modern", "no-panel", "light"]
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 600
+
+[text]
+size = 42
+fill = "#16181d"
+letter_spacing = -0.015
+
+[secondary]
+scale = 0.38
+weight = 600
+opacity = 0.85
+letter_spacing = 0.03
+
+[glow]
+radius = 6
+color = "#ffffffd9"
+strength = 2.0
+
+[[shadow]]
+offset = [0, 0]
+blur = 18
+color = "#ffffff73"
+
+[analog]
+second_hand = "#d92d20"
+
+[binary]
+off = "#16181d26"
+
+[word]
+dim = "#16181d29"

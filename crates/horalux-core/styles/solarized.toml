@@ -1,0 +1,40 @@
+name = "Solarized Light"
+description = "Solarized's calm base tones on a cream card"
+tags = ["palette", "light", "panel"]
+credits = "Palette: Solarized by Ethan Schoonover (MIT), https://ethanschoonover.com/solarized"
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 600
+
+[text]
+size = 38
+fill = "#586e75"
+
+[secondary]
+scale = 0.42
+fill = "#268bd2"
+opacity = 1.0
+weight = 500
+
+[panel]
+fill = "#fdf6e3f5"
+radius = 10
+padding = [18, 10]
+border = { width = 1, color = "#eee8d5" }
+
+[[panel.shadow]]
+offset = [0, 3]
+blur = 12
+color = "#002b3640"
+
+[analog]
+second_hand = "#dc322f"
+ticks = "#93a1a1"
+
+[binary]
+on = "#2aa198"
+off = "#586e7526"
+
+[word]
+dim = "#586e7524"

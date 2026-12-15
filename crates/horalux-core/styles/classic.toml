@@ -1,0 +1,31 @@
+name = "Classic OSD"
+description = "The original xosd look: bright green, a hard 2 px shadow, no panel"
+tags = ["classic", "retro", "no-panel"]
+
+[font]
+family = "Liberation Sans,Arimo,Helvetica,Nimbus Sans,sans-serif"
+weight = 700
+
+[text]
+size = 36
+fill = "#00ff00"
+
+[secondary]
+scale = 0.5
+opacity = 1.0
+
+[[shadow]]
+offset = [2, 2]
+blur = 0
+color = "#000000"
+
+[analog]
+hands = "line"
+
+[binary]
+shape = "square"
+off = "#00ff0033"
+gap = 0.3
+
+[word]
+dim = "#00ff0033"

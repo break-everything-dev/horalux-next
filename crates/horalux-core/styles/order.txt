@@ -1,1 +1,28 @@
+# Display order of the built-in styles (styles not listed follow alphabetically).
+# Modern first, then classics, then theme palettes.
 glass
+minimal
+pill
+breeze
+paper
+material
+neon
+gradient
+outline
+poster
+hairline
+ink
+mono
+classic
+terminal
+lcd
+vfd
+nixie
+amber
+catppuccin
+nord
+dracula
+gruvbox
+tokyo-night
+rose-pine
+solarized

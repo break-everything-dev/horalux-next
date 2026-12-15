@@ -1,0 +1,36 @@
+name = "Amber CRT"
+description = "Amber monospace with a phosphor bloom, like an old terminal"
+tags = ["classic", "retro", "monospace", "glow", "dark", "panel"]
+
+[font]
+family = "IBM Plex Mono,DejaVu Sans Mono,Liberation Mono,monospace"
+weight = 600
+
+[text]
+size = 34
+fill = "#ffb000"
+
+[secondary]
+scale = 0.46
+opacity = 0.75
+
+[glow]
+radius = 10
+color = "#ff8c0080"
+strength = 1.1
+
+[panel]
+fill = "#140c02ed"
+radius = 8
+padding = [16, 10]
+border = { width = 1, color = "#ffb00033" }
+
+[analog]
+hands = "line"
+
+[binary]
+shape = "rounded"
+off = "#ffb0001f"
+
+[word]
+dim = "#ffb0001c"

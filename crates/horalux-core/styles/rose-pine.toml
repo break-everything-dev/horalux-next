@@ -1,0 +1,41 @@
+name = "Rosé Pine"
+description = "Rosé Pine's muted rose and iris on a deep base"
+tags = ["palette", "dark", "panel", "pastel"]
+credits = "Palette: Rosé Pine (MIT), https://rosepinetheme.com"
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 500
+
+[text]
+size = 38
+fill = "#ebbcba"
+
+[secondary]
+scale = 0.42
+fill = "#c4a7e7"
+opacity = 1.0
+
+[panel]
+fill = "#191724f0"
+radius = 16
+padding = [18, 11]
+border = { width = 1, color = "#26233a" }
+
+[[panel.shadow]]
+offset = [0, 4]
+blur = 16
+color = "#0000004d"
+
+[analog]
+second_hand = "#eb6f92"
+ticks = "#908caa"
+hour_hand = "#e0def4"
+minute_hand = "#e0def4"
+
+[binary]
+on = "#ebbcba"
+off = "#ebbcba24"
+
+[word]
+dim = "#e0def41c"

@@ -1,0 +1,41 @@
+name = "Pill"
+description = "A compact dark capsule, like a notification badge"
+tags = ["modern", "dark", "panel", "compact"]
+
+[font]
+family = "Inter,Noto Sans,Cantarell,sans-serif"
+weight = 650
+features = ["cv11"]
+
+[text]
+size = 28
+fill = "#ffffff"
+letter_spacing = 0.0
+
+[secondary]
+scale = 0.5
+weight = 500
+opacity = 0.7
+
+[panel]
+fill = "#101014e6"
+radius = 999
+padding = [18, 9]
+border = { width = 1, color = "#ffffff1f" }
+blur_behind = true
+
+[[panel.shadow]]
+offset = [0, 3]
+blur = 12
+color = "#00000059"
+
+[analog]
+second_hand = "#ffd60a"
+hands = "rounded"
+
+[binary]
+off = "#ffffff24"
+gap = 0.3
+
+[word]
+dim = "#ffffff1c"

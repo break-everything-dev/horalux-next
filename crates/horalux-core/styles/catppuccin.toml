@@ -1,0 +1,42 @@
+name = "Catppuccin Mocha"
+description = "Soothing pastel on Catppuccin Mocha's base"
+tags = ["palette", "dark", "panel", "pastel"]
+credits = "Palette: Catppuccin (MIT), https://catppuccin.com"
+
+[font]
+family = "Inter,Noto Sans,sans-serif"
+weight = 600
+
+[text]
+size = 38
+fill = "#cdd6f4"
+
+[secondary]
+scale = 0.42
+fill = "#cba6f7"
+opacity = 1.0
+weight = 500
+
+[panel]
+fill = "#1e1e2ef0"
+radius = 14
+padding = [18, 11]
+border = { width = 1.5, color = "#45475a" }
+
+[[panel.shadow]]
+offset = [0, 4]
+blur = 16
+color = "#11111b80"
+
+[analog]
+second_hand = "#f38ba8"
+ticks = "#b4befe"
+hour_hand = "#cdd6f4"
+minute_hand = "#cdd6f4"
+
+[binary]
+on = "#cba6f7"
+off = "#cba6f726"
+
+[word]
+dim = "#cdd6f41f"

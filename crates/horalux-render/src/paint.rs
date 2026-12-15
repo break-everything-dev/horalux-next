@@ -25,12 +25,14 @@ pub(crate) struct Item {
     pub alpha: f32,
     /// Synthetic bold: also stroke the outline with the fill at this width (px).
     pub embolden: f32,
+    /// Multiplier for the style's outline width (smaller for small text).
+    pub outline_scale: f32,
 }
 
 impl Item {
     /// A filled item.
     pub fn fill(path: Path, paint: Paint, bbox: Rect) -> Self {
-        Self { path, fill: Fill::Paint { paint, bbox }, alpha: 1.0, embolden: 0.0 }
+        Self { path, fill: Fill::Paint { paint, bbox }, alpha: 1.0, embolden: 0.0, outline_scale: 1.0 }
     }
 
     /// A solid-colour item.
@@ -41,7 +43,7 @@ impl Item {
 
     /// A stroked item.
     pub fn stroke(path: Path, color: Color, width: f32, cap: LineCap) -> Self {
-        Self { path, fill: Fill::Stroke { color, width, cap }, alpha: 1.0, embolden: 0.0 }
+        Self { path, fill: Fill::Stroke { color, width, cap }, alpha: 1.0, embolden: 0.0, outline_scale: 1.0 }
     }
 
     /// With an opacity multiplier.
@@ -130,6 +132,7 @@ fn sk_paint(shader: Shader<'static>) -> tiny_skia::Paint<'static> {
 pub(crate) fn draw_item(pm: &mut Pixmap, item: &Item, outline: Option<(Color, f32)>) {
     let ts = Transform::identity();
     let transparent = item.is_transparent();
+    let outline = outline.map(|(c, w)| (c, w * item.outline_scale));
     match &item.fill {
         Fill::Paint { paint, bbox } => {
             if let Some((color, w)) = outline.filter(|(c, w)| *w > 0.0 && c.a > 0) {

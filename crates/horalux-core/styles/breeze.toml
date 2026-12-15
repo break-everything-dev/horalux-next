@@ -1,0 +1,41 @@
+name = "Breeze"
+description = "KDE Breeze colours: charcoal panel, Noto Sans, blue accent"
+tags = ["modern", "dark", "panel", "kde"]
+credits = "Colours inspired by the KDE Breeze colour scheme"
+
+[font]
+family = "Noto Sans,Cantarell,sans-serif"
+weight = 500
+
+[text]
+size = 36
+fill = "#fcfcfc"
+
+[secondary]
+scale = 0.42
+fill = "#3daee9"
+opacity = 1.0
+
+[panel]
+fill = "#2a2e32eb"
+radius = 6
+padding = [16, 9]
+border = { width = 1, color = "#fcfcfc1f" }
+blur_behind = true
+
+[[panel.shadow]]
+offset = [0, 3]
+blur = 12
+color = "#0000004d"
+
+[analog]
+second_hand = "#3daee9"
+ticks = "#fcfcfcbf"
+
+[binary]
+on = "#3daee9"
+off = "#fcfcfc1f"
+shape = "rounded"
+
+[word]
+dim = "#fcfcfc1f"

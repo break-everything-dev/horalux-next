@@ -77,7 +77,9 @@ impl Word {
                 mode = Mode::Sentence { extents: [e0, e1], baselines: [b0, b1] };
             }
             WordLayout::Grid => {
-                style.size *= 0.42;
+                // A grid grows more slowly than the text: big display styles
+                // would otherwise make it enormous.
+                style.size = 16.0 * (style.size / 40.0).sqrt();
                 style.letter_spacing = 0.0;
                 style.transform = TextTransform::None;
                 let mut letters = HashMap::new();

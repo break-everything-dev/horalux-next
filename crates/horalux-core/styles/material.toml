@@ -1,0 +1,39 @@
+name = "Tonal"
+description = "A soft Material-style tonal card with rounded corners"
+tags = ["modern", "light", "panel"]
+
+[font]
+family = "Roboto,Noto Sans,sans-serif"
+weight = 500
+
+[text]
+size = 38
+fill = "#21005d"
+
+[secondary]
+scale = 0.4
+fill = "#4a4458"
+opacity = 1.0
+letter_spacing = 0.01
+
+[panel]
+fill = "#eaddffef"
+radius = 24
+padding = [22, 12]
+
+[[panel.shadow]]
+offset = [0, 2]
+blur = 8
+color = "#00000033"
+
+[analog]
+second_hand = "#b3261e"
+ticks = "#4a4458"
+
+[binary]
+on = "#6750a4"
+off = "#6750a42e"
+shape = "rounded"
+
+[word]
+dim = "#21005d24"

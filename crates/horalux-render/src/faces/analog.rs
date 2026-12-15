@@ -111,6 +111,14 @@ impl Analog {
         if cfg.ticks != Ticks::None {
             for i in 0..12 {
                 let quarter = i % 3 == 0;
+                let numeral = match cfg.numerals {
+                    Numerals::None => false,
+                    Numerals::Quarters => quarter,
+                    Numerals::All | Numerals::Roman => true,
+                };
+                if numeral && cfg.ticks == Ticks::Hours {
+                    continue;
+                }
                 let (len, w) =
                     if quarter && bold_quarters { (r * 0.16, r * 0.05) } else { (r * 0.1, r * 0.035) };
                 tick_len = tick_len.max(len);

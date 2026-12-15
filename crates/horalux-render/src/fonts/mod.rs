@@ -203,16 +203,17 @@ impl FontDb {
     }
 
     fn warn_if_substituted(&mut self, asked: &str, got: &str) {
-        let family = asked.split(':').next().unwrap_or("").trim();
-        if family.is_empty()
-            || GENERIC.iter().any(|g| g.eq_ignore_ascii_case(family))
-            || family.eq_ignore_ascii_case(got)
-            || self.warned.iter().any(|w| w == family)
-        {
+        // A pattern may list several families ("Inter,Noto Sans,sans-serif"):
+        // warn only when none of them was found and none is generic.
+        let families: Vec<&str> = asked.split(':').next().unwrap_or("").split(',').map(str::trim).collect();
+        let fine = families.iter().any(|f| {
+            f.is_empty() || f.eq_ignore_ascii_case(got) || GENERIC.iter().any(|g| g.eq_ignore_ascii_case(f))
+        });
+        if fine || self.warned.iter().any(|w| w == asked) {
             return;
         }
-        tracing::warn!("font family {family:?} is not installed; using {got:?}");
-        self.warned.push(family.to_owned());
+        tracing::warn!("font {asked:?} is not installed; using {got:?}");
+        self.warned.push(asked.to_owned());
     }
 
     /// Open (or reuse) a face from a file.

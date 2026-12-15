@@ -1,19 +1,45 @@
-# Placeholder for the default style; the render work stream replaces it.
 name = "Glass"
-description = "Frosted dark glass panel with crisp white type"
-tags = ["modern", "dark", "panel"]
+description = "Frosted dark glass with crisp white type; the default"
+tags = ["modern", "dark", "panel", "default"]
 
 [font]
-family = "sans-serif"
+family = "Inter,Noto Sans,Cantarell,sans-serif"
 weight = 600
 
 [text]
 size = 40
 fill = "#ffffff"
+letter_spacing = -0.01
+
+[secondary]
+scale = 0.4
+weight = 500
+opacity = 0.78
+letter_spacing = 0.02
+
+[[shadow]]
+offset = [0, 1]
+blur = 3
+color = "#00000059"
 
 [panel]
-fill = "#1a1b26b8"
-radius = 14
-padding = [18, 8]
-border = { width = 1, color = "#ffffff26" }
+fill = { linear = ["#2a2d3ad6", "#16171fc7"], angle = 180 }
+radius = 16
+padding = [20, 12]
+border = { width = 1, color = "#ffffff2e" }
 blur_behind = true
+
+[[panel.shadow]]
+offset = [0, 6]
+blur = 22
+color = "#00000052"
+
+[analog]
+second_hand = "#ff6b5b"
+ticks = "#ffffffd0"
+
+[binary]
+off = "#ffffff26"
+
+[word]
+dim = "#ffffff1f"

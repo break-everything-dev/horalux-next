@@ -57,17 +57,22 @@ impl Binary {
     pub fn new(ctx: &mut Ctx<'_>, now: DateTime<Utc>) -> Self {
         let s = ctx.scene;
         let st = &s.style;
-        let dot = (st.text.size * ctx.k * 0.3).round().max(3.0);
+        let dot = (st.text.size * ctx.k * 0.36).round().max(3.0);
         let pitch = dot * (1.0 + st.binary.gap);
         let group_gap = dot * 0.9;
         let h12 = s.clock.time == TimeFormat::H12;
         let units: u8 = if s.clock.seconds { 3 } else { 2 };
         let labels_on = s.clock.binary.labels;
         let mut label_style = s.secondary();
-        label_style.size = dot * 0.78 / ctx.k;
+        label_style.size = (dot * 0.8 / ctx.k).max(label_style.size * 0.75);
         label_style.transform = TextTransform::None;
         label_style.letter_spacing = 0.0;
         label_style.ghost = None;
+        // Two-digit bit values ("32") must fit the dot pitch.
+        let w32 = ctx.shaper.layout(ctx.db, "32", &label_style, ctx.k).width;
+        if w32 > pitch * 0.8 {
+            label_style.size *= pitch * 0.8 / w32;
+        }
         let label_w = |ctx: &mut Ctx<'_>, t: &str| ctx.shaper.layout(ctx.db, t, &label_style, ctx.k).width;
         let mut dots = Vec::new();
         let mut labels = Vec::new();
