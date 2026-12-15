@@ -1,0 +1,445 @@
+//! The daemon's state and how it reacts: configuration ownership (live,
+//! to-be-saved and on-disk copies, debounced saving), the visibility state
+//! machine, rendering on ticks, and the single wall-clock timer.
+//!
+//! Everything funnels into [`Daemon::reconcile`], called after every event:
+//! it computes what should be on screen *now*, makes the display match
+//! (present on a new tick or change, opacity during fades, hide when the
+//! window ends), announces visibility changes, and arms the timer for the
+//! earliest of: the next tick (only while visible), the next visibility or
+//! fade edge, the next fade step (only while fading), a pending save. When
+//! nothing is due the timer is disarmed: a paused clock never wakes up.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use chrono::{DateTime, Utc};
+use horalux_core::config::persist;
+use horalux_core::config::{Config, Mode};
+use horalux_core::format::{self, Zone};
+use horalux_core::ipc::{Event, StatusInfo};
+use horalux_core::schedule;
+use horalux_core::style::StyleRegistry;
+
+use super::backend::{Display, DisplayEvent, Painter};
+use super::ipc::Server;
+use super::timer::{RealtimeTimer, Wake};
+use super::visibility::{View, Visibility};
+
+/// How long settings changes wait before they are written (more changes in
+/// the meantime extend the wait, so a dragged slider is saved once).
+const SAVE_DELAY_MS: i64 = 500;
+/// Time between opacity steps while fading.
+const FADE_STEP_MS: i64 = 25;
+/// `chrono::Local` re-reads `/etc/localtime` at most once a second; repaint
+/// this long after a time-zone change was noticed.
+const TZ_RECHECK_MS: i64 = 1_100;
+
+/// The daemon's wall clock: the real one, or shifted for tests
+/// (`horalux daemon --fake-time`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Clock {
+    offset: chrono::Duration,
+}
+
+impl Clock {
+    /// A clock that reads `fake` right now and runs at normal speed.
+    pub fn starting_at(fake: DateTime<Utc>) -> Self {
+        Self { offset: fake - Utc::now() }
+    }
+
+    /// The current time.
+    pub fn now(self) -> DateTime<Utc> {
+        Utc::now() + self.offset
+    }
+
+    /// The real instant at which this clock reads `t` (for the timer).
+    pub fn to_real(self, t: DateTime<Utc>) -> DateTime<Utc> {
+        t - self.offset
+    }
+}
+
+/// What the display shows at the moment.
+#[derive(Debug, Clone, Copy, Default)]
+struct Shown {
+    visible: bool,
+    opacity: f32,
+    /// The tick number last rendered.
+    tick: Option<i64>,
+    /// Something other than the time changed: render again.
+    dirty: bool,
+}
+
+/// The configuration in its three states.
+#[derive(Debug, Clone, Default)]
+pub struct Configs {
+    /// What the file says, as far as we know (last loaded or saved).
+    pub on_disk: Config,
+    /// What should be in the file (excludes transient previews).
+    pub persistent: Config,
+    /// What is on screen.
+    pub live: Config,
+}
+
+/// The parts the daemon is built from.
+pub struct Parts {
+    /// The IPC server.
+    pub server: Server<Daemon>,
+    /// The timer.
+    pub timer: RealtimeTimer,
+    /// Renders frames.
+    pub painter: Box<dyn Painter>,
+    /// Shows frames.
+    pub display: Box<dyn Display>,
+    /// The clock.
+    pub clock: Clock,
+    /// The configuration file.
+    pub config_path: PathBuf,
+    /// The socket (removed at exit).
+    pub socket_path: PathBuf,
+}
+
+/// The daemon: the calloop loop's data.
+pub struct Daemon {
+    pub(super) server: Server<Daemon>,
+    pub(super) timer: RealtimeTimer,
+    pub(super) painter: Box<dyn Painter>,
+    pub(super) display: Box<dyn Display>,
+    pub(super) clock: Clock,
+    pub(super) config_path: PathBuf,
+    pub(super) socket_path: PathBuf,
+    pub(super) configs: Configs,
+    /// Problems with the configuration (load, values, style, font).
+    pub(super) warnings: Vec<String>,
+    pub(super) styles: StyleRegistry,
+    pub(super) vis: Visibility,
+    started: Instant,
+    save_at: Option<DateTime<Utc>>,
+    tz_recheck_at: Option<DateTime<Utc>>,
+    shown: Shown,
+    announced: Option<(bool, bool)>,
+    /// Set when the loop should end, with the exit status.
+    pub exit: Option<i32>,
+}
+
+impl std::fmt::Debug for Daemon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Daemon").field("exit", &self.exit).finish_non_exhaustive()
+    }
+}
+
+/// Resident memory of this process in KiB.
+pub fn rss_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+impl Daemon {
+    /// Build the daemon from its parts and the configuration loaded at start.
+    pub fn new(parts: Parts, config: Config, warnings: Vec<String>, styles: StyleRegistry) -> Self {
+        Self {
+            server: parts.server,
+            timer: parts.timer,
+            painter: parts.painter,
+            display: parts.display,
+            clock: parts.clock,
+            config_path: parts.config_path,
+            socket_path: parts.socket_path,
+            configs: Configs { on_disk: config.clone(), persistent: config.clone(), live: config },
+            warnings,
+            styles,
+            vis: Visibility::default(),
+            started: Instant::now(),
+            save_at: None,
+            tz_recheck_at: None,
+            shown: Shown::default(),
+            announced: None,
+            exit: None,
+        }
+    }
+
+    /// Configure the painter and show the clock as the configuration says.
+    pub fn start(&mut self) {
+        self.configure_painter();
+        self.reconcile();
+    }
+
+    /// The live configuration.
+    pub fn config(&self) -> &Config {
+        &self.configs.live
+    }
+
+    fn configure_painter(&mut self) {
+        let mut warnings = crate::settings::check(&self.configs.live, &self.styles);
+        warnings.extend(self.painter.configure(&self.configs.live, &self.styles));
+        for w in &warnings {
+            if !self.warnings.contains(w) {
+                tracing::warn!("{w}");
+            }
+        }
+        // Keep load-time warnings that are not about the style or the font.
+        self.warnings.retain(|w| w.starts_with("config file") || w.contains("using the default"));
+        self.warnings.extend(warnings);
+        self.warnings.dedup();
+        self.shown.dirty = true;
+    }
+
+    /// Apply a new live configuration and, unless this is a transient
+    /// preview (`persistent: None`), a new configuration to save. `what`
+    /// describes the change for the log.
+    pub fn apply(&mut self, live: Config, persistent: Option<Config>, what: &str) {
+        if let Some(p) = persistent {
+            self.configs.persistent = p;
+            self.schedule_save();
+        }
+        if live != self.configs.live {
+            let preview = if self.configs.persistent == live { "" } else { " (not saved)" };
+            tracing::info!("settings changed: {what}{preview}");
+            self.configs.live = live;
+            self.configure_painter();
+            self.server.broadcast(&Event::ConfigChanged { config: Box::new(self.configs.live.clone()) });
+        }
+    }
+
+    fn schedule_save(&mut self) {
+        if self.configs.persistent != self.configs.on_disk {
+            self.save_at = Some(self.clock.now() + chrono::Duration::milliseconds(SAVE_DELAY_MS));
+        } else {
+            self.save_at = None;
+        }
+    }
+
+    /// Write pending changes now. Errors are logged and kept as warnings.
+    pub fn save_now(&mut self) -> Result<(), String> {
+        self.save_at = None;
+        let Configs { on_disk, persistent, .. } = &self.configs;
+        if on_disk == persistent {
+            return Ok(());
+        }
+        match persist::save_changes(&self.config_path, on_disk, persistent) {
+            Ok(_) => {
+                tracing::info!("saved {}", self.config_path.display());
+                self.configs.on_disk = self.configs.persistent.clone();
+                self.warnings.retain(|w| !w.starts_with("cannot save"));
+                Ok(())
+            }
+            Err(e) => {
+                let msg = format!("cannot save the settings: {e}");
+                tracing::error!("{msg}");
+                if !self.warnings.contains(&msg) {
+                    self.warnings.push(msg.clone());
+                }
+                Err(msg)
+            }
+        }
+    }
+
+    /// Re-read the configuration file and user styles (`reload`, SIGHUP).
+    /// A file with a syntax error is reported and the current settings stay.
+    pub fn reload(&mut self) -> Result<Vec<String>, String> {
+        let (config, mut warnings) = Config::load(&self.config_path).map_err(|e| {
+            tracing::error!("reload failed: {e}");
+            format!("{e}; keeping the current settings")
+        })?;
+        let (styles, style_warnings) = StyleRegistry::load(&horalux_core::paths::user_styles_dir());
+        warnings.extend(style_warnings);
+        self.styles = styles;
+        self.save_at = None;
+        self.warnings = warnings.iter().map(|w| format!("config file: {w}")).collect();
+        self.configs.on_disk = config.clone();
+        self.configs.persistent = config.clone();
+        let changed = config != self.configs.live;
+        self.configs.live = config;
+        tracing::info!(
+            "reloaded {}{}",
+            self.config_path.display(),
+            if changed { "" } else { " (no changes)" }
+        );
+        self.configure_painter();
+        self.server.broadcast(&Event::ConfigChanged { config: Box::new(self.configs.live.clone()) });
+        self.reconcile();
+        Ok(self.warnings.clone())
+    }
+
+    /// The timer fired, or the wall clock was set.
+    pub fn on_wake(&mut self, wake: Wake) {
+        let now = self.clock.now();
+        if wake == Wake::ClockChanged {
+            tracing::info!("the system clock was changed; recomputing");
+            self.timer.invalidate();
+            self.vis.clamp_flash(now);
+            self.shown.dirty = true;
+            if self.save_at.is_some() {
+                let _ = self.save_now();
+            }
+        }
+        if self.save_at.is_some_and(|t| t <= now) {
+            let _ = self.save_now();
+        }
+        if self.tz_recheck_at.is_some_and(|t| t <= now) {
+            self.tz_recheck_at = None;
+            self.shown.dirty = true;
+        }
+        self.reconcile();
+    }
+
+    /// The system time zone may have changed (`/etc/localtime`).
+    pub fn on_timezone_changed(&mut self) {
+        tracing::info!("the system time zone changed");
+        self.tz_recheck_at = Some(self.clock.now() + chrono::Duration::milliseconds(TZ_RECHECK_MS));
+        self.reconcile();
+    }
+
+    /// Something happened on the display side.
+    pub fn on_display_event(&mut self, event: DisplayEvent) {
+        match event {
+            DisplayEvent::Repaint => self.shown.dirty = true,
+            DisplayEvent::OutputsChanged => {
+                tracing::info!("monitors changed");
+                self.shown.dirty = true;
+                self.server.broadcast(&Event::OutputsChanged { outputs: self.display.outputs() });
+            }
+            DisplayEvent::Lost(reason) => {
+                tracing::error!("display connection lost: {reason}; exiting with status 75");
+                self.exit = Some(75);
+                return;
+            }
+        }
+        self.reconcile();
+    }
+
+    /// A signal arrived.
+    pub fn on_signal(&mut self, signal: calloop::signals::Signal) {
+        use calloop::signals::Signal;
+        match signal {
+            Signal::SIGHUP => {
+                tracing::info!("SIGHUP: reloading the configuration");
+                let _ = self.reload();
+            }
+            other => {
+                tracing::info!("{other:?}: shutting down");
+                self.exit = Some(0);
+            }
+        }
+    }
+
+    fn zone(&self) -> Zone {
+        Zone::from_setting(&self.configs.live.clock.timezone)
+    }
+
+    fn view(&self, now: DateTime<Utc>) -> View {
+        let behavior = &self.configs.live.behavior;
+        match self.zone() {
+            Zone::Local => self.vis.view(&chrono::Local, behavior, now),
+            Zone::Named(tz) => self.vis.view(&tz, behavior, now),
+        }
+    }
+
+    /// Make the display match what should be shown now and arm the timer.
+    pub fn reconcile(&mut self) {
+        if self.exit.is_some() {
+            return;
+        }
+        let now = self.clock.now();
+        self.vis.expire(now);
+        let view = self.view(now);
+        let step = format::tick_for(&self.configs.live.clock).seconds() * 1000;
+        if view.visible {
+            if (view.opacity - self.shown.opacity).abs() > f32::EPSILON || !self.shown.visible {
+                self.display.set_opacity(view.opacity);
+                self.shown.opacity = view.opacity;
+            }
+            let tick = schedule::to_ms(now).div_euclid(step.max(1));
+            if !self.shown.visible || self.shown.dirty || self.shown.tick != Some(tick) {
+                let (display, painter) = (&mut self.display, &mut self.painter);
+                display.present(&self.configs.live.position, &mut |scale| painter.render(now, scale));
+                self.shown.tick = Some(tick);
+                self.shown.dirty = false;
+            }
+        } else if self.shown.visible {
+            self.display.hide();
+            self.shown.tick = None;
+        }
+        self.shown.visible = view.visible;
+        self.announce(&view);
+
+        let mut next = view.next_change;
+        let mut earliest = |t: Option<DateTime<Utc>>| {
+            if let Some(t) = t
+                && next.is_none_or(|n| t < n)
+            {
+                next = Some(t);
+            }
+        };
+        if view.visible {
+            earliest(Some(schedule::next_tick(now, std::time::Duration::from_millis(step.unsigned_abs()))));
+        }
+        if view.fading {
+            earliest(Some(now + chrono::Duration::milliseconds(FADE_STEP_MS)));
+        }
+        earliest(self.save_at);
+        earliest(self.tz_recheck_at);
+        let real = next.map(|t| self.clock.to_real(t));
+        self.timer.arm(real);
+    }
+
+    fn announce(&mut self, view: &View) {
+        let state = (view.visible, self.vis.paused());
+        if self.announced == Some(state) {
+            return;
+        }
+        let why = match (view.visible, self.vis.paused(), self.vis.flash_window().is_some()) {
+            (true, _, true) => "flash",
+            (true, ..) if self.configs.live.behavior.mode == Mode::Interval => "interval",
+            (true, ..) => "always",
+            (false, true, _) => "paused",
+            (false, ..) => "between appearances",
+        };
+        tracing::info!("clock {} ({why})", if view.visible { "shown" } else { "hidden" });
+        self.announced = Some(state);
+        self.server.broadcast(&Event::VisibilityChanged { visible: state.0, paused: state.1 });
+    }
+
+    /// Status for `horalux status`.
+    pub fn status(&self) -> StatusInfo {
+        let now = self.clock.now();
+        let view = self.view(now);
+        let interval = self.configs.live.behavior.mode == Mode::Interval;
+        StatusInfo {
+            version: horalux_core::VERSION.into(),
+            pid: std::process::id(),
+            uptime_secs: self.started.elapsed().as_secs(),
+            backend: self.display.backend(),
+            environment: self.display.environment(),
+            visible: self.shown.visible,
+            paused: self.vis.paused(),
+            mode: self.configs.live.behavior.mode,
+            next_show_unix_ms: if interval && !self.vis.paused() {
+                view.next_show.map(schedule::to_ms)
+            } else {
+                None
+            },
+            config_path: self.config_path.display().to_string(),
+            showing_on: self.display.showing_on(),
+            rss_kib: rss_kib(),
+            warnings: self.warnings.clone(),
+        }
+    }
+
+    /// Clean up before exiting: save, tell subscribers, hide, remove the socket.
+    pub fn shutdown(&mut self) {
+        if self.configs.persistent != self.configs.on_disk {
+            let _ = self.save_now();
+        }
+        self.server.broadcast(&Event::ShuttingDown);
+        self.server.flush_all_blocking();
+        self.display.hide();
+        self.timer.arm(None);
+        match std::fs::remove_file(&self.socket_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("cannot remove {}: {e}", self.socket_path.display()),
+        }
+    }
+}

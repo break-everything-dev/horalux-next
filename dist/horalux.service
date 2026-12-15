@@ -1,0 +1,38 @@
+# Horalux on-screen clock daemon (systemd user unit).
+#
+# `horalux autostart enable` writes this file to ~/.config/systemd/user/ with
+# the absolute path of the horalux binary filled in. Packagers can install it
+# to /usr/lib/systemd/user/ with the path filled in.
+#
+# The daemon needs WAYLAND_DISPLAY (or DISPLAY) in the user manager's
+# environment. KDE Plasma and GNOME import it when the session starts; with
+# other compositors run this once per login (for example from the
+# compositor's autostart):
+#   systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP
+[Unit]
+Description=Horalux on-screen clock
+Documentation=man:horalux(1) https://github.com/break-everything-dev/horalux
+# Needs a graphical session and stops with it.
+PartOf=graphical-session.target
+After=graphical-session.target
+# Only start when the user manager knows a display.
+ConditionEnvironment=|WAYLAND_DISPLAY
+ConditionEnvironment=|DISPLAY
+# Retry a crash or a lost display a few times, then give up instead of
+# looping all session long.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=@HORALUX_BIN@ daemon
+ExecReload=/bin/kill -HUP $MAINPID
+# Exit status 75: the display went away (compositor restart): try again.
+Restart=on-failure
+RestartSec=3
+# Exit status 78: an unsafe runtime directory or socket path; a restart
+# cannot fix that (`horalux doctor` explains).
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=graphical-session.target

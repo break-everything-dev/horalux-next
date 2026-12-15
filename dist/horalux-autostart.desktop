@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Horalux
+Comment=Start the Horalux on-screen clock at login
+# `horalux autostart enable --xdg` (or `enable` without a systemd user
+# session) writes this entry to ~/.config/autostart/horalux.desktop with the
+# absolute path of the horalux binary on the Exec line.
+Exec=@HORALUX_BIN@ daemon
+Icon=io.github.break_everything_dev.Horalux
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=2
+X-KDE-autostart-phase=2
