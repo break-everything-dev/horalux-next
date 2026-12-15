@@ -52,11 +52,14 @@ pub fn filter_styles<'a>(styles: &'a [StyleInfo], query: &str, tag: Option<&str>
         .collect()
 }
 
+/// Tags that describe construction rather than look; not offered as filters.
+const STRUCTURAL_TAGS: [&str; 2] = ["panel", "no-panel"];
+
 /// The most common tags, most frequent first (ties alphabetically).
 pub fn top_tags(styles: &[StyleInfo], max: usize) -> Vec<String> {
     let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for s in styles {
-        for t in &s.tags {
+        for t in s.tags.iter().filter(|t| !STRUCTURAL_TAGS.contains(&t.as_str())) {
             *counts.entry(t.as_str()).or_default() += 1;
         }
     }
@@ -99,7 +102,7 @@ impl HoraluxApp {
     }
 
     fn gallery(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config) {
-        let tags = top_tags(&self.daemon.styles, 8);
+        let tags = top_tags(&self.daemon.styles, 7);
         ui.horizontal_wrapped(|ui| {
             let search = widgets::search_field(ui, tokens, &mut self.ui.style.query, "Search styles", 170.0);
             if std::mem::take(&mut self.ui.style.focus_search) {
@@ -153,10 +156,7 @@ impl HoraluxApp {
                         self.renders
                             .thumb(ThumbKind::Style(info.id.clone()), ppp * 0.55, basis, || style_config);
                     if let Some(t) = thumb {
-                        let fit = ((thumb_rect.width() - 16.0) / t.size.x)
-                            .min((thumb_rect.height() - 12.0) / t.size.y)
-                            .min(1.0);
-                        let img = Rect::from_center_size(thumb_rect.center(), t.size * fit);
+                        let (img, _) = t.place_in(thumb_rect.shrink2(vec2(10.0, 8.0)));
                         painter.image(
                             t.texture.id(),
                             img,
@@ -196,7 +196,14 @@ impl HoraluxApp {
                         font::label(),
                         tokens.text,
                     );
-                    let sub = info.tags.iter().take(3).map(|t| capitalise(t)).collect::<Vec<_>>().join(" · ");
+                    let sub = info
+                        .tags
+                        .iter()
+                        .filter(|t| !STRUCTURAL_TAGS.contains(&t.as_str()))
+                        .take(2)
+                        .map(|t| capitalise(t))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
                     p.with_clip_rect(info_rect.shrink(4.0)).text(
                         info_rect.left_center() + vec2(12.0, 9.0),
                         Align2::LEFT_CENTER,
@@ -234,7 +241,8 @@ impl HoraluxApp {
             color: None,
             ..config.appearance.clone()
         });
-        let style_font = style.font.family.clone();
+        // A style may list fallbacks ("Inter,Noto Sans,sans-serif"); name the first.
+        let style_font = style.font.family.split(',').next().unwrap_or("").trim().to_owned();
         let style_color = pickers::to_color32(style.text.fill.primary());
         let font_help = if config.appearance.font.is_empty() {
             format!("The style's font: {style_font}")
@@ -313,7 +321,8 @@ impl HoraluxApp {
             .frame(pickers::popup_frame(tokens))
             .show(|ui| {
                 let search = widgets::search_field(ui, tokens, query, "Search fonts", 380.0);
-                if opened_now {
+                // Keep the keyboard in the search field until something else takes it.
+                if opened_now || ui.memory(|m| m.focused().is_none()) {
                     search.request_focus();
                 }
                 ui.add_space(space::XS);
@@ -345,11 +354,13 @@ impl HoraluxApp {
                     );
                 }
                 let row_h = 46.0;
-                egui::ScrollArea::vertical().max_height(360.0).show_rows(
-                    ui,
-                    row_h,
-                    list.len() + 1,
-                    |ui, range| {
+                let rows = list.len() + 1;
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    // A popup lays out small on its first frame; without this the
+                    // list would fall back to egui's 64 pt minimum.
+                    .min_scrolled_height((rows as f32 * row_h).min(360.0))
+                    .show_rows(ui, row_h, list.len() + 1, |ui, range| {
                         for i in range {
                             let (family, label) = if i == 0 {
                                 (String::new(), format!("{style_font} (the style's font)"))
@@ -387,14 +398,12 @@ impl HoraluxApp {
                             if let Some(t) =
                                 renders.thumb(kind, ppp, basis ^ u64::from(tokens.dark), || sample)
                             {
-                                let fit = (slot.width() / t.size.x).min(slot.height() / t.size.y).min(1.0);
-                                let img = Rect::from_min_size(
-                                    pos2(
-                                        slot.right() - t.size.x * fit,
-                                        slot.center().y - t.size.y * fit / 2.0,
-                                    ),
-                                    t.size * fit,
-                                );
+                                // Right-align the visible letters, not the transparent margin.
+                                let c = t.content;
+                                let fit = (slot.width() / c.width()).min(slot.height() / c.height()).min(1.0);
+                                let min =
+                                    pos2(slot.right() - c.max.x * fit, slot.center().y - c.center().y * fit);
+                                let img = Rect::from_min_size(min, t.size * fit);
                                 p.image(
                                     t.texture.id(),
                                     img,
@@ -406,8 +415,7 @@ impl HoraluxApp {
                                 chosen = Some(family);
                             }
                         }
-                    },
-                );
+                    });
                 if chosen.is_some() {
                     ui.close();
                 }

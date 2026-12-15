@@ -12,7 +12,7 @@
 //! HORALUX_SOCKET=/tmp/horalux-mock.sock cargo run -p horalux-gui
 //! ```
 //!
-//! Flags: `--one-output` (a single monitor), `--paused` (start hidden),
+//! Flags: `--verbose` (log every request), `--one-output` (a single monitor), `--paused` (start hidden),
 //! `--interval` (start in interval mode), `--set KEY=VALUE` after N seconds
 //! with `--later N` (simulates a change from the command line).
 
@@ -37,6 +37,7 @@ struct Mock {
     started: Instant,
     paused: bool,
     flashing_until: Option<Instant>,
+    verbose: bool,
 }
 
 type Shared = Arc<Mutex<Mock>>;
@@ -87,12 +88,17 @@ impl Mock {
         if self.registry.get(&config.appearance.style).is_none() {
             warnings.push(format!("unknown style {:?}; using \"glass\"", config.appearance.style));
         }
+        let was_visible = self.visible();
         self.config = config;
         if save {
             self.save();
         }
         let event = Event::ConfigChanged { config: Box::new(self.config.clone()) };
         self.broadcast(&event);
+        if self.visible() != was_visible {
+            let event = Event::VisibilityChanged { visible: self.visible(), paused: self.paused };
+            self.broadcast(&event);
+        }
         Response::Config { config: Box::new(self.config.clone()), warnings }
     }
 
@@ -105,6 +111,15 @@ impl Mock {
     }
 
     fn handle(&mut self, request: &Request) -> Response {
+        if self.verbose {
+            match request {
+                Request::SetConfig { config, transient } => eprintln!(
+                    "mock: set_config transient={transient} face={:?} style={} scale={}",
+                    config.clock.face, config.appearance.style, config.appearance.scale
+                ),
+                other => eprintln!("mock: {other:?}"),
+            }
+        }
         match request {
             Request::Ping => {
                 Response::Pong { version: horalux_core::VERSION.into(), pid: std::process::id() }
@@ -202,6 +217,7 @@ fn main() -> std::io::Result<()> {
         started: Instant::now(),
         paused: flag("--paused"),
         flashing_until: None,
+        verbose: flag("--verbose"),
     };
     let shared: Shared = Arc::new(Mutex::new(mock));
 

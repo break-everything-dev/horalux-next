@@ -73,7 +73,8 @@ pub fn search_picker(
         .frame(popup_frame(tokens))
         .show(|ui| {
             let search = widgets::search_field(ui, tokens, query, "Search", width.max(320.0) - 80.0);
-            if opened_now {
+            // Keep the keyboard in the search field until something else takes it.
+            if opened_now || ui.memory(|m| m.focused().is_none()) {
                 search.request_focus();
             }
             ui.add_space(space::XS);
@@ -85,7 +86,10 @@ pub fn search_picker(
             if list.is_empty() {
                 widgets::caption(ui, tokens, "Nothing matches.");
             }
-            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            let height = (list.len() as f32 * 30.0).min(300.0);
+            // A popup lays out small on its first frame; without a minimum the
+            // list would fall back to egui's 64 pt.
+            egui::ScrollArea::vertical().max_height(300.0).min_scrolled_height(height).show(ui, |ui| {
                 for item in &list {
                     let selected = item.value == selected_value;
                     if pick_row(ui, tokens, item, selected, opened_now && selected).clicked() {

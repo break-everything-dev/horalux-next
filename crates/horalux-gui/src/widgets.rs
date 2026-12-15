@@ -410,6 +410,36 @@ pub fn setting_row<R>(
     inner
 }
 
+/// A setting whose control is too wide for the right-hand column (a row of
+/// chips): label and help, then the control below, left-aligned.
+pub fn setting_stack<R>(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    help: &str,
+    key: Option<&str>,
+    control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.add_space(4.0);
+    let r = ui.label(RichText::new(label).font(font::label()).color(tokens.text));
+    if let Some(doc) = key.and_then(horalux_core::config::keys::find) {
+        r.on_hover_text(format!("{}\n\n{} = {}", doc.doc, doc.key, doc.values));
+    }
+    if !help.is_empty() {
+        ui.add_space(-6.0);
+        ui.add(egui::Label::new(RichText::new(help).font(font::caption()).color(tokens.text_dim)).wrap());
+    }
+    ui.add_space(2.0);
+    let inner = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            ui.horizontal_wrapped(control).inner
+        })
+        .inner;
+    ui.add_space(6.0);
+    inner
+}
+
 /// A row of segment buttons; returns true when the value changed.
 pub fn segmented<T: PartialEq + Copy>(
     ui: &mut Ui,

@@ -12,7 +12,7 @@ use horalux_core::ipc::Request;
 use crate::app::HoraluxApp;
 use crate::paint::{self, Icon};
 use crate::summary;
-use crate::theme::{Tokens, fade, font, radius, space};
+use crate::theme::{Tokens, font, radius, space};
 use crate::widgets::{self, Kind, setting_row};
 
 /// UI state of the Behaviour page.
@@ -105,7 +105,7 @@ impl HoraluxApp {
         });
         ui.add_space(space::XS);
         Frame::new()
-            .fill(fade(tokens.accent, if tokens.dark { 0.10 } else { 0.08 }))
+            .fill(tokens.raised)
             .corner_radius(CornerRadius::same(radius::TILE))
             .inner_margin(Margin::symmetric(12, 10))
             .show(ui, |ui| {
@@ -190,7 +190,7 @@ impl HoraluxApp {
     }
 }
 
-/// A row of preset chips plus "Custom…" with a duration field.
+/// A row of preset chips plus "Custom" with a duration field.
 #[allow(clippy::too_many_arguments)]
 fn preset_row(
     ui: &mut Ui,
@@ -206,8 +206,7 @@ fn preset_row(
     range: std::ops::RangeInclusive<u64>,
 ) {
     let current_ms = u64::try_from(value.get().as_millis()).unwrap_or(0);
-    let is_preset = presets.iter().any(|(v, _)| v * unit_ms == current_ms);
-    if !is_preset {
+    if !presets.iter().any(|(v, _)| v * unit_ms == current_ms) {
         *custom = true;
     }
     let error = if *custom {
@@ -216,37 +215,34 @@ fn preset_row(
         None
     };
     let help = error.as_deref().unwrap_or(help);
-    setting_row(ui, tokens, label, help, Some(key), |ui| {
-        ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for (v, name) in presets {
-                if widgets::chip(ui, tokens, name, !*custom && v * unit_ms == current_ms).clicked() {
-                    *value = Dur::from_millis(v * unit_ms);
-                    *custom = false;
-                }
+    widgets::setting_stack(ui, tokens, label, help, Some(key), |ui| {
+        for (v, name) in presets {
+            if widgets::chip(ui, tokens, name, !*custom && v * unit_ms == current_ms).clicked() {
+                *value = Dur::from_millis(v * unit_ms);
+                *custom = false;
             }
-            if widgets::chip(ui, tokens, "Custom", *custom).clicked() && !*custom {
-                *custom = true;
+        }
+        if widgets::chip(ui, tokens, "Custom", *custom).clicked() && !*custom {
+            *custom = true;
+            *text = value.to_string();
+        }
+        if *custom {
+            if text.is_empty() {
                 *text = value.to_string();
             }
-            if *custom {
-                if text.is_empty() {
-                    *text = value.to_string();
-                }
-                let edit = ui.add(
-                    egui::TextEdit::singleline(text)
-                        .desired_width(70.0)
-                        .font(font::mono())
-                        .margin(Margin::symmetric(8, 6))
-                        .hint_text("2m30s"),
-                );
-                if edit.changed()
-                    && let Ok(d) = parse_in_range(text, range.clone())
-                {
-                    *value = d;
-                }
+            let edit = ui.add(
+                egui::TextEdit::singleline(text)
+                    .desired_width(80.0)
+                    .font(font::mono())
+                    .margin(Margin::symmetric(8, 6))
+                    .hint_text("2m30s"),
+            );
+            if edit.changed()
+                && let Ok(d) = parse_in_range(text, range.clone())
+            {
+                *value = d;
             }
-        });
+        }
     });
 }
 

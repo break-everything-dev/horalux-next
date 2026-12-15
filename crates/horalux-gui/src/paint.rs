@@ -324,6 +324,43 @@ pub fn icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     }
 }
 
+/// The window icon: the Horalux mark, rasterised in code.
+pub fn icon_data() -> eframe::egui::IconData {
+    let size = 64u32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    let c = size as f32 / 2.0;
+    let seg = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| {
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        ((px - ax - t * dx).powi(2) + (py - ay - t * dy).powi(2)).sqrt()
+    };
+    let hour = (-std::f32::consts::FRAC_PI_2) - std::f32::consts::TAU * (2.0 - 9.0 / 60.0) / 12.0;
+    let minute = (-std::f32::consts::FRAC_PI_2) + std::f32::consts::TAU * 9.0 / 60.0;
+    for y in 0..size {
+        for x in 0..size {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = ((px - c).powi(2) + (py - c).powi(2)).sqrt();
+            let cover = |dist: f32, half: f32| (half + 0.5 - dist).clamp(0.0, 1.0);
+            let disk = cover(d, 30.0);
+            let ring = cover((d - 25.5).abs(), 2.6);
+            let h = cover(seg(px, py, c, c, c + hour.cos() * 13.0, c + hour.sin() * 13.0), 2.6);
+            let m = cover(seg(px, py, c, c, c + minute.cos() * 19.0, c + minute.sin() * 19.0), 2.4);
+            let dot = cover(d, 3.6);
+            let light = ring.max(h);
+            let amber = m.max(dot);
+            let (bg, fg, ac): ([u8; 3], [u8; 3], [u8; 3]) =
+                ([0x1e, 0x21, 0x27], [0xeb, 0xed, 0xf1], [0xf2, 0xa3, 0x3a]);
+            let mut px = [0.0f32; 3];
+            for i in 0..3 {
+                let v = f32::from(bg[i]) * (1.0 - light) + f32::from(fg[i]) * light;
+                px[i] = v * (1.0 - amber) + f32::from(ac[i]) * amber;
+            }
+            rgba.extend([px[0] as u8, px[1] as u8, px[2] as u8, (disk * 255.0) as u8]);
+        }
+    }
+    eframe::egui::IconData { rgba, width: size, height: size }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

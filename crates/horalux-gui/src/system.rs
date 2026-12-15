@@ -20,7 +20,7 @@ pub enum Task {
     EnableAutostart,
     /// `horalux autostart disable`.
     DisableAutostart,
-    /// `horalux autostart status`.
+    /// `horalux --json autostart status`.
     AutostartStatus,
 }
 
@@ -31,7 +31,7 @@ impl Task {
             Self::StartDaemon => &["start"],
             Self::EnableAutostart => &["autostart", "enable"],
             Self::DisableAutostart => &["autostart", "disable"],
-            Self::AutostartStatus => &["autostart", "status"],
+            Self::AutostartStatus => &["--json", "autostart", "status"],
         }
     }
 
@@ -110,15 +110,14 @@ fn run_with(bin: &Path, args: &[&str], socket: Option<&Path>) -> Result<String, 
     }
 }
 
-/// Read `horalux autostart status` output: whether start at login is on.
+/// Read `horalux --json autostart status`: whether start at login is on
+/// (`"active"` is `systemd`, `xdg`, `both` or `none`).
 pub fn parse_autostart_status(stdout: &str) -> Option<bool> {
-    let text = stdout.to_ascii_lowercase();
-    if text.contains("disabled") || text.contains("not enabled") || text.contains("off") {
-        Some(false)
-    } else if text.contains("enabled") || text.contains("on") {
-        Some(true)
-    } else {
-        None
+    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    match value.get("active")?.as_str()? {
+        "none" => Some(false),
+        "systemd" | "xdg" | "both" => Some(true),
+        _ => None,
     }
 }
 
@@ -206,9 +205,10 @@ mod tests {
 
     #[test]
     fn autostart_status_parses() {
-        assert_eq!(parse_autostart_status("autostart: enabled (systemd user unit)\n"), Some(true));
-        assert_eq!(parse_autostart_status("autostart: disabled\n"), Some(false));
-        assert_eq!(parse_autostart_status("???"), None);
+        assert_eq!(parse_autostart_status(r#"{"active": "systemd", "unit_enabled": "enabled"}"#), Some(true));
+        assert_eq!(parse_autostart_status(r#"{"active": "xdg"}"#), Some(true));
+        assert_eq!(parse_autostart_status(r#"{"active": "none"}"#), Some(false));
+        assert_eq!(parse_autostart_status("autostart: enabled"), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 mod behaviour;
 mod clock;
+mod pattern;
 mod position;
 mod style;
 mod system;
@@ -107,7 +108,7 @@ impl HoraluxApp {
     /// scrolling settings column.
     pub(crate) fn page_body(&mut self, ui: &mut Ui, tokens: &Tokens) {
         if self.page.has_stage() {
-            let h = (ui.available_height() * 0.34).clamp(140.0, 230.0);
+            let h = (ui.available_height() * 0.36).clamp(170.0, 320.0);
             self.stage(ui, tokens, h);
             ui.add_space(space::L);
         }

@@ -118,7 +118,9 @@ pub fn paint_backdrop(painter: &egui::Painter, rect: Rect, backdrop: Backdrop) {
 }
 
 impl HoraluxApp {
-    /// The preview stage, `height` points tall.
+    /// The preview stage, `height` points tall. Its height depends on the
+    /// window only, never on the clock, so editing never moves the controls
+    /// under the pointer; a clock too big for it is scaled down to fit.
     pub(crate) fn stage(&mut self, ui: &mut Ui, tokens: &Tokens, height: f32) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let corner = CornerRadius::same(radius::STAGE);
@@ -143,9 +145,7 @@ impl HoraluxApp {
         let rendered = self.renders.main(&config, now, ppp).cloned();
         match rendered {
             Some(r) => {
-                let fit = (inner.width() / r.size.x).min(inner.height() / r.size.y).min(1.0);
-                let size = r.size * fit;
-                let img = Rect::from_center_size(rect.center(), size);
+                let (img, fit) = r.place_in(inner);
                 painter.image(
                     r.texture.id(),
                     img,

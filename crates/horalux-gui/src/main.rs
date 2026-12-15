@@ -91,7 +91,7 @@ fn main() -> anyhow::Result<()> {
         .with_app_id(APP_ID)
         .with_inner_size(size)
         .with_min_inner_size(app::MIN_SIZE)
-        .with_icon(app::icon_data());
+        .with_icon(paint::icon_data());
     let native = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Glow,

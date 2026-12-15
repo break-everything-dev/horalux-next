@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use chrono::{DateTime, NaiveTime, TimeZone as _, Utc};
-use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions, Vec2};
+use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use horalux_core::config::{Config, Face};
 use horalux_core::format::Zone;
 use horalux_core::frame::{Frame, Scale};
@@ -57,6 +57,25 @@ pub struct Rendered {
     pub texture: TextureHandle,
     /// Size in points (logical pixels).
     pub size: Vec2,
+    /// The visible part (shadows and glows included, transparent margins
+    /// excluded), in points relative to the image's top-left corner.
+    pub content: Rect,
+}
+
+impl Rendered {
+    /// Where to draw the image so that its visible part is centred in
+    /// `area`, scaled down (never up) to fit. Returns the image rectangle and
+    /// the scale used.
+    pub fn place_in(&self, area: Rect) -> (Rect, f32) {
+        let content = if self.content.width() > 0.5 && self.content.height() > 0.5 {
+            self.content
+        } else {
+            Rect::from_min_size(egui::Pos2::ZERO, self.size)
+        };
+        let fit = (area.width() / content.width()).min(area.height() / content.height()).min(1.0);
+        let offset = area.center() - content.center().to_vec2() * fit;
+        (Rect::from_min_size(offset, self.size * fit), fit)
+    }
 }
 
 impl std::fmt::Debug for Rendered {
@@ -79,7 +98,7 @@ enum Slot {
 
 struct Done {
     slot: Slot,
-    image: Option<(ColorImage, Vec2)>,
+    image: Option<(ColorImage, Vec2, Rect)>,
     warnings: Vec<String>,
     fonts: Vec<FontChoice>,
 }
@@ -164,9 +183,10 @@ impl Renders {
     /// Upload finished renders. Call once per frame.
     pub fn poll(&mut self) {
         while let Ok(done) = self.done.try_recv() {
-            let rendered = done.image.map(|(image, size)| Rendered {
+            let rendered = done.image.map(|(image, size, content)| Rendered {
                 texture: self.ctx.load_texture("horalux-clock", image, TextureOptions::LINEAR),
                 size,
+                content,
             });
             match done.slot {
                 Slot::Main(key) => {
@@ -321,7 +341,16 @@ fn render_loop(shared: &Shared, registry: &StyleRegistry, out: &Sender<Done>, ct
                 tracing::debug!("rendered {:?}", frame.as_ref().map(|f| (f.width(), f.height())));
                 let image = frame.map(|frame| {
                     let size = Vec2::new(frame.width() as f32, frame.height() as f32) / job.scale;
-                    (to_image(&frame), size)
+                    let content = frame.content_bounds().map_or(
+                        Rect::from_min_size(egui::Pos2::ZERO, size),
+                        |(x, y, w, h)| {
+                            Rect::from_min_size(
+                                egui::pos2(x as f32, y as f32) / job.scale,
+                                Vec2::new(w as f32, h as f32) / job.scale,
+                            )
+                        },
+                    );
+                    (to_image(&frame), size, content)
                 });
                 Done { slot, image, warnings, fonts: Vec::new() }
             }
@@ -403,6 +432,27 @@ mod tests {
         assert_eq!(image.size, [2, 1]);
         assert_eq!(image.pixels[0], Color32::from_rgba_premultiplied(0x40, 0x20, 0x10, 0x80));
         assert_eq!(image.pixels[1], Color32::WHITE);
+    }
+
+    #[test]
+    fn placement_centres_the_visible_part_and_never_upscales() {
+        let tex = egui::Context::default().load_texture(
+            "t",
+            ColorImage::new([1, 1], vec![Color32::WHITE]),
+            TextureOptions::LINEAR,
+        );
+        let r = Rendered {
+            texture: tex,
+            size: Vec2::new(200.0, 100.0),
+            content: Rect::from_min_size(egui::pos2(20.0, 10.0), Vec2::new(100.0, 50.0)),
+        };
+        let area = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(400.0, 400.0));
+        let (img, fit) = r.place_in(area);
+        assert!((fit - 1.0).abs() < f32::EPSILON);
+        assert_eq!(img.min + Vec2::new(70.0, 35.0), area.center());
+        let small = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(50.0, 50.0));
+        let (_, fit) = r.place_in(small);
+        assert!((fit - 0.5).abs() < 1e-6);
     }
 
     #[test]
