@@ -174,6 +174,14 @@ fn sighup_reloads_hand_edits() {
     env.write_config("[clock]\nface = \"word\"\n");
     Env::signal(pid, Signal::HUP);
     env.wait_until("the edit is applied", || env.run(&["get", "clock.face"]).trim() == "word");
+    // A change made just before a reload is not lost, and hand edits to
+    // other keys stay.
+    std::fs::write(env.config_path(), "[clock]\nface = \"word\"\n# hand\ndate = \"iso\"\n").unwrap();
+    env.run(&["set", "clock.seconds", "true"]);
+    env.run(&["reload"]);
+    assert_eq!(env.run(&["get", "clock.seconds"]).trim(), "true");
+    assert_eq!(env.run(&["get", "clock.date"]).trim(), "iso");
+    assert!(env.read_config().contains("# hand\ndate = \"iso\""), "{}", env.read_config());
     // `reload` does the same; a broken file keeps the current settings.
     env.write_config("[clock\nface = ");
     let err = env.fail(&["reload"]);

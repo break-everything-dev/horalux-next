@@ -238,6 +238,11 @@ impl Daemon {
     /// Re-read the configuration file and user styles (`reload`, SIGHUP).
     /// A file with a syntax error is reported and the current settings stay.
     pub fn reload(&mut self) -> Result<Vec<String>, String> {
+        // Changes made over IPC but not yet written would be lost: write them
+        // first (only the changed keys, so hand edits to others survive).
+        if self.save_at.is_some() {
+            let _ = self.save_now();
+        }
         let (config, mut warnings) = Config::load(&self.config_path).map_err(|e| {
             tracing::error!("reload failed: {e}");
             format!("{e}; keeping the current settings")
