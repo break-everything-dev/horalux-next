@@ -15,9 +15,8 @@ scale = 0.5
 opacity = 1.0
 
 # xosd's two effects, as osd_cat --shadow=2 --outline=1 draws them.
-# (0.75 until the renderer counts the outline in the clock's insets; then 1.)
 [outline]
-width = 0.75
+width = 1
 color = "#000000"
 
 [[shadow]]
