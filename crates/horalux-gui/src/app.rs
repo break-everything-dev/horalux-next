@@ -560,14 +560,19 @@ impl HoraluxApp {
 }
 
 impl eframe::App for HoraluxApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_messages(ctx);
         self.renders.poll();
         self.apply_theme(ctx);
         self.handle_close(ctx);
         self.shortcuts(ctx);
         self.update_live(ctx);
-        self.layout(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // The window's name for screen readers.
+        ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |node| node.set_label("Horalux settings"));
+        self.layout(ui);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

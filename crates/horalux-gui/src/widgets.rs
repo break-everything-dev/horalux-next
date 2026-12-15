@@ -4,14 +4,53 @@
 //!
 //! All of them are focusable with Tab, activate with Enter/Space (egui's
 //! `clicked()` covers keyboard activation) and draw a visible focus ring.
+//!
+//! Every interactive widget has an accessible name for screen readers
+//! (AccessKit, AT-SPI on Linux). A control inside a [`setting_row`] that has
+//! no name of its own is named after the row's label (see [`a11y_name`]).
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Frame, Key, Layout, Margin, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, Frame, Key, Layout, Margin, Rect, Response, RichText, Role,
+    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::paint::{self, Icon};
 use crate::theme::{Tokens, fade, font, lerp_color, radius, space};
+
+fn row_name_id() -> egui::Id {
+    egui::Id::unique("horalux-setting-row-name")
+}
+
+/// The accessible name of a control: `own` when not empty, else the label of
+/// the setting row the control is in.
+pub fn a11y_name(ui: &Ui, own: &str) -> String {
+    if own.is_empty() {
+        ui.data(|d| d.get_temp::<String>(row_name_id())).unwrap_or_default()
+    } else {
+        own.to_owned()
+    }
+}
+
+/// Accessibility info: a `role` named `name` whose current value reads `value`.
+pub fn info_with_value(role: Role, name: &str, value: &str) -> WidgetInfo {
+    let mut info = WidgetInfo::labeled(role, true, name);
+    info.current_text_value = Some(value.to_owned());
+    info
+}
+
+/// Run `f` with `label` as the accessible name of unnamed controls in it.
+fn with_row_name<R>(ui: &mut Ui, label: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let previous = ui.data(|d| d.get_temp::<String>(row_name_id()));
+    ui.data_mut(|d| d.insert_temp(row_name_id(), label.to_owned()));
+    let r = f(ui);
+    ui.data_mut(|d| match previous {
+        Some(p) => {
+            d.insert_temp(row_name_id(), p);
+        }
+        None => d.remove::<String>(row_name_id()),
+    });
+    r
+}
 
 /// Draw a focus ring around `rect` if `response` has keyboard focus.
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, corner: f32, tokens: &Tokens) {
@@ -48,7 +87,7 @@ pub fn nav_item(
 ) -> Response {
     let size = vec2(ui.available_width(), 38.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+    response.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, label));
     let painter = ui.painter();
     let hovered = response.hovered();
     let corner = f32::from(radius::CONTROL + 1);
@@ -110,7 +149,7 @@ pub fn button_enabled(
     let size = vec2(label_size.x + icon_w + pad * 2.0, 34.0);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(size, sense);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, text));
     let painter = ui.painter();
     let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
@@ -165,7 +204,7 @@ pub fn button_enabled(
 /// A small, flat icon button (for rows and overlays).
 pub fn small_icon_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, tooltip: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, tooltip));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tooltip));
     let hovered = response.hovered();
     if hovered {
         ui.painter().rect_filled(rect, radius::CONTROL, tokens.raised);
@@ -181,7 +220,7 @@ pub fn chip(ui: &mut Ui, tokens: &Tokens, text: &str, selected: bool) -> Respons
     let label = text_size(ui, text, font::label_small());
     let size = vec2((label.x + 26.0).max(44.0), 30.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, text));
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, text));
     let painter = ui.painter();
     let r = rect.height() / 2.0;
     let hovered = response.hovered();
@@ -206,7 +245,8 @@ pub fn switch(ui: &mut Ui, tokens: &Tokens, on: &mut bool) -> Response {
         *on = !*on;
         response.mark_changed();
     }
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *on, ""));
+    let name = a11y_name(ui, "");
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, true, *on, &name));
     let t = ui.ctx().animate_bool_responsive(response.id, *on);
     let painter = ui.painter();
     let r = rect.height() / 2.0;
@@ -243,7 +283,7 @@ pub fn slider(
 ) -> Response {
     let (lo, hi) = (*range.start(), *range.end());
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click_and_drag());
-    response.widget_info(|| WidgetInfo::slider(true, f64::from(*value), ""));
+    let name = a11y_name(ui, "");
     let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 16.0, 5.0));
     let to_t = |v: f32| {
         if log && lo > 0.0 { (v / lo).ln() / (hi / lo).ln() } else { (v - lo) / (hi - lo) }.clamp(0.0, 1.0)
@@ -280,6 +320,8 @@ pub fn slider(
     if *value != before {
         response.mark_changed();
     }
+    let now = f64::from(*value);
+    response.widget_info(|| WidgetInfo::slider(true, now, &name));
     let t = if hi > lo { to_t(*value) } else { 0.0 };
     let painter = ui.painter();
     painter.rect_filled(track, 2.5, tokens.raised);
@@ -389,7 +431,7 @@ pub fn setting_row<R>(
     let area = Rect::from_min_size(pos2(top_left.x + row_w - control_w, top_left.y), vec2(control_w, base_h));
     let mut child =
         ui.new_child(egui::UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)));
-    let inner = control(&mut child);
+    let inner = with_row_name(&mut child, label, control);
     let h = base_h.max(child.min_rect().height());
     let y = top_left.y + (h - text_h) / 2.0;
     let label_rect = Rect::from_min_size(pos2(top_left.x, y), label_g.size());
@@ -399,7 +441,7 @@ pub fn setting_row<R>(
         ui.painter().galley(help_pos, g, tokens.text_dim);
     }
     if let Some(doc) = key.and_then(horalux_core::config::keys::find) {
-        let id = ui.id().with(("setting", label));
+        let id = ui.scope_id().with(("setting", label));
         ui.interact(label_rect, id, Sense::hover())
             .on_hover_text(format!("{}\n\n{} = {}", doc.doc, doc.key, doc.values));
     }
@@ -430,10 +472,11 @@ pub fn setting_stack<R>(
         ui.add(egui::Label::new(RichText::new(help).font(font::caption()).color(tokens.text_dim)).wrap());
     }
     ui.add_space(2.0);
+    let builder = egui::UiBuilder::new().accessibility_role(Role::RadioGroup).accessibility_label(label);
     let inner = ui
-        .scope(|ui| {
+        .scope_builder(builder, |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            ui.horizontal_wrapped(control).inner
+            with_row_name(ui, label, |ui| ui.horizontal_wrapped(control).inner)
         })
         .inner;
     ui.add_space(6.0);
@@ -459,21 +502,25 @@ pub fn segmented_enabled<T: PartialEq + Copy>(
     enabled: bool,
 ) -> bool {
     let mut changed = false;
+    let name = a11y_name(ui, "");
     Frame::new()
         .fill(tokens.raised)
         .corner_radius(CornerRadius::same(radius::CONTROL + 1))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            ui.horizontal(|ui| {
+            let group = egui::UiBuilder::new()
+                .layout(Layout::left_to_right(Align::Center))
+                .accessibility_role(Role::RadioGroup)
+                .accessibility_label(name);
+            ui.scope_builder(group, |ui| {
                 for (option, label) in options {
                     let selected = *value == *option;
                     let size = text_size(ui, label, font::label_small()) + vec2(22.0, 0.0);
                     let sense = if enabled { Sense::click() } else { Sense::hover() };
                     let (rect, response) = ui.allocate_exact_size(vec2(size.x.max(40.0), 26.0), sense);
-                    response.widget_info(|| {
-                        WidgetInfo::selected(WidgetType::RadioButton, enabled, selected, *label)
-                    });
+                    response
+                        .widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, selected, *label));
                     let r = f32::from(radius::CONTROL - 1);
                     if selected {
                         let fill = if tokens.dark { tokens.hover() } else { tokens.surface };
@@ -526,11 +573,11 @@ pub fn search_field(ui: &mut Ui, tokens: &Tokens, text: &mut String, hint: &str,
                 );
                 let edit = egui::TextEdit::singleline(text)
                     .hint_text(hint)
-                    .frame(false)
+                    .frame(Frame::NONE)
                     .desired_width(width)
                     .margin(Margin::symmetric(4, 6))
                     .font(font::body());
-                let response = ui.add(edit);
+                let response = ui.add(edit).accessible_name(hint);
                 if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                     text.clear();
                 }

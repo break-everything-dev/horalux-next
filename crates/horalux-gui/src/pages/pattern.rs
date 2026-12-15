@@ -3,7 +3,7 @@
 //! (every token with its meaning and its value right now).
 
 use chrono::Utc;
-use eframe::egui::{self, Align2, Rect, RichText, Sense, Ui, vec2};
+use eframe::egui::{self, Align2, Rect, RichText, Role, Sense, Ui, WidgetInfo, vec2};
 use horalux_core::config::{ClockConfig, Config};
 use horalux_core::format;
 
@@ -35,13 +35,15 @@ impl HoraluxApp {
         if !st.custom_open {
             return;
         }
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut st.custom_text)
-                .desired_width(f32::INFINITY)
-                .font(egui::FontId::new(15.0, egui::FontFamily::Monospace))
-                .margin(egui::Margin::symmetric(10, 8))
-                .hint_text("%H:%M\\n%A"),
-        );
+        let edit = ui
+            .add(
+                egui::TextEdit::singleline(&mut st.custom_text)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::FontId::new(15.0, egui::FontFamily::Monospace))
+                    .margin(egui::Margin::symmetric(10, 8))
+                    .hint_text("%H:%M\\n%A"),
+            )
+            .accessible_name("Custom pattern");
         let result = format::validate(&st.custom_text);
         if edit.changed() && result.is_ok() && !st.custom_text.trim().is_empty() {
             config.clock.custom = st.custom_text.clone();
@@ -142,6 +144,8 @@ fn token_sheet(ui: &mut Ui, tokens: &Tokens, clock: &ClockConfig, text: &mut Str
                     } else {
                         format!("{meaning}: now “{example}”")
                     };
+                    let name = format!("Insert {token}, {hint}");
+                    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
                     widgets::focus_ring(ui, &resp, rect, f32::from(radius::CONTROL), tokens);
                     if resp.on_hover_text(hint).clicked() {
                         text.push_str(token);

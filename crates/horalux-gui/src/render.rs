@@ -433,9 +433,9 @@ mod tests {
     fn frames_convert_to_premultiplied_images() {
         let frame = Frame::from_pixels(2, 1, Scale::ONE, vec![0x80402010, 0xff_ff_ff_ff]).unwrap();
         let image = to_image(&frame);
-        assert_eq!(image.size, [2, 1]);
-        assert_eq!(image.pixels[0], Color32::from_rgba_premultiplied(0x40, 0x20, 0x10, 0x80));
-        assert_eq!(image.pixels[1], Color32::WHITE);
+        assert_eq!(image.resolution(), [2, 1]);
+        assert_eq!(image.pixels()[0], Color32::from_rgba_premultiplied(0x40, 0x20, 0x10, 0x80));
+        assert_eq!(image.pixels()[1], Color32::WHITE);
     }
 
     #[test]

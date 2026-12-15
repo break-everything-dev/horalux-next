@@ -3,8 +3,8 @@
 //! an expander, the `[appearance.override]` TOML.
 
 use eframe::egui::{
-    self, Align2, Color32, Id, Key, PopupCloseBehavior, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
-    vec2,
+    self, Align2, Color32, Id, Key, PopupCloseBehavior, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui,
+    WidgetInfo, pos2, vec2,
 };
 use horalux_core::config::{Appearance, Config, limits};
 use horalux_core::style::{Style, StyleInfo, merge_tables};
@@ -146,6 +146,8 @@ impl HoraluxApp {
                 for info in row {
                     let (rect, response) = ui.allocate_exact_size(vec2(w, h), Sense::click());
                     let selected = config.appearance.style == info.id;
+                    let name = format!("{} style: {}", info.name, info.description);
+                    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, &name));
                     let r = f32::from(radius::TILE);
                     let thumb_rect = Rect::from_min_size(rect.min, vec2(w, h - 40.0));
                     let painter = ui.painter_at(thumb_rect);
@@ -309,7 +311,7 @@ impl HoraluxApp {
         };
         let width = ui.available_width().min(300.0);
         let button = pickers::combo_button(ui, tokens, &current, width);
-        let popup_id = Id::new("font-picker");
+        let popup_id = Id::unique("font-picker");
         let opened_now = button.clicked() && !egui::Popup::is_id_open(ui.ctx(), popup_id);
         let ppp = ui.ctx().pixels_per_point();
         let mut base = config.clone();
@@ -374,6 +376,9 @@ impl HoraluxApp {
                             let selected = config.appearance.font == family;
                             let (rect, resp) = ui
                                 .allocate_exact_size(vec2(ui.available_width(), row_h - 2.0), Sense::click());
+                            resp.widget_info(|| {
+                                WidgetInfo::selected(Role::ListBoxOption, true, selected, &label)
+                            });
                             let p = ui.painter();
                             if selected {
                                 p.rect_filled(rect, radius::CONTROL, tokens.accent_soft());
@@ -459,7 +464,8 @@ impl HoraluxApp {
                     .font(font::mono())
                     .margin(egui::Margin::symmetric(10, 8))
                     .hint_text("[text]\nsize = 56\n\n[panel]\nradius = 4"),
-            );
+            )
+            .accessible_name("Style overrides, as TOML");
             let style_table = self.registry.get(&config.appearance.style).map(|e| &e.table);
             if edit.changed() {
                 match parse_override(&st.override_text, style_table) {

@@ -4,7 +4,7 @@
 //! full-screen switch.
 
 use eframe::egui::{
-    self, Align2, Color32, DragValue, Key, Rect, RichText, Sense, Stroke, StrokeKind, Ui, vec2,
+    self, Align2, Color32, DragValue, Key, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, vec2,
 };
 use horalux_core::config::{Config, OutputSelector, limits};
 use horalux_core::output::OutputInfo;
@@ -82,6 +82,19 @@ impl HoraluxApp {
         let height = (ui.available_height() * 0.42).clamp(200.0, 300.0);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
+        let where_now = format!(
+            "{}, offset {} by {} pixels",
+            anchor_label(config.position.anchor),
+            config.position.offset[0],
+            config.position.offset[1]
+        );
+        response.widget_info(|| {
+            widgets::info_with_value(
+                Role::Group,
+                "Clock position on your monitors: drag it, or use the arrow keys",
+                &where_now,
+            )
+        });
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, radius::STAGE, tokens.surface);
         painter.rect_stroke(rect, radius::STAGE, Stroke::new(1.0_f32, tokens.line), StrokeKind::Inside);
@@ -261,17 +274,27 @@ impl HoraluxApp {
         ] {
             setting_row(ui, tokens, label, &help, Some("position.offset"), |ui| {
                 let v = &mut config.position.offset[i];
-                for (delta, icon_text) in [(10, "+10"), (1, "+1")] {
-                    if widgets::button(ui, tokens, widgets::Kind::Secondary, None, icon_text).clicked() {
+                // Right to left: +10, +1, the value, −1, −10.
+                for (delta, text) in [(10, "+10"), (1, "+1")] {
+                    let name =
+                        format!("{label}: plus {delta} {}", if delta == 1 { "pixel" } else { "pixels" });
+                    let r = widgets::button(ui, tokens, widgets::Kind::Secondary, None, text)
+                        .accessible_name(name);
+                    if r.clicked() {
                         *v = clamp_offset(*v + delta);
                     }
                 }
                 ui.add_sized(
                     vec2(72.0, 30.0),
                     DragValue::new(v).range(limits::OFFSET).speed(1.0).suffix(" px"),
-                );
-                for (delta, icon_text) in [(-1, "−1"), (-10, "−10")] {
-                    if widgets::button(ui, tokens, widgets::Kind::Secondary, None, icon_text).clicked() {
+                )
+                .accessible_name(format!("{label} in pixels"));
+                for (delta, text) in [(-1, "−1"), (-10, "−10")] {
+                    let name =
+                        format!("{label}: minus {} {}", -delta, if delta == -1 { "pixel" } else { "pixels" });
+                    let r = widgets::button(ui, tokens, widgets::Kind::Secondary, None, text)
+                        .accessible_name(name);
+                    if r.clicked() {
                         *v = clamp_offset(*v + delta);
                     }
                 }

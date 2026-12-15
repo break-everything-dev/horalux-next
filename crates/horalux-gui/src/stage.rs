@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use chrono::Utc;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Frame, Margin, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Frame, Margin, Rect, Role, Sense, Stroke, StrokeKind, Ui,
+    WidgetInfo, pos2, vec2,
 };
 use horalux_core::format;
 
@@ -122,7 +123,7 @@ impl HoraluxApp {
     /// window only, never on the clock, so editing never moves the controls
     /// under the pointer; a clock too big for it is scaled down to fit.
     pub(crate) fn stage(&mut self, ui: &mut Ui, tokens: &Tokens, height: f32) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let (rect, stage) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let corner = CornerRadius::same(radius::STAGE);
         let painter = ui.painter_at(rect);
         // Backdrop, clipped to a rounded rectangle by drawing it and then the corners' frame.
@@ -187,6 +188,13 @@ impl HoraluxApp {
             None => {}
         }
 
+        // For screen readers: what the preview shows.
+        let spoken = format!(
+            "Preview of the clock: {}",
+            format::format(&format::pattern_for(&config.clock), &config.clock, now).replace('\n', ", ")
+        );
+        stage.widget_info(|| WidgetInfo::labeled(Role::Image, true, &spoken));
+
         // Backdrop toggle, top right.
         let toggle = Rect::from_min_size(
             rect.right_top() + vec2(-12.0 - 4.0 * 30.0 - 8.0, 12.0),
@@ -203,6 +211,8 @@ impl HoraluxApp {
                     for b in Backdrop::ALL {
                         let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
                         let selected = self.backdrop == b;
+                        let name = format!("Preview {}", b.label().to_lowercase());
+                        resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, &name));
                         if selected {
                             ui.painter().rect_filled(r, 7.0, Color32::from_white_alpha(46));
                         } else if resp.hovered() {

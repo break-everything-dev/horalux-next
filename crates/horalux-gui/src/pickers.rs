@@ -3,7 +3,7 @@
 
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, PopupCloseBehavior, Rect,
-    Response, RichText, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use horalux_core::placement::Anchor;
 
@@ -25,7 +25,10 @@ pub struct PickItem {
 /// A button that looks like a combo box.
 pub fn combo_button(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, text));
+    // Named after its setting row ("Time zone"), reading out the current choice.
+    let row = widgets::a11y_name(ui, "");
+    let name = if row.is_empty() { text.to_owned() } else { row };
+    response.widget_info(|| widgets::info_with_value(Role::ComboBox, &name, text));
     let painter = ui.painter();
     let fill = if response.hovered() { tokens.hover() } else { tokens.raised };
     let r = f32::from(radius::CONTROL);
@@ -64,7 +67,7 @@ pub fn search_picker(
 ) -> Option<String> {
     let button = combo_button(ui, tokens, current, width);
     let mut chosen = None;
-    let popup_id = Id::new(("picker", id));
+    let popup_id = Id::unique(("picker", id));
     let opened_now = button.clicked() && !egui::Popup::is_id_open(ui.ctx(), popup_id);
     egui::Popup::from_toggle_button_response(&button)
         .id(popup_id)
@@ -106,7 +109,9 @@ pub fn search_picker(
 
 fn pick_row(ui: &mut Ui, tokens: &Tokens, item: &PickItem, selected: bool, reveal: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, &item.label));
+    let name =
+        if item.detail.is_empty() { item.label.clone() } else { format!("{}, {}", item.label, item.detail) };
+    response.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, true, selected, &name));
     let painter = ui.painter();
     if selected {
         painter.rect_filled(rect, radius::CONTROL, tokens.accent_soft());
@@ -159,7 +164,9 @@ pub fn matches(query: &str, haystack: &str) -> bool {
 pub fn anchor_picker(ui: &mut Ui, tokens: &Tokens, anchor: &mut Anchor) -> bool {
     let size = vec2(132.0, 88.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, format!("Position: {anchor}")));
+    let name = widgets::a11y_name(ui, "Corner or edge");
+    let value = anchor.as_str().replace('-', " ");
+    response.widget_info(|| widgets::info_with_value(Role::RadioGroup, &name, &value));
     let painter = ui.painter();
     painter.rect_filled(rect, 8.0, tokens.raised);
     painter.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, tokens.line), StrokeKind::Inside);
@@ -236,13 +243,15 @@ pub fn color_row(
         } else {
             ui.add_space(30.0);
         }
-        let edit = ui.add(
-            egui::TextEdit::singleline(hex)
-                .desired_width(96.0)
-                .font(font::mono())
-                .margin(Margin::symmetric(8, 6))
-                .hint_text("#rrggbb"),
-        );
+        let edit = ui
+            .add(
+                egui::TextEdit::singleline(hex)
+                    .desired_width(96.0)
+                    .font(font::mono())
+                    .margin(Margin::symmetric(8, 6))
+                    .hint_text("#rrggbb"),
+            )
+            .accessible_name("Colour as hex");
         if edit.changed()
             && let Ok(c) = hex.trim().parse::<horalux_core::color::Color>()
         {
@@ -254,7 +263,8 @@ pub fn color_row(
             ui,
             &mut c,
             egui::widgets::color_picker::Alpha::OnlyBlend,
-        );
+        )
+        .accessible_name("Pick a colour");
         if picker.changed() && c != before {
             out = Some(Some(from_color32(c)));
         }

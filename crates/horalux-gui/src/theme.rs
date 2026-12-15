@@ -229,27 +229,26 @@ pub mod font {
     }
 }
 
-/// Install DM Sans (OFL-1.1, bundled as subset static instances) in three
-/// weights, keeping egui's default fonts as fallbacks for other scripts and
-/// symbols.
+/// Install the bundled fonts (OFL-1.1, subset static instances): DM Sans in
+/// three weights and DM Mono for patterns and TOML. Each family falls back on
+/// the others; characters none of them has (other scripts in month names,
+/// emoji) come from the system's fonts through eframe's `system_fonts`
+/// provider.
 pub fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
+    let mut fonts = FontDefinitions::empty();
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
         fonts.font_data.insert(name.to_owned(), std::sync::Arc::new(FontData::from_static(bytes)));
     };
     add(&mut fonts, "dmsans-book", include_bytes!("../assets/fonts/DMSans-Book.ttf"));
     add(&mut fonts, "dmsans-semibold", include_bytes!("../assets/fonts/DMSans-SemiBold.ttf"));
     add(&mut fonts, "dmsans-bold", include_bytes!("../assets/fonts/DMSans-Bold.ttf"));
+    add(&mut fonts, "dmmono", include_bytes!("../assets/fonts/DMMono-Regular.ttf"));
 
-    let fallbacks = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let family = |first: &str| {
-        let mut list = vec![first.to_owned()];
-        list.extend(fallbacks.iter().cloned());
-        list
-    };
-    fonts.families.insert(FontFamily::Proportional, family("dmsans-book"));
-    fonts.families.insert(semibold(), family("dmsans-semibold"));
-    fonts.families.insert(display(), family("dmsans-bold"));
+    let family = |first: &str, then: &str| vec![first.to_owned(), then.to_owned()];
+    fonts.families.insert(FontFamily::Proportional, family("dmsans-book", "dmmono"));
+    fonts.families.insert(FontFamily::Monospace, family("dmmono", "dmsans-book"));
+    fonts.families.insert(semibold(), family("dmsans-semibold", "dmsans-book"));
+    fonts.families.insert(display(), family("dmsans-bold", "dmsans-book"));
     ctx.set_fonts(fonts);
 }
 
@@ -310,7 +309,6 @@ fn visuals(t: &Tokens) -> Visuals {
     v.extreme_bg_color = t.raised;
     v.text_edit_bg_color = Some(t.raised);
     v.faint_bg_color = t.raised;
-    v.code_bg_color = t.raised;
     v.hyperlink_color = t.accent_fg;
     v.warn_fg_color = t.warn;
     v.error_fg_color = t.bad;
@@ -318,7 +316,6 @@ fn visuals(t: &Tokens) -> Visuals {
     v.selection.stroke = Stroke::new(1.5_f32, t.accent_fg);
     v.slider_trailing_fill = true;
     v.handle_shape = egui::style::HandleShape::Circle;
-    v.striped = false;
     v.indent_has_left_vline = false;
     v.collapsing_header_frame = false;
 

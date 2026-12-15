@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Align2, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, Order, Rect, RichText,
-    Sense, Stroke, Ui, pos2, vec2,
+    self, Align, Align2, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, Order, Rect, RichText, Role,
+    Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::app::{Closing, HoraluxApp};
@@ -57,11 +57,12 @@ pub enum CloseChoice {
 
 impl HoraluxApp {
     /// Lay out the whole window.
-    pub(crate) fn layout(&mut self, ctx: &egui::Context) {
+    pub(crate) fn layout(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
         let tokens = self.tokens;
         let compact = ctx.content_rect().width() < COMPACT_BELOW;
-        egui::SidePanel::left("side")
-            .exact_width(if compact { SIDE_COMPACT } else { SIDE_WIDE })
+        egui::Panel::left("side")
+            .exact_size(if compact { SIDE_COMPACT } else { SIDE_WIDE })
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(tokens.side).inner_margin(Margin {
@@ -70,8 +71,8 @@ impl HoraluxApp {
                 top: 16,
                 bottom: 12,
             }))
-            .show(ctx, |ui| self.sidebar(ui, &tokens, compact));
-        egui::TopBottomPanel::bottom("actions")
+            .show(ui, |ui| self.sidebar(ui, &tokens, compact));
+        egui::Panel::bottom("actions")
             .show_separator_line(false)
             .frame(Frame::new().fill(tokens.bg).inner_margin(Margin {
                 left: 28,
@@ -79,7 +80,7 @@ impl HoraluxApp {
                 top: 10,
                 bottom: 12,
             }))
-            .show(ctx, |ui| self.action_bar(ui, &tokens));
+            .show(ui, |ui| self.action_bar(ui, &tokens));
         let margin = if compact { 20 } else { 28 };
         egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.bg).inner_margin(Margin {
@@ -88,14 +89,14 @@ impl HoraluxApp {
                 top: 20,
                 bottom: 0,
             }))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 self.header(ui, &tokens);
                 self.banner(ui, &tokens);
                 self.page_body(ui, &tokens);
             });
-        self.toasts(ctx, &tokens);
+        self.toasts(&ctx, &tokens);
         if self.closing == Closing::Asking {
-            self.close_dialog(ctx, &tokens);
+            self.close_dialog(&ctx, &tokens);
         }
     }
 
@@ -117,13 +118,16 @@ impl HoraluxApp {
             );
         }
         ui.add_space(space::XL);
-        for page in Page::ALL {
-            let r = widgets::nav_item(ui, tokens, page.icon(), page.label(), self.page == page, compact);
-            if r.clicked() {
-                self.page = page;
+        let pages = egui::UiBuilder::new().accessibility_role(Role::TabList).accessibility_label("Pages");
+        ui.scope_builder(pages, |ui| {
+            for page in Page::ALL {
+                let r = widgets::nav_item(ui, tokens, page.icon(), page.label(), self.page == page, compact);
+                if r.clicked() {
+                    self.page = page;
+                }
+                ui.add_space(2.0);
             }
-            ui.add_space(2.0);
-        }
+        });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| self.connection_status(ui, tokens, compact));
     }
 
@@ -143,6 +147,8 @@ impl HoraluxApp {
             Link::Offline { .. } => (tokens.text_faint, "Not running", "Editing the file".to_owned()),
         };
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+        let spoken = if detail.is_empty() { title.to_owned() } else { format!("{title}, {detail}") };
+        response.widget_info(|| WidgetInfo::labeled(Role::Status, true, &spoken));
         let dot_pos = if compact { rect.center() } else { pos2(rect.left() + 14.0, rect.center().y) };
         if dot == tokens.good {
             paint::radial_glow(ui.painter(), dot_pos, 10.0, fade(dot, 0.4));
@@ -205,30 +211,35 @@ impl HoraluxApp {
             .corner_radius(CornerRadius::same(radius::CARD))
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
+                let spoken = format!("{title}. {body}");
+                let status =
+                    egui::UiBuilder::new().accessibility_role(Role::Status).accessibility_label(spoken);
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-                    if retry {
-                        paint::icon(ui.painter(), r, Icon::Warning, tokens.warn);
-                    } else {
-                        ui.put(r, egui::Spinner::new().size(16.0).color(tokens.warn));
-                    }
-                    ui.add_space(4.0);
-                    let text_w = ui.available_width() - if retry { 110.0 } else { 0.0 };
-                    ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(RichText::new(title).font(font::label()).color(tokens.text));
-                        widgets::caption(ui, tokens, body);
-                    });
-                    if retry {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if widgets::button(ui, tokens, Kind::Secondary, Some(Icon::Power), "Retry")
-                                .clicked()
-                            {
-                                self.retry(&ctx);
-                            }
+                ui.scope_builder(status, |ui| {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                        if retry {
+                            paint::icon(ui.painter(), r, Icon::Warning, tokens.warn);
+                        } else {
+                            ui.put(r, egui::Spinner::new().size(16.0).color(tokens.warn));
+                        }
+                        ui.add_space(4.0);
+                        let text_w = ui.available_width() - if retry { 110.0 } else { 0.0 };
+                        ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.label(RichText::new(title).font(font::label()).color(tokens.text));
+                            widgets::caption(ui, tokens, body);
                         });
-                    }
+                        if retry {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::button(ui, tokens, Kind::Secondary, Some(Icon::Power), "Retry")
+                                    .clicked()
+                                {
+                                    self.retry(&ctx);
+                                }
+                            });
+                        }
+                    })
                 });
             });
         ui.add_space(space::L);
@@ -302,7 +313,7 @@ impl HoraluxApp {
         }
         ctx.request_repaint_after(Duration::from_millis(100));
         let mut dismiss = None;
-        Area::new(Id::new("toasts"))
+        Area::new(Id::unique("toasts"))
             .order(Order::Foreground)
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -76.0))
             .interactable(true)
@@ -329,20 +340,29 @@ impl HoraluxApp {
                             color: Color32::from_black_alpha((80.0 * alpha) as u8),
                         })
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                                paint::icon(ui.painter(), r, icon, fade(accent, alpha));
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&toast.text)
-                                            .font(font::body())
-                                            .color(fade(tokens.text, alpha)),
-                                    )
-                                    .wrap(),
-                                );
-                                if widgets::small_icon_button(ui, tokens, Icon::Close, "Dismiss").clicked() {
-                                    dismiss = Some(i);
-                                }
+                            let role =
+                                if toast.kind == ToastKind::Error { Role::Alert } else { Role::Status };
+                            let alert = egui::UiBuilder::new()
+                                .accessibility_role(role)
+                                .accessibility_label(&toast.text);
+                            ui.scope_builder(alert, |ui| {
+                                ui.horizontal(|ui| {
+                                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                                    paint::icon(ui.painter(), r, icon, fade(accent, alpha));
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&toast.text)
+                                                .font(font::body())
+                                                .color(fade(tokens.text, alpha)),
+                                        )
+                                        .wrap(),
+                                    );
+                                    if widgets::small_icon_button(ui, tokens, Icon::Close, "Dismiss")
+                                        .clicked()
+                                    {
+                                        dismiss = Some(i);
+                                    }
+                                })
                             });
                         });
                     ui.add_space(space::S);
@@ -355,7 +375,7 @@ impl HoraluxApp {
 
     fn close_dialog(&mut self, ctx: &egui::Context, tokens: &Tokens) {
         let mut choice = None;
-        let modal = egui::Modal::new(Id::new("unsaved")).frame(
+        let modal = egui::Modal::new(Id::unique("unsaved")).frame(
             Frame::new()
                 .fill(tokens.surface)
                 .stroke(Stroke::new(1.0_f32, tokens.line))
@@ -364,6 +384,9 @@ impl HoraluxApp {
         );
         let response = modal.show(ctx, |ui| {
             ui.set_width(420.0);
+            // The dialog's name for screen readers.
+            let id = ui.unique_id();
+            ui.ctx().accesskit_node_builder(id, |node| node.set_label("Apply your changes?"));
             ui.label(RichText::new("Apply your changes?").font(font::title()).color(tokens.text));
             ui.add_space(space::XS);
             widgets::caption(

@@ -3,7 +3,7 @@
 //! options, and the time zone and language.
 
 use chrono::Utc;
-use eframe::egui::{self, Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
 use horalux_core::config::{
     BinaryLayout, ClockConfig, Config, DateFormat, DatePosition, Face, Numerals, Ticks, TimeFormat,
     WordLayout, WordPrecision,
@@ -95,6 +95,8 @@ impl HoraluxApp {
                 for &(face, name, blurb) in row {
                     let (rect, response) = ui.allocate_exact_size(vec2(w, 132.0), Sense::click());
                     let selected = config.clock.face == face;
+                    let name = format!("{name} face: {blurb}");
+                    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, &name));
                     let painter = ui.painter();
                     let r = f32::from(radius::TILE);
                     let fill = if response.hovered() { tokens.hover() } else { tokens.raised };
@@ -254,12 +256,14 @@ impl HoraluxApp {
                 error.as_deref().unwrap_or(""),
                 Some("clock.date"),
                 |ui| {
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(&mut self.ui.clock.date_text)
-                            .desired_width(ui.available_width().min(300.0))
-                            .font(font::mono())
-                            .margin(egui::Margin::symmetric(8, 6)),
-                    );
+                    let edit = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.ui.clock.date_text)
+                                .desired_width(ui.available_width().min(300.0))
+                                .font(font::mono())
+                                .margin(egui::Margin::symmetric(8, 6)),
+                        )
+                        .accessible_name("Date pattern");
                     if edit.changed() && format::validate(&self.ui.clock.date_text).is_ok() {
                         config.clock.date = DateFormat::Custom(self.ui.clock.date_text.clone());
                     }
@@ -451,11 +455,8 @@ impl HoraluxApp {
             pickers::LOCALES.iter().find(|(c, _)| *c == loc).map_or(loc.clone(), |(_, n)| (*n).to_owned())
         };
         let sample = format::format("%A %-d %B", &config.clock, now);
-        let sample = if sample.chars().all(|c| (c as u32) < 0x0530) {
-            format!("“{sample}”")
-        } else {
-            String::new()
-        };
+        // Any script: characters the bundled fonts lack come from the system's fonts.
+        let sample = format!("“{sample}”");
         setting_row(
             ui,
             tokens,

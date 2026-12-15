@@ -25,10 +25,22 @@ serde_json.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-# 0.33 is the newest eframe whose MSRV (1.88) matches the workspace's
-# `rust-version`; 0.34+ needs Rust 1.92/1.95. OpenGL (glow) only: a settings
-# window needs no wgpu. No accesskit, to keep the build small.
-eframe = { version = "0.33", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+# OpenGL (glow) only: a settings window needs no wgpu. `accesskit` exposes
+# the window to screen readers (AT-SPI). No `default_fonts`: the bundled DM Sans
+# and DM Mono cover the interface, and `system_fonts` finds installed fonts
+# for anything else (CJK month names, emoji ...) on demand.
+eframe = { version = "0.38", default-features = false, features = [
+    "glow",
+    "wayland",
+    "x11",
+    "clipboard",
+    "links",
+    "accesskit",
+    "system_fonts",
+] }
+# Only to switch on a feature of a dependency of `system_fonts`: load
+# libfontconfig at run time instead of linking it, as horalux-render does.
+fontique = { version = "0.13", default-features = false, features = ["fontconfig-dlopen"] }
 
 [lints]
 workspace = true

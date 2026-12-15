@@ -62,7 +62,9 @@ impl HoraluxApp {
                     shown
                 };
                 setting_row(ui, tokens, label, &shown, None, |ui| {
-                    if widgets::button(ui, tokens, Kind::Secondary, Some(icon), "Open").clicked()
+                    let open = widgets::button(ui, tokens, Kind::Secondary, Some(icon), "Open")
+                        .accessible_name(format!("Open {}", label.to_lowercase()));
+                    if open.clicked()
                         && let Err(e) = desktop::open_path(&path)
                     {
                         self.toast(format!("Couldn't open {label}: {e}"), ToastKind::Error);
@@ -78,6 +80,7 @@ impl HoraluxApp {
                     None,
                     |ui| {
                         if widgets::button(ui, tokens, Kind::Secondary, Some(Icon::Revert), "Reload")
+                            .accessible_name("Reload the settings file")
                             .clicked()
                         {
                             self.send(Request::Reload, "reload the settings file");
@@ -218,7 +221,7 @@ impl HoraluxApp {
                     tokens,
                     "A modern on-screen clock for Linux desktops. Free software under the MIT licence.",
                 );
-                widgets::caption(ui, tokens, "This window uses DM Sans (SIL Open Font License 1.1).");
+                widgets::caption(ui, tokens, "This window uses DM Sans and DM Mono (SIL Open Font License 1.1).");
                 ui.hyperlink_to(
                     RichText::new("github.com/break-everything-dev/horalux").font(font::caption()),
                     "https://github.com/break-everything-dev/horalux",

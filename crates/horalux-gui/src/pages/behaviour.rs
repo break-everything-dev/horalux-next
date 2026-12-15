@@ -230,13 +230,15 @@ fn preset_row(
             if text.is_empty() {
                 *text = value.to_string();
             }
-            let edit = ui.add(
-                egui::TextEdit::singleline(text)
-                    .desired_width(80.0)
-                    .font(font::mono())
-                    .margin(Margin::symmetric(8, 6))
-                    .hint_text("2m30s"),
-            );
+            let edit = ui
+                .add(
+                    egui::TextEdit::singleline(text)
+                        .desired_width(80.0)
+                        .font(font::mono())
+                        .margin(Margin::symmetric(8, 6))
+                        .hint_text("2m30s"),
+                )
+                .accessible_name(format!("{label}: custom duration"));
             if edit.changed()
                 && let Ok(d) = parse_in_range(text, range.clone())
             {

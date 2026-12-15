@@ -40,7 +40,7 @@ use crate::pages::Page;
 use crate::theme::Appearance;
 
 /// Desktop app id; matches the `.desktop` file and icon name.
-const APP_ID: &str = "io.github.break_everything_dev.Horalux";
+const APP_ID: &str = "io.github.break_everything_dev.horalux";
 
 /// Settings for the Horalux on-screen clock.
 #[derive(Debug, Parser)]
