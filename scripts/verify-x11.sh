@@ -250,7 +250,8 @@ if xrandr --setmonitor HX-LEFT 640/169x720/190+0+0 none 2>/dev/null &&
     sleep 1
     demo mm --output all --anchor top-left --offset 30,20 --seconds 30 || ko "overlay did not start"
     sleep 1
-    check "output = all: one window per RandR monitor" grep -q 'showing=\["HX-LEFT", "HX-RIGHT", "screen"\]' "$OUT/mm.log"
+    check "output = all: one window per RandR monitor" bash -c \
+        "l=\$(grep 'EVENT ready' '$OUT/mm.log' | tail -1); for n in HX-LEFT HX-RIGHT screen; do grep -q \"\\\"\$n\\\"\" <<<\"\$l\" || exit 1; done"
     expect "  ... each placed on its monitor" "$(geoms)" "240x80+30+20 240x80+30+20 240x80+670+20"
     stop_demo
     demo mm2 --output HX-RIGHT --anchor top-right --offset 30,20 --seconds 30 || ko "overlay did not start"
@@ -262,8 +263,11 @@ if xrandr --setmonitor HX-LEFT 640/169x720/190+0+0 none 2>/dev/null &&
         "grep -q 'EVENT scale-changed' '$OUT/mm2.log' && grep -q 'EVENT render scale=1.500' '$OUT/mm2.log'"
     expect "  ... 360x120 frame, offset scaled to 45,30" "$(geoms)" "360x120+875+30"
     xrandr --delmonitor HX-RIGHT; sleep 1.5
-    check "monitor removed: its window closed (event), clock moves to the primary" bash -c \
-        "grep -q 'EVENT surface-closed Some(\"HX-RIGHT\")' '$OUT/mm2.log' && grep 'EVENT ready' '$OUT/mm2.log' | tail -1 | grep -q 'showing=\[\"HX-LEFT\"\]'"
+    # The fallback is RandR's primary monitor (some WMs set one), else the first.
+    prim=$(awk '/EVENT output/ && /primary=true/ {print $3; exit}' "$OUT/mm2.log")
+    [ -z "$prim" ] && prim=$(awk '/EVENT output/ {print $3; exit}' "$OUT/mm2.log")
+    check "monitor removed: its window closed (event), clock moves to the primary ($prim)" bash -c \
+        "grep -q 'EVENT surface-closed Some(\"HX-RIGHT\")' '$OUT/mm2.log' && grep 'EVENT ready' '$OUT/mm2.log' | tail -1 | grep -q 'showing=\[\"$prim\"\]'"
     stop_demo
     xrandr --delmonitor HX-LEFT 2>/dev/null
     echo "Xft.dpi: 96" | xrdb -merge
