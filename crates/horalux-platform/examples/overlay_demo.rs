@@ -1,0 +1,292 @@
+//! Shows a test-pattern frame through [`Overlay`], for manual checks and the
+//! `scripts/verify-*.sh` scripts.
+//!
+//! ```text
+//! cargo run -p horalux-platform --example overlay_demo -- \
+//!     --anchor top-right --offset 24,24 --output auto --over-fullscreen true --seconds 10
+//! ```
+//!
+//! Options: `--backend auto|layer-shell|x11|none`, `--anchor A`, `--offset X,Y`
+//! (logical px), `--output auto|all|primary|NAME|INDEX`, `--over-fullscreen
+//! true|false`, `--seconds N` (0 = forever), `--size WxH` (logical px, default
+//! 240x80), `--tick` (present a changed frame every second), `--grow` (with
+//! `--tick`: alternate between two widths), `--fade` (fade in over 1 s with
+//! `set_opacity`), `--opacity O`, `--blur` (ask for blur behind the panel),
+//! `--hide-after N` (hide after N s, present again 2 s later), `--env` (print
+//! the environment and exit).
+//!
+//! The pattern, in logical px: a 3 px opaque green (`#00c000`) border, a 40 %
+//! white translucent fill, an opaque red (`#e01010`) 60x30 block in the
+//! centre and a fully transparent 30 px wide hole on the left. Prints `EVENT
+//! ...` lines (`ready`, platform events, `exit`) on stdout.
+
+use std::time::{Duration, Instant};
+
+use horalux_core::config::OutputSelector;
+use horalux_core::frame::{BlurRegion, Frame, Scale};
+use horalux_core::placement::Anchor;
+use horalux_platform::calloop::timer::{TimeoutAction, Timer};
+use horalux_platform::calloop::{EventLoop, LoopSignal};
+use horalux_platform::{BackendChoice, Overlay, OverlayOptions, PlatformEvent, Target, detect_environment};
+
+struct Args {
+    backend: BackendChoice,
+    target: Target,
+    seconds: u64,
+    size: (u32, u32),
+    tick: bool,
+    grow: bool,
+    fade: bool,
+    opacity: f32,
+    blur: bool,
+    hide_after: Option<u64>,
+    env: bool,
+}
+
+fn parse() -> Result<Args, String> {
+    let mut a = Args {
+        backend: BackendChoice::Auto,
+        target: Target::default(),
+        seconds: 0,
+        size: (240, 80),
+        tick: false,
+        grow: false,
+        fade: false,
+        opacity: 1.0,
+        blur: false,
+        hide_after: None,
+        env: false,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(flag) = it.next() {
+        let mut val = || it.next().ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--backend" => a.backend = val()?.parse()?,
+            "--anchor" => a.target.anchor = val()?.parse::<Anchor>()?,
+            "--offset" => {
+                let v = val()?;
+                let (x, y) = v.split_once(',').ok_or("--offset X,Y")?;
+                a.target.offset =
+                    (x.trim().parse().map_err(|_| "bad x")?, y.trim().parse().map_err(|_| "bad y")?);
+            }
+            "--output" => a.target.output = val()?.parse::<OutputSelector>().map_err(|e| e.to_string())?,
+            "--over-fullscreen" => a.target.over_fullscreen = val()?.parse().map_err(|_| "true|false")?,
+            "--seconds" => a.seconds = val()?.parse().map_err(|_| "bad seconds")?,
+            "--size" => {
+                let v = val()?;
+                let (w, h) = v.split_once('x').ok_or("--size WxH")?;
+                a.size = (w.parse().map_err(|_| "bad w")?, h.parse().map_err(|_| "bad h")?);
+            }
+            "--tick" => a.tick = true,
+            "--grow" => a.grow = true,
+            "--fade" => a.fade = true,
+            "--opacity" => a.opacity = val()?.parse().map_err(|_| "bad opacity")?,
+            "--blur" => a.blur = true,
+            "--hide-after" => a.hide_after = Some(val()?.parse().map_err(|_| "bad seconds")?),
+            "--env" => a.env = true,
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    Ok(a)
+}
+
+/// The test pattern at `scale`; `n` changes a small bar pattern (ticks).
+fn pattern(size: (u32, u32), scale: Scale, n: u64, blur: bool) -> Frame {
+    let s = scale.as_f64();
+    let px = |v: u32| (f64::from(v) * s).round() as u32;
+    let (w, h) = (px(size.0), px(size.1));
+    let mut f = Frame::new(w, h, scale);
+    let border = px(3).max(1);
+    let (rx0, rx1) = (px(size.0 / 2 - 30), px(size.0 / 2 + 30));
+    let (ry0, ry1) = (px(size.1 / 2 - 15), px(size.1 / 2 + 15));
+    let (hx0, hx1, hy0, hy1) = (px(10), px(40), px(10), h.saturating_sub(px(10)));
+    // Tick marker: 8 bars under the red block, one per bit of n.
+    let (bx0, by0, by1) = (rx0, ry1 + px(4), ry1 + px(8));
+    let bar = px(60) / 8;
+    let pixels = f.pixels_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let p = if x < border || y < border || x >= w - border || y >= h - border {
+                0xff00_c000
+            } else if (rx0..rx1).contains(&x) && (ry0..ry1).contains(&y) {
+                0xffe0_1010
+            } else if (hx0..hx1).contains(&x) && (hy0..hy1).contains(&y) {
+                0
+            } else if (by0..by1).contains(&y) && x >= bx0 && bar > 0 && (x - bx0) / bar < 8 {
+                if n >> ((x - bx0) / bar) & 1 == 1 { 0xff20_20ff } else { 0x6666_6666 }
+            } else {
+                0x6666_6666 // white at 40 % alpha, premultiplied
+            };
+            pixels[(y * w + x) as usize] = p;
+        }
+    }
+    if blur {
+        f.set_blur_behind(Some(BlurRegion { x: 0, y: 0, width: w, height: h, radius: px(12) }));
+    }
+    f
+}
+
+struct Demo {
+    overlay: Option<Overlay>,
+    args: Args,
+    n: u64,
+    visible: bool,
+    start: Instant,
+    signal: LoopSignal,
+    exit_code: i32,
+}
+
+impl Demo {
+    fn present(&mut self) {
+        let (size, n, blur) = (self.current_size(), self.n, self.args.blur);
+        let Some(o) = self.overlay.as_mut() else { return };
+        o.present(&self.args.target, &mut |scale| {
+            println!("EVENT render scale={:.3}", scale.as_f64());
+            pattern(size, scale, n, blur)
+        });
+        self.visible = true;
+        println!("EVENT ready backend={} showing={:?}", o.backend_name(), o.showing_on());
+    }
+
+    fn current_size(&self) -> (u32, u32) {
+        if self.args.grow && self.n % 2 == 1 {
+            (self.args.size.0 + 80, self.args.size.1)
+        } else {
+            self.args.size
+        }
+    }
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
+        .init();
+    let args = match parse() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("overlay_demo: {e}");
+            std::process::exit(2);
+        }
+    };
+    if args.env {
+        println!("{}", detect_environment());
+        return;
+    }
+    let mut event_loop: EventLoop<'static, Demo> = match EventLoop::try_new() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("event loop: {e}");
+            std::process::exit(1);
+        }
+    };
+    let handle = event_loop.handle();
+    let overlay = Overlay::new(&handle, OverlayOptions::new(args.backend), |ev, d: &mut Demo| {
+        println!(
+            "EVENT {}",
+            match &ev {
+                PlatformEvent::OutputsChanged => "outputs-changed".to_string(),
+                PlatformEvent::ScaleChanged => "scale-changed".to_string(),
+                PlatformEvent::SurfaceClosed { output } => format!("surface-closed {output:?}"),
+                PlatformEvent::CompositingChanged { active } => format!("compositing active={active}"),
+                PlatformEvent::ConnectionLost { reason } => format!("connection-lost {reason}"),
+                other => format!("{other}"),
+            }
+        );
+        match ev {
+            PlatformEvent::ConnectionLost { .. } => {
+                d.exit_code = 75;
+                d.signal.stop();
+            }
+            _ if d.visible => d.present(),
+            _ => {}
+        }
+    });
+    let overlay = match overlay {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("overlay_demo: {e}");
+            std::process::exit(1);
+        }
+    };
+    println!("EVENT backend {}", overlay.backend_name());
+    for o in overlay.outputs() {
+        println!(
+            "EVENT output {} {}x{}+{}+{} scale={:.3} primary={}",
+            o.name, o.width, o.height, o.x, o.y, o.scale, o.primary
+        );
+    }
+    let mut demo = Demo {
+        overlay: Some(overlay),
+        args,
+        n: 0,
+        visible: false,
+        start: Instant::now(),
+        signal: event_loop.get_signal(),
+        exit_code: 0,
+    };
+    if demo.args.fade {
+        if let Some(o) = demo.overlay.as_mut() {
+            o.set_opacity(0.0);
+        }
+    } else if demo.args.opacity < 1.0
+        && let Some(o) = demo.overlay.as_mut()
+    {
+        o.set_opacity(demo.args.opacity);
+    }
+    demo.present();
+    if demo.args.fade {
+        let _ =
+            handle.insert_source(Timer::from_duration(Duration::from_millis(50)), |_, _, d: &mut Demo| {
+                let t = d.start.elapsed().as_secs_f32().min(1.0);
+                if let Some(o) = d.overlay.as_mut() {
+                    o.set_opacity(t * d.args.opacity);
+                }
+                if t >= 1.0 {
+                    TimeoutAction::Drop
+                } else {
+                    TimeoutAction::ToDuration(Duration::from_millis(50))
+                }
+            });
+    }
+    if demo.args.tick {
+        let _ = handle.insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, d: &mut Demo| {
+            d.n += 1;
+            if d.visible {
+                d.present();
+            }
+            TimeoutAction::ToDuration(Duration::from_secs(1))
+        });
+    }
+    if let Some(after) = demo.args.hide_after {
+        let _ =
+            handle.insert_source(Timer::from_duration(Duration::from_secs(after)), |_, _, d: &mut Demo| {
+                if d.visible {
+                    if let Some(o) = d.overlay.as_mut() {
+                        o.hide();
+                    }
+                    d.visible = false;
+                    println!("EVENT hidden");
+                    TimeoutAction::ToDuration(Duration::from_secs(2))
+                } else {
+                    d.present();
+                    TimeoutAction::Drop
+                }
+            });
+    }
+    if demo.args.seconds > 0 {
+        let _ = handle.insert_source(
+            Timer::from_duration(Duration::from_secs(demo.args.seconds)),
+            |_, _, d: &mut Demo| {
+                d.signal.stop();
+                TimeoutAction::Drop
+            },
+        );
+    }
+    if let Err(e) = event_loop.run(None, &mut demo, |_| {}) {
+        eprintln!("event loop: {e}");
+    }
+    println!("EVENT exit code={}", demo.exit_code);
+    drop(demo.overlay.take());
+    std::process::exit(demo.exit_code);
+}

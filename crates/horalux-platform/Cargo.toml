@@ -11,6 +11,23 @@ publish = false
 
 [dependencies]
 horalux-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+rustix.workspace = true
+# The daemon's event loop. Re-exported as `horalux_platform::calloop` so the
+# daemon uses exactly this version.
+calloop = "0.14"
+# Wayland: pure-Rust protocol implementation (no libwayland), no GL.
+smithay-client-toolkit = { version = "0.21", default-features = false }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+# X11 (and XWayland): pure-Rust protocol implementation (no Xlib/xcb).
+x11rb = { version = "0.14", features = ["shape", "randr", "xfixes"] }
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [lints]
 workspace = true

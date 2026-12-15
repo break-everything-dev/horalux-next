@@ -1,0 +1,296 @@
+//! One override-redirect overlay window per shown monitor.
+//!
+//! The picture lives in a server-side pixmap that is the window's
+//! **background**: the X server repaints exposed parts by itself (no Expose
+//! handling, nothing to redraw on our side), and a new picture appears in
+//! one step with `ClearArea`. A size change prepares the new pixmap first,
+//! then swaps background, shape and geometry together, so nothing flickers.
+//!
+//! * Compositing manager running: 32-bit ARGB visual, premultiplied pixels
+//!   blended by the compositor (opacity is a cheap multiply).
+//! * No compositing manager: the classic xosd look, an XShape *bounding*
+//!   region from the alpha channel and opaque, un-premultiplied colours.
+//! * Always: an empty XShape *input* region (click-through).
+
+use std::rc::Rc;
+
+use horalux_core::frame::Frame;
+use horalux_core::placement::Rect;
+use x11rb::connection::{Connection, RequestConnection as _};
+use x11rb::properties::{WmHints, WmHintsState};
+use x11rb::protocol::shape::{self, ConnectionExt as _};
+use x11rb::protocol::xproto::{
+    AtomEnum, ClipOrdering, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, ImageFormat, Pixmap,
+    PropMode, Rectangle, StackMode, Window, WindowClass,
+};
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+
+use super::{Atoms, Visual};
+use crate::geometry::{PxRect, blit, blur_rects, shaped};
+
+/// How pixels reach the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// A compositing manager blends our ARGB pixels.
+    Alpha,
+    /// No compositor (or no ARGB visual): opaque pixels cut out by a shape.
+    Shaped,
+}
+
+/// One overlay window.
+#[derive(Debug)]
+pub(crate) struct OsdWindow {
+    pub(crate) win: Window,
+    pub(crate) monitor: String,
+    /// The monitor's pixel rectangle (for the full-screen stacking rule).
+    pub(crate) monitor_px: Rect,
+    pixmap: Pixmap,
+    pos: (i32, i32),
+    size: (u32, u32),
+    frame: Rc<Frame>,
+    /// What the pixmap holds: (frame, opacity factor, mode).
+    shown: Option<(Rc<Frame>, u32, Mode)>,
+}
+
+fn rects(list: &[PxRect]) -> Vec<Rectangle> {
+    let c16 = |v: i32| v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+    let u16c = |v: u32| v.min(u32::from(u16::MAX)) as u16;
+    list.iter().map(|r| Rectangle { x: c16(r.x), y: c16(r.y), width: u16c(r.w), height: u16c(r.h) }).collect()
+}
+
+fn clamp16(v: u32) -> u16 {
+    v.clamp(1, u32::from(u16::MAX)) as u16
+}
+
+/// Everything about the connection a window needs.
+pub(crate) struct Ctx<'a> {
+    pub(crate) conn: &'a RustConnection,
+    pub(crate) atoms: &'a Atoms,
+    pub(crate) root: Window,
+    pub(crate) visual: &'a Visual,
+    pub(crate) namespace: &'a str,
+    pub(crate) input_shape: bool,
+}
+
+type Res<T> = Result<T, x11rb::errors::ReplyOrIdError>;
+
+impl Ctx<'_> {
+    /// Create, decorate and map a window showing `frame` at `pos`.
+    pub(crate) fn create(
+        &self,
+        monitor: (&str, Rect),
+        frame: Rc<Frame>,
+        pos: (i32, i32),
+        opacity: u32,
+        mode: Mode,
+    ) -> Res<OsdWindow> {
+        let (c, a) = (self.conn, self.atoms);
+        let size = (frame.width().max(1), frame.height().max(1));
+        let win = c.generate_id()?;
+        let aux = CreateWindowAux::new()
+            .background_pixel(0)
+            .border_pixel(0)
+            .colormap(self.visual.colormap)
+            .override_redirect(1);
+        c.create_window(
+            self.visual.depth,
+            win,
+            self.root,
+            pos.0 as i16,
+            pos.1 as i16,
+            clamp16(size.0),
+            clamp16(size.1),
+            0,
+            WindowClass::INPUT_OUTPUT,
+            self.visual.id,
+            &aux,
+        )?;
+        let class = format!("{}\0Horalux\0", self.namespace);
+        c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, class.as_bytes())?;
+        c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, b"Horalux clock")?;
+        c.change_property8(PropMode::REPLACE, win, a._NET_WM_NAME, a.UTF8_STRING, b"Horalux clock")?;
+        // Override-redirect windows are not managed; these hints describe the
+        // window to compositors, pagers and anything that inspects it.
+        let types = [a._KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY, a._NET_WM_WINDOW_TYPE_NOTIFICATION];
+        c.change_property32(PropMode::REPLACE, win, a._NET_WM_WINDOW_TYPE, AtomEnum::ATOM, &types)?;
+        let states = [
+            a._NET_WM_STATE_ABOVE,
+            a._NET_WM_STATE_STICKY,
+            a._NET_WM_STATE_SKIP_TASKBAR,
+            a._NET_WM_STATE_SKIP_PAGER,
+            a._KDE_NET_WM_STATE_SKIP_SWITCHER,
+        ];
+        c.change_property32(PropMode::REPLACE, win, a._NET_WM_STATE, AtomEnum::ATOM, &states)?;
+        c.change_property32(PropMode::REPLACE, win, a._NET_WM_DESKTOP, AtomEnum::CARDINAL, &[0xFFFF_FFFF])?;
+        c.change_property32(
+            PropMode::REPLACE,
+            win,
+            a._NET_WM_PID,
+            AtomEnum::CARDINAL,
+            &[std::process::id()],
+        )?;
+        // 2 = never unredirect us (we need compositing for alpha).
+        c.change_property32(PropMode::REPLACE, win, a._NET_WM_BYPASS_COMPOSITOR, AtomEnum::CARDINAL, &[2])?;
+        // picom / compton: no shadow.
+        c.change_property32(PropMode::REPLACE, win, a._COMPTON_SHADOW, AtomEnum::CARDINAL, &[0])?;
+        let mut hints = WmHints::new();
+        hints.input = Some(false);
+        hints.initial_state = Some(WmHintsState::Normal);
+        hints.set(c, win)?;
+        // Click-through: an input region with no rectangles. Always.
+        if self.input_shape {
+            c.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[])?;
+        }
+        let pixmap = c.generate_id()?;
+        c.create_pixmap(self.visual.depth, pixmap, win, clamp16(size.0), clamp16(size.1))?;
+        let mut w = OsdWindow {
+            win,
+            monitor: monitor.0.to_string(),
+            monitor_px: monitor.1,
+            pixmap,
+            pos,
+            size,
+            frame,
+            shown: None,
+        };
+        self.upload(&mut w, opacity, mode)?;
+        c.change_window_attributes(
+            win,
+            &x11rb::protocol::xproto::ChangeWindowAttributesAux::new().background_pixmap(pixmap),
+        )?;
+        c.map_window(win)?;
+        c.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE))?;
+        Ok(w)
+    }
+
+    /// Show `frame` at `pos`, resizing if needed. Uploads only what changed.
+    pub(crate) fn update(
+        &self,
+        w: &mut OsdWindow,
+        frame: Rc<Frame>,
+        pos: (i32, i32),
+        opacity: u32,
+        mode: Mode,
+    ) -> Res<()> {
+        let c = self.conn;
+        let size = (frame.width().max(1), frame.height().max(1));
+        w.frame = frame;
+        if size != w.size {
+            // New pixmap with the new picture first, then swap everything.
+            let pixmap = c.generate_id()?;
+            c.create_pixmap(self.visual.depth, pixmap, w.win, clamp16(size.0), clamp16(size.1))?;
+            let old = std::mem::replace(&mut w.pixmap, pixmap);
+            w.size = size;
+            w.shown = None;
+            self.write_pixels(w, opacity, mode)?;
+            c.change_window_attributes(
+                w.win,
+                &x11rb::protocol::xproto::ChangeWindowAttributesAux::new().background_pixmap(pixmap),
+            )?;
+            let aux = ConfigureWindowAux::new()
+                .x(pos.0)
+                .y(pos.1)
+                .width(u32::from(clamp16(size.0)))
+                .height(u32::from(clamp16(size.1)));
+            c.configure_window(w.win, &aux)?;
+            w.pos = pos;
+            c.clear_area(false, w.win, 0, 0, 0, 0)?;
+            c.free_pixmap(old)?;
+            return Ok(());
+        }
+        if pos != w.pos {
+            c.configure_window(w.win, &ConfigureWindowAux::new().x(pos.0).y(pos.1))?;
+            w.pos = pos;
+        }
+        self.upload(w, opacity, mode)
+    }
+
+    /// Put the window's frame into its pixmap (if changed) and repaint.
+    pub(crate) fn upload(&self, w: &mut OsdWindow, opacity: u32, mode: Mode) -> Res<()> {
+        let same = w.shown.as_ref().is_some_and(|(f, k, m)| {
+            *k == opacity && *m == mode && (Rc::ptr_eq(f, &w.frame) || **f == *w.frame)
+        });
+        if same {
+            return Ok(());
+        }
+        self.write_pixels(w, opacity, mode)?;
+        self.conn.clear_area(false, w.win, 0, 0, 0, 0)?;
+        Ok(())
+    }
+
+    /// Pixels, bounding shape and blur hint for the current frame.
+    fn write_pixels(&self, w: &mut OsdWindow, k: u32, mode: Mode) -> Res<()> {
+        let (c, a) = (self.conn, self.atoms);
+        let (fw, fh) = (w.frame.width(), w.frame.height());
+        let opacity = k as f32 / 256.0;
+        let bytes = match mode {
+            Mode::Alpha => {
+                let mut bytes = vec![0u8; fw as usize * fh as usize * 4];
+                blit(&w.frame, opacity, (0, 0), fw, fh, &mut bytes);
+                // Back to the default (rectangular) bounding shape.
+                c.shape_mask(shape::SO::SET, shape::SK::BOUNDING, w.win, 0, 0, x11rb::NONE)?;
+                match w.frame.blur_behind() {
+                    Some(b) => {
+                        let v: Vec<u32> = blur_rects(b, 1.0)
+                            .into_iter()
+                            .flat_map(|r| [r.x.max(0) as u32, r.y.max(0) as u32, r.w, r.h])
+                            .collect();
+                        c.change_property32(
+                            PropMode::REPLACE,
+                            w.win,
+                            a._KDE_NET_WM_BLUR_BEHIND_REGION,
+                            AtomEnum::CARDINAL,
+                            &v,
+                        )?;
+                    }
+                    None => {
+                        c.delete_property(w.win, a._KDE_NET_WM_BLUR_BEHIND_REGION)?;
+                    }
+                }
+                bytes
+            }
+            Mode::Shaped => {
+                let (bytes, list) = shaped(&w.frame, opacity);
+                c.shape_rectangles(
+                    shape::SO::SET,
+                    shape::SK::BOUNDING,
+                    ClipOrdering::YX_BANDED,
+                    w.win,
+                    0,
+                    0,
+                    &rects(&list),
+                )?;
+                c.delete_property(w.win, a._KDE_NET_WM_BLUR_BEHIND_REGION)?;
+                bytes
+            }
+        };
+        self.put_image(w.pixmap, fw, fh, &bytes)?;
+        w.shown = Some((Rc::clone(&w.frame), k, mode));
+        Ok(())
+    }
+
+    /// `PutImage` in bands that fit the server's maximum request size.
+    fn put_image(&self, pixmap: Pixmap, w: u32, h: u32, bytes: &[u8]) -> Res<()> {
+        let c = self.conn;
+        let gc = c.generate_id()?;
+        c.create_gc(gc, pixmap, &Default::default())?;
+        let stride = w as usize * 4;
+        let max = c.maximum_request_bytes().saturating_sub(64).max(stride);
+        let rows = (max / stride).max(1);
+        for (i, band) in bytes.chunks(rows * stride).enumerate() {
+            let y = (i * rows) as i16;
+            let n = (band.len() / stride) as u16;
+            c.put_image(ImageFormat::Z_PIXMAP, pixmap, gc, clamp16(w), n, 0, y, 0, self.visual.depth, band)?;
+        }
+        c.free_gc(gc)?;
+        let _ = h;
+        Ok(())
+    }
+
+    /// Destroy the window and free its pixmap.
+    pub(crate) fn destroy(&self, w: OsdWindow) {
+        let _ = self.conn.destroy_window(w.win);
+        let _ = self.conn.free_pixmap(w.pixmap);
+    }
+}

@@ -1,0 +1,79 @@
+//! Small X11 helper for the verification scripts.
+//!
+//! ```text
+//! x11_probe root-bg 204060     # paint the root and set _XROOTPMAP_ID (compositors read it)
+//! x11_probe shape 0x400001     # print "input=N bounding=N" (rectangle counts)
+//! x11_probe stack              # root children, top first: "0x... or=yes|no viewable=yes|no NAME"
+//! x11_probe overlay            # the id of the Horalux overlay window(s)
+//! ```
+
+use x11rb::connection::Connection;
+use x11rb::protocol::shape::{ConnectionExt as _, SK};
+use x11rb::protocol::xproto::{
+    AtomEnum, ChangeWindowAttributesAux, CloseDown, ConnectionExt as _, CreateGCAux, MapState, PropMode,
+    Rectangle, Window,
+};
+use x11rb::wrapper::ConnectionExt as _;
+
+fn name(conn: &impl Connection, w: Window) -> String {
+    conn.get_property(false, w, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 64)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| String::from_utf8_lossy(&r.value).into_owned())
+        .unwrap_or_default()
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (conn, screen) = x11rb::connect(None)?;
+    let s = &conn.setup().roots[screen];
+    let root = s.root;
+    let parse = |v: &str| u32::from_str_radix(v.trim_start_matches("0x"), 16);
+    match args.first().map(String::as_str) {
+        Some("root-bg") => {
+            let color = parse(args.get(1).map_or("204060", String::as_str))?;
+            let pm = conn.generate_id()?;
+            conn.create_pixmap(s.root_depth, pm, root, s.width_in_pixels, s.height_in_pixels)?;
+            let gc = conn.generate_id()?;
+            conn.create_gc(gc, pm, &CreateGCAux::new().foreground(color))?;
+            let r = Rectangle { x: 0, y: 0, width: s.width_in_pixels, height: s.height_in_pixels };
+            conn.poly_fill_rectangle(pm, gc, &[r])?;
+            for prop in [&b"_XROOTPMAP_ID"[..], b"ESETROOT_PMAP_ID"] {
+                let atom = conn.intern_atom(false, prop)?.reply()?.atom;
+                conn.change_property32(PropMode::REPLACE, root, atom, AtomEnum::PIXMAP, &[pm])?;
+            }
+            conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().background_pixmap(pm))?;
+            conn.clear_area(false, root, 0, 0, 0, 0)?;
+            conn.set_close_down_mode(CloseDown::RETAIN_PERMANENT)?;
+            conn.sync()?;
+        }
+        Some("shape") => {
+            let w = parse(args.get(1).ok_or("shape WINDOW")?)?;
+            let input = conn.shape_get_rectangles(w, SK::INPUT)?.reply()?.rectangles.len();
+            let bounding = conn.shape_get_rectangles(w, SK::BOUNDING)?.reply()?.rectangles.len();
+            println!("input={input} bounding={bounding}");
+        }
+        Some("stack") => {
+            let tree = conn.query_tree(root)?.reply()?;
+            for &w in tree.children.iter().rev() {
+                let a = conn.get_window_attributes(w)?.reply()?;
+                let yn = |b: bool| if b { "yes" } else { "no" };
+                println!(
+                    "{w:#x} or={} viewable={} {}",
+                    yn(a.override_redirect),
+                    yn(a.map_state == MapState::VIEWABLE),
+                    name(&conn, w)
+                );
+            }
+        }
+        Some("overlay") => {
+            for &w in &conn.query_tree(root)?.reply()?.children {
+                if name(&conn, w) == "Horalux clock" {
+                    println!("{w:#x}");
+                }
+            }
+        }
+        _ => return Err("usage: x11_probe root-bg HEX | shape WINDOW | stack | overlay".into()),
+    }
+    Ok(())
+}
