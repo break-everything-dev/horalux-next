@@ -83,6 +83,23 @@ const CONFIGS: &[Cfg] = &[
         },
     },
     Cfg {
+        name: "a-mini",
+        edit: |c| {
+            c.clock.face = Face::Analog;
+            c.clock.seconds = true;
+            c.clock.analog.numerals = Numerals::None;
+            c.clock.analog.ticks = Ticks::Hours;
+            c.clock.analog.size = 96;
+        },
+    },
+    Cfg {
+        name: "a-clean",
+        edit: |c| {
+            c.clock.face = Face::Analog;
+            c.clock.seconds = true;
+        },
+    },
+    Cfg {
         name: "a-roman",
         edit: |c| {
             c.clock.face = Face::Analog;
