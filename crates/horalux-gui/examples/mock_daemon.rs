@@ -29,7 +29,10 @@ use horalux_core::output::OutputInfo;
 use horalux_core::style::StyleRegistry;
 
 struct Mock {
+    /// What is on screen (may be a transient preview).
     config: Config,
+    /// What is saved; `set` and `reset` apply on top of it, as in the daemon.
+    saved: Config,
     file: Option<PathBuf>,
     outputs: Vec<OutputInfo>,
     registry: StyleRegistry,
@@ -91,6 +94,7 @@ impl Mock {
         let was_visible = self.visible();
         self.config = config;
         if save {
+            self.saved = self.config.clone();
             self.save();
         }
         let event = Event::ConfigChanged { config: Box::new(self.config.clone()) };
@@ -104,7 +108,7 @@ impl Mock {
 
     fn save(&self) {
         if let Some(file) = &self.file
-            && let Err(e) = horalux_core::config::persist::save(file, &self.config)
+            && let Err(e) = horalux_core::config::persist::save(file, &self.saved)
         {
             eprintln!("mock: cannot save {}: {e}", file.display());
         }
@@ -129,27 +133,31 @@ impl Mock {
                 Response::Config { config: Box::new(self.config.clone()), warnings: vec![] }
             }
             Request::SetConfig { config, transient } => self.set_config((**config).clone(), !transient),
+            // Like the daemon: a saved change applies on top of the saved
+            // settings and discards a transient preview.
             Request::Set { key, value } => {
-                let mut next = self.config.clone();
+                let mut next = self.saved.clone();
                 match next.set_key_str(key, value) {
                     Ok(_) => self.set_config(next, true),
                     Err(e) => Response::Error { kind: ErrorKind::InvalidValue, message: e.to_string() },
                 }
             }
             Request::Reset { key } => {
-                let mut next = self.config.clone();
+                let mut next = self.saved.clone();
                 match next.reset_key(key.as_deref()) {
                     Ok(()) => self.set_config(next, true),
                     Err(e) => Response::Error { kind: ErrorKind::BadRequest, message: e.to_string() },
                 }
             }
             Request::Save => {
+                self.saved = self.config.clone();
                 self.save();
                 Response::Ok
             }
             Request::Reload => {
                 let config =
                     self.file.as_ref().and_then(|f| Config::load(f).ok()).map(|(c, _)| c).unwrap_or_default();
+                self.saved = config.clone();
                 self.set_config(config, false)
             }
             Request::Show | Request::Hide | Request::Toggle => {
@@ -209,6 +217,7 @@ fn main() -> std::io::Result<()> {
     }
     let (registry, _) = StyleRegistry::load(&horalux_core::paths::user_styles_dir());
     let mock = Mock {
+        saved: config.clone(),
         config,
         file,
         outputs,

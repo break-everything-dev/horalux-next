@@ -52,6 +52,43 @@ pub fn combo_button(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32) -> Res
     response
 }
 
+/// A drop-down attached to `button`: right-aligned with it, below it or
+/// above it, whichever side has more room, with a gap of 4 pt. Returns the
+/// popup and the height its list may take on that side (at most `wanted`);
+/// `chrome` is the height of everything in the popup besides the list. The
+/// side depends only on where the button is, so the popup never jumps while
+/// its list is filtered.
+pub fn dropdown(
+    button: &Response,
+    id: Id,
+    width: f32,
+    chrome: f32,
+    wanted: f32,
+) -> (egui::Popup<'static>, f32) {
+    let screen = button.ctx.content_rect();
+    let below = screen.bottom() - button.rect.bottom() - 12.0;
+    let above = button.rect.top() - screen.top() - 12.0;
+    let under = below >= wanted + chrome || below >= above;
+    let room = if under { below } else { above };
+    let list = (room - chrome).clamp(90.0, wanted);
+    let align = if under { egui::RectAlign::BOTTOM_END } else { egui::RectAlign::TOP_END };
+    let popup = egui::Popup::from_toggle_button_response(button)
+        .id(id)
+        .align(align)
+        .align_alternatives(&[])
+        .gap(4.0)
+        .width(width)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    (popup, list)
+}
+
+/// Run popup content so that scroll requests from inside it (a text field
+/// keeping its cursor in view) stay inside the popup instead of scrolling
+/// the page underneath.
+pub fn contained<R>(ui: &mut Ui, id: &str, content: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::ScrollArea::neither().id_salt(("contained", id)).show(ui, content).inner
+}
+
 /// A drop-down with a search field. `items` is called with the query while
 /// the list is open. Returns the chosen value.
 #[allow(clippy::too_many_arguments)]
@@ -69,12 +106,9 @@ pub fn search_picker(
     let mut chosen = None;
     let popup_id = Id::unique(("picker", id));
     let opened_now = button.clicked() && !egui::Popup::is_id_open(ui.ctx(), popup_id);
-    egui::Popup::from_toggle_button_response(&button)
-        .id(popup_id)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .width(width.max(320.0))
-        .frame(popup_frame(tokens))
-        .show(|ui| {
+    let (popup, list_h) = dropdown(&button, popup_id, width.max(320.0), 64.0, 300.0);
+    popup.frame(popup_frame(tokens)).show(|ui| {
+        contained(ui, id, |ui| {
             let search = widgets::search_field(ui, tokens, query, "Search", width.max(320.0) - 80.0);
             // Keep the keyboard in the search field until something else takes it.
             if opened_now || ui.memory(|m| m.focused().is_none()) {
@@ -89,21 +123,25 @@ pub fn search_picker(
             if list.is_empty() {
                 widgets::caption(ui, tokens, "Nothing matches.");
             }
-            let height = (list.len() as f32 * 30.0).min(300.0);
-            // A popup lays out small on its first frame; without a minimum the
-            // list would fall back to egui's 64 pt.
-            egui::ScrollArea::vertical().max_height(300.0).min_scrolled_height(height).show(ui, |ui| {
-                for item in &list {
-                    let selected = item.value == selected_value;
-                    if pick_row(ui, tokens, item, selected, opened_now && selected).clicked() {
-                        chosen = Some(item.value.clone());
+            // A constant height: the popup keeps its size and place while the
+            // list is filtered.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(list_h)
+                .min_scrolled_height(list_h)
+                .show(ui, |ui| {
+                    for item in &list {
+                        let selected = item.value == selected_value;
+                        if pick_row(ui, tokens, item, selected, opened_now && selected).clicked() {
+                            chosen = Some(item.value.clone());
+                        }
                     }
-                }
-            });
+                });
             if chosen.is_some() {
                 ui.close();
             }
         });
+    });
     chosen
 }
 

@@ -153,7 +153,7 @@ impl HoraluxApp {
                     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
-                if fit < 0.995 {
+                if fit < 0.995 && rect.height() >= 140.0 {
                     let text = format!("Scaled to fit: {:.0} %", fit * 100.0);
                     caption_pill(
                         &painter,

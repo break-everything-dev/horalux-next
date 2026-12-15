@@ -2,10 +2,7 @@
 //! and format, then quick tweaks (font, colour, size, opacity) and, behind
 //! an expander, the `[appearance.override]` TOML.
 
-use eframe::egui::{
-    self, Align2, Color32, Id, Key, PopupCloseBehavior, Rect, RichText, Role, Sense, Ui, WidgetInfo, pos2,
-    vec2,
-};
+use eframe::egui::{self, Align2, Color32, Id, Key, Rect, RichText, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use horalux_core::config::{Appearance, Config, limits};
 use horalux_core::style::{Style, StyleInfo, merge_tables};
 
@@ -316,12 +313,9 @@ impl HoraluxApp {
         let mut chosen: Option<String> = None;
         let query = &mut self.ui.style.font_query;
         let renders = &mut self.renders;
-        egui::Popup::from_toggle_button_response(&button)
-            .id(popup_id)
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .width(460.0)
-            .frame(pickers::popup_frame(tokens))
-            .show(|ui| {
+        let (popup, list_h) = pickers::dropdown(&button, popup_id, 460.0, 64.0, 360.0);
+        popup.frame(pickers::popup_frame(tokens)).show(|ui| {
+            pickers::contained(ui, "font-picker", |ui| {
                 let search = widgets::search_field(ui, tokens, query, "Search fonts", 380.0);
                 // Keep the keyboard in the search field until something else takes it.
                 if opened_now || ui.memory(|m| m.focused().is_none()) {
@@ -335,16 +329,17 @@ impl HoraluxApp {
                     });
                     return;
                 };
-                let mut list: Vec<(String, String)> = Vec::new();
                 let typed = query.trim().to_owned();
+                let mut list: Vec<(String, String)> = all
+                    .iter()
+                    .filter(|f| pickers::matches(query, &format!("{} {}", f.family, f.label)))
+                    .map(|f| (f.family.clone(), f.label.clone()))
+                    .collect();
+                // A name typed by hand (a family fontconfig resolves, or a
+                // pattern) comes last, and only when no family has exactly that name.
                 if !typed.is_empty() && !all.iter().any(|f| f.family.eq_ignore_ascii_case(&typed)) {
-                    list.push((typed.clone(), format!("Use “{typed}”")));
+                    list.push((typed.clone(), format!("Use “{typed}” as typed")));
                 }
-                list.extend(
-                    all.iter()
-                        .filter(|f| pickers::matches(query, &format!("{} {}", f.family, f.label)))
-                        .map(|f| (f.family.clone(), f.label.clone())),
-                );
                 if search.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     chosen = list.first().map(|(f, _)| f.clone());
                 }
@@ -357,12 +352,13 @@ impl HoraluxApp {
                 }
                 let row_h = 46.0;
                 let rows = list.len() + 1;
+                // A constant height: the popup keeps its size and place while
+                // the list is filtered.
                 egui::ScrollArea::vertical()
-                    .max_height(360.0)
-                    // A popup lays out small on its first frame; without this the
-                    // list would fall back to egui's 64 pt minimum.
-                    .min_scrolled_height((rows as f32 * row_h).min(360.0))
-                    .show_rows(ui, row_h, list.len() + 1, |ui, range| {
+                    .auto_shrink([false, false])
+                    .max_height(list_h)
+                    .min_scrolled_height(list_h)
+                    .show_rows(ui, row_h, rows, |ui, range| {
                         for i in range {
                             let (family, label) = if i == 0 {
                                 (String::new(), format!("{style_font} (the style's font)"))
@@ -432,6 +428,7 @@ impl HoraluxApp {
                     ui.close();
                 }
             });
+        });
         if let Some(f) = chosen {
             config.appearance.font = f;
             self.ui.style.font_query.clear();

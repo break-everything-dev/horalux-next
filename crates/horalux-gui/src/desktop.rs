@@ -1,5 +1,8 @@
-//! Desktop integration: light/dark preference, KDE accent colour, opening
+//! Desktop integration: light/dark preference, accent colour, opening
 //! files. Adapted from Sonolux (MIT, same owner).
+//!
+//! The accent colour comes from `horalux_core::desktop`, shared with the
+//! renderer's `"accent"` colours.
 //!
 //! winit does not report the system theme on most Linux desktops, so the
 //! preference is read from the XDG desktop portal (`color-scheme`, served by
@@ -17,7 +20,7 @@ use eframe::egui::{Color32, Theme};
 pub struct DesktopLook {
     /// Light or dark, if the desktop says.
     pub theme: Option<Theme>,
-    /// The accent colour, on KDE Plasma.
+    /// The accent colour (KDE Plasma, GNOME 47+).
     pub accent: Option<Color32>,
 }
 
@@ -28,7 +31,8 @@ pub fn detect() -> DesktopLook {
     let theme = portal_color_scheme()
         .or_else(|| kdeglobals.as_deref().and_then(kde_theme))
         .or_else(gsettings_color_scheme);
-    let accent = kdeglobals.as_deref().and_then(kde_accent);
+    // The same accent the clock's "accent" colours use (KDE, then GNOME 47+).
+    let accent = horalux_core::desktop::accent_color().map(|c| Color32::from_rgb(c.r, c.g, c.b));
     DesktopLook { theme, accent }
 }
 
@@ -140,14 +144,6 @@ fn kde_theme(text: &str) -> Option<Theme> {
     Some(if crate::theme::luminance(bg) < 0.2 { Theme::Dark } else { Theme::Light })
 }
 
-/// KDE: the user's accent (`[General] AccentColor`, Plasma 5.25+), else the
-/// colour scheme's selection colour.
-fn kde_accent(text: &str) -> Option<Color32> {
-    ini_value(text, "[General]", "AccentColor")
-        .and_then(kde_rgb)
-        .or_else(|| ini_value(text, "[Colors:Selection]", "BackgroundNormal").and_then(kde_rgb))
-}
-
 /// Open a file or folder with the desktop's default application. A missing
 /// file opens its folder instead.
 pub fn open_path(path: &Path) -> Result<(), String> {
@@ -179,11 +175,8 @@ mod tests {
         let dark = "[General]\nColorScheme=BreezeDark\nAccentColor=233,100,61\n\
                     [Colors:Window]\nBackgroundNormal=32,35,38\n[Colors:Selection]\nBackgroundNormal=61,174,233\n";
         assert_eq!(kde_theme(dark), Some(Theme::Dark));
-        assert_eq!(kde_accent(dark), Some(Color32::from_rgb(233, 100, 61)));
         let light = "[Colors:Window]\nBackgroundNormal=239,240,241\n[Colors:Selection]\nBackgroundNormal=61,174,233,255\n";
         assert_eq!(kde_theme(light), Some(Theme::Light));
-        assert_eq!(kde_accent(light), Some(Color32::from_rgb(61, 174, 233)));
         assert_eq!(kde_theme("[General]\n"), None);
-        assert_eq!(kde_accent("[General]\nAccentColor=nope\n"), None);
     }
 }

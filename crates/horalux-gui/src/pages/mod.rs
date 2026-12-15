@@ -20,6 +20,9 @@ use crate::app::HoraluxApp;
 use crate::paint::{self, Icon};
 use crate::theme::{Tokens, space};
 
+/// Room the settings under the preview keep at least, in points.
+const MIN_SETTINGS: f32 = 360.0;
+
 /// Height of the fades where content scrolls out of view.
 const FADE: f32 = 28.0;
 
@@ -119,24 +122,32 @@ impl HoraluxApp {
                 Face::Analog | Face::Binary => 0.47,
                 Face::Digital | Face::Word => 0.38,
             };
-            let target = (ui.available_height() * share).clamp(190.0, 400.0);
+            // Short windows (a 1024×640 laptop): the settings keep at least
+            // MIN_SETTINGS of room and the stage shrinks, down to a strip.
+            let avail = ui.available_height();
+            let target = (avail * share).min(avail - MIN_SETTINGS).clamp(100.0, 400.0);
             let h = ui.ctx().animate_value_with_time(egui::Id::unique("stage-height"), target, 0.2);
             self.stage(ui, tokens, h);
             ui.add_space(space::M);
         }
-        let output = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            // Leave room for the floating scroll bar on the right.
-            let w = (ui.available_width() - 14.0).min(MAX_CONTENT);
-            ui.set_max_width(w);
-            match self.page {
-                Page::Clock => self.page_clock(ui, tokens),
-                Page::Style => self.page_style(ui, tokens),
-                Page::Position => self.page_position(ui, tokens),
-                Page::Behaviour => self.page_behaviour(ui, tokens),
-                Page::System => self.page_system(ui, tokens),
-            }
-            ui.add_space(space::L);
-        });
+        // One scroll position per page: switching pages never lands in the
+        // middle of another page's content.
+        let output = egui::ScrollArea::vertical()
+            .id_salt(("page-scroll", self.page.id()))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // Leave room for the floating scroll bar on the right.
+                let w = (ui.available_width() - 14.0).min(MAX_CONTENT);
+                ui.set_max_width(w);
+                match self.page {
+                    Page::Clock => self.page_clock(ui, tokens),
+                    Page::Style => self.page_style(ui, tokens),
+                    Page::Position => self.page_position(ui, tokens),
+                    Page::Behaviour => self.page_behaviour(ui, tokens),
+                    Page::System => self.page_system(ui, tokens),
+                }
+                ui.add_space(space::L);
+            });
         // Content scrolling under the stage or the action bar fades out
         // instead of being cut off.
         let view = output.inner_rect;

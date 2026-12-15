@@ -215,3 +215,22 @@ fn defaults_load_into_the_draft_only() {
     assert!(s.is_dirty());
     assert_eq!(s.saved(), &scaled(3.0));
 }
+
+#[test]
+fn a_saved_change_from_the_cli_discards_the_preview_like_the_daemon() {
+    // The daemon (since 7313a5d): `set` applies on top of the *saved*
+    // settings, shows exactly that, and announces it.
+    let saved = Config::default();
+    let (mut s, t0) = online(saved.clone());
+    s.edit(scaled(1.5), t0);
+    s.poll(t0 + LIVE_DEBOUNCE); // the preview is on screen
+    s.edit(scaled(1.75), t0 + LIVE_DEBOUNCE); // another edit, not sent yet
+    let mut from_cli = saved;
+    from_cli.clock.face = Face::Analog;
+    assert_eq!(s.config_event(from_cli.clone()), Incoming::Replaced);
+    assert_eq!(s.draft(), &from_cli, "the window shows what the daemon shows");
+    assert_eq!(s.saved(), &from_cli, "and knows it is saved");
+    assert!(!s.is_dirty());
+    assert!(!s.live_differs());
+    assert_eq!(s.poll(t0 + LIVE_DEBOUNCE * 3), None, "the unsent edit must not undo the CLI change");
+}
