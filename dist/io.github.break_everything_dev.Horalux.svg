@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Horalux application icon. MIT licence, part of Horalux. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3566"/>
+      <stop offset="1" stop-color="#10152c"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0.15" y1="0.1" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="#7df9ff"/>
+      <stop offset="1" stop-color="#b18cff"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.55" stop-color="#7df9ff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#7df9ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <!-- tile -->
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="111" height="111" rx="25.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
+  <!-- the floating, see-through dial -->
+  <circle cx="64" cy="64" r="50" fill="url(#glow)"/>
+  <circle cx="64" cy="64" r="36" fill="url(#glass)" stroke="url(#ring)" stroke-width="6"/>
+  <g stroke="#ffffff" stroke-opacity="0.9" stroke-width="4" stroke-linecap="round">
+    <line x1="64" y1="35" x2="64" y2="41"/>
+    <line x1="93" y1="64" x2="87" y2="64"/>
+    <line x1="64" y1="93" x2="64" y2="87"/>
+    <line x1="35" y1="64" x2="41" y2="64"/>
+  </g>
+  <!-- hands at ten past ten -->
+  <g stroke="#ffffff" stroke-linecap="round">
+    <line x1="64" y1="64" x2="49.3" y2="55.5" stroke-width="6"/>
+    <line x1="64" y1="64" x2="84.8" y2="52" stroke-width="4"/>
+  </g>
+  <circle cx="64" cy="64" r="5" fill="#7df9ff"/>
+  <circle cx="64" cy="64" r="2" fill="#10152c"/>
+  <!-- a glint on the glass -->
+  <path d="M 40.5 46 A 30 30 0 0 1 58 34.6" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+</svg>

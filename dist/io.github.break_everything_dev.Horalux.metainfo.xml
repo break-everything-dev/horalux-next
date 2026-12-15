@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.break_everything_dev.Horalux</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Horalux</name>
+  <summary>A modern on-screen clock that never gets in the way</summary>
+  <description>
+    <p>
+      Horalux shows the time as a transparent overlay in a corner of your
+      screen, above every window, on Wayland and X11. It is always
+      click-through: every click goes to whatever is underneath. It can stay on
+      screen, or flash the time at regular intervals and fade away again.
+    </p>
+    <ul>
+      <li>Digital, analog, binary and word clocks, with dates and custom formats</li>
+      <li>More than twenty styles, any installed font, crisp on HiDPI screens</li>
+      <li>Any corner or edge of any monitor, or every monitor at once</li>
+      <li>Interval mode: show the time every few minutes, aligned to the clock</li>
+      <li>A settings window, and a command line for scripts and keyboard shortcuts</li>
+      <li>Costs nearly nothing: one tiny background process that sleeps between ticks</li>
+    </ul>
+    <p>
+      KDE Plasma is supported first; GNOME, sway, Hyprland and other Wayland
+      compositors, and X11 desktops such as Xfce, Openbox and i3 work too.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.break_everything_dev.Horalux.desktop</launchable>
+  <url type="homepage">https://github.com/break-everything-dev/horalux</url>
+  <url type="bugtracker">https://github.com/break-everything-dev/horalux/issues</url>
+  <url type="vcs-browser">https://github.com/break-everything-dev/horalux</url>
+  <developer id="io.github.break_everything_dev">
+    <name>Horalux contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>horalux</binary>
+    <binary>horalux-gui</binary>
+  </provides>
+  <keywords>
+    <keyword>clock</keyword>
+    <keyword>time</keyword>
+    <keyword>OSD</keyword>
+    <keyword>overlay</keyword>
+  </keywords>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-15">
+      <description>
+        <p>The first release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

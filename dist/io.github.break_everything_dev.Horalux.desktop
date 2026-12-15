@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Horalux
+GenericName=On-Screen Clock
+Comment=Choose how the on-screen clock looks, where it sits and when it shows
+Exec=horalux-gui
+Icon=io.github.break_everything_dev.Horalux
+Terminal=false
+Categories=Utility;Clock;
+Keywords=clock;time;osd;overlay;on-screen;desktop;widget;
+StartupNotify=true
+StartupWMClass=io.github.break_everything_dev.Horalux
+Actions=flash;toggle;
+
+[Desktop Action flash]
+Name=Flash the Clock
+Exec=horalux flash
+
+[Desktop Action toggle]
+Name=Show or Hide the Clock
+Exec=horalux toggle

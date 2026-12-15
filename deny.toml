@@ -1,0 +1,51 @@
+# cargo-deny configuration (`cargo deny check`), run in CI.
+# Horalux is MIT-licensed; dependencies must use a permissive licence.
+
+[graph]
+# Horalux only runs on Linux: crates for other platforms do not matter.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+]
+all-features = false
+
+[licenses]
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+exceptions = [
+    # `directories` -> `dirs-sys` -> `option-ext`: MPL-2.0 (file-level copyleft;
+    # used unmodified, so it imposes nothing on Horalux's own code).
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    # egui's built-in UI fonts in the settings window (font data, credited in
+    # THIRD_PARTY.md).
+    { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[advisories]
+version = 2
+yanked = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
