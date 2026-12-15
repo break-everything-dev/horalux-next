@@ -175,10 +175,10 @@ if xwininfo -name logger-b 2>/dev/null | grep -q "Width: $SW"; then
     "$EX/x11_probe" stack >"$OUT/stack-under.txt"
     check "over_fullscreen = false: hidden under the full-screen window" near "$(pixel "$OUT/fs-under.png" 640 360)" 996633 2
     check "  ... by staying unmapped while covered" bash -c "grep 'Horalux clock' '$OUT/stack-under.txt' | grep -q 'viewable=no'"
-    check "  ... and mapped again by an event when it left full-screen" grep -q 'restack .*Show' "$OUT/under.err"
     wmctrl -r logger-b -b remove,fullscreen; sleep 1.5
     shot fs-left
     check "over_fullscreen = false: back on top when it leaves full-screen" near "$(pixel "$OUT/fs-left.png" 640 360)" e01010 2
+    check "  ... and mapped again by an event when it left full-screen" grep -q 'restack .*Show' "$OUT/under.err"
 else
     skip "over_fullscreen (the WM did not make the window full-screen)"
 fi
