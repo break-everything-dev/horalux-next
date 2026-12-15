@@ -41,6 +41,16 @@ pub struct Style {
     pub binary: BinaryStyle,
     /// Colours for the word face.
     pub word: WordStyle,
+    /// Strength (0 to 1) of the style's outline, shadows and glow on *unlit*
+    /// elements: unlit binary dots, unlit letters of the word grid, ghost
+    /// segments and dots. 0 (the default) draws them flat.
+    pub dim_effects: f32,
+    /// Split-flap cards behind the characters of the main line (digital face).
+    pub tiles: Option<Tiles>,
+    /// Whether any colour of the style was `"accent"` (set when the style is
+    /// resolved; not read from the file).
+    #[serde(skip)]
+    pub uses_accent: bool,
 }
 
 impl Style {
@@ -162,12 +172,71 @@ pub struct SecondaryText {
     pub transform: Option<TextTransform>,
     /// Opacity multiplier for secondary lines.
     pub opacity: f32,
+    /// Font family of secondary lines; the main font's when absent.
+    pub family: Option<String>,
+    /// Italic secondary lines; the main font's setting when absent.
+    pub italic: Option<bool>,
 }
 
 impl Default for SecondaryText {
     fn default() -> Self {
-        Self { scale: 0.42, fill: None, weight: None, letter_spacing: None, transform: None, opacity: 0.85 }
+        Self {
+            scale: 0.42,
+            fill: None,
+            weight: None,
+            letter_spacing: None,
+            transform: None,
+            opacity: 0.85,
+            family: None,
+            italic: None,
+        }
     }
+}
+
+/// Split-flap tiles: a card behind each group of letters and digits of the
+/// main line (or behind each character), for flip-clock styles.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tiles {
+    /// Card fill.
+    pub fill: Paint,
+    /// Corner radius in logical px.
+    pub radius: f32,
+    /// `[horizontal, vertical]` padding around the characters, logical px.
+    pub padding: [f32; 2],
+    /// Extra space between cards that touch, logical px.
+    pub gap: f32,
+    /// The horizontal split line across the middle of each card.
+    pub hinge: Option<Stroke>,
+    /// A border around each card.
+    pub border: Option<Stroke>,
+    /// What gets a card: each run of letters and digits, or each character.
+    pub split: TileSplit,
+}
+
+impl Default for Tiles {
+    fn default() -> Self {
+        Self {
+            fill: Paint::Solid(Color::rgba(28, 28, 30, 240)),
+            radius: 6.0,
+            padding: [6.0, 6.0],
+            gap: 4.0,
+            hinge: None,
+            border: None,
+            split: TileSplit::Group,
+        }
+    }
+}
+
+/// What gets a split-flap card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TileSplit {
+    /// Each run of letters and digits (`21`, `05`, `PM`); separators stay outside.
+    #[default]
+    Group,
+    /// Each letter or digit on its own card.
+    Char,
 }
 
 /// A stroke: outlines, borders, dial rims.

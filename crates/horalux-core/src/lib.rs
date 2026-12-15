@@ -17,6 +17,7 @@
 
 pub mod color;
 pub mod config;
+pub mod desktop;
 pub mod duration;
 pub mod format;
 pub mod frame;

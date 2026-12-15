@@ -46,6 +46,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub use self::schema::*;
+use crate::color::Color;
 use crate::config::{Appearance, DEFAULT_STYLE};
 
 /// Metadata about one style, for lists (CLI, GUI, IPC).
@@ -105,7 +106,10 @@ pub enum StyleError {
 fn parse_entry(id: &str, text: &str, source: StyleSource) -> Result<StyleEntry, StyleError> {
     let invalid = |message: String| StyleError::Invalid { id: id.to_owned(), message };
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| invalid(e.to_string()))?;
-    let style = Style::from_table(table.clone()).map_err(invalid)?;
+    // `"accent"` colours are checked with a stand-in; they resolve later.
+    let mut check = table.clone();
+    substitute_accent(&mut check, &mut || crate::desktop::DEFAULT_ACCENT);
+    let style = Style::from_table(check).map_err(invalid)?;
     let name = if style.name.is_empty() { id.to_owned() } else { style.name.clone() };
     let info = StyleInfo {
         id: id.to_owned(),
@@ -174,11 +178,22 @@ impl StyleRegistry {
     }
 
     /// The style the appearance settings ask for, with `[appearance.override]`,
-    /// `appearance.font` and `appearance.color` applied. An unknown id or an
-    /// invalid override falls back (to the default style, or to the style
-    /// without the override) with a warning. `scale` and `opacity` are applied
-    /// by the renderer, not here.
+    /// `appearance.font` and `appearance.color` applied, and `"accent"`
+    /// colours replaced by the desktop's accent ([`crate::desktop`]). An
+    /// unknown id or an invalid override falls back (to the default style, or
+    /// to the style without the override) with a warning. `scale` and
+    /// `opacity` are applied by the renderer, not here.
     pub fn resolve(&self, appearance: &Appearance) -> (Style, Vec<String>) {
+        self.resolve_with_accent(appearance, None)
+    }
+
+    /// Like [`StyleRegistry::resolve`] with a given accent colour (`None`:
+    /// ask the desktop, only if the style uses the accent).
+    pub fn resolve_with_accent(
+        &self,
+        appearance: &Appearance,
+        accent: Option<Color>,
+    ) -> (Style, Vec<String>) {
         let mut warnings = Vec::new();
         let entry = self.get(&appearance.style).or_else(|| {
             warnings.push(format!("unknown style {:?}; using {DEFAULT_STYLE:?}", appearance.style));
@@ -187,25 +202,65 @@ impl StyleRegistry {
         let Some(entry) = entry else {
             return (Style::default(), warnings);
         };
-        let mut style = if appearance.style_override.is_empty() {
-            Style::from_table(entry.table.clone()).unwrap_or_default()
+        let mut resolved_accent = accent;
+        let mut get_accent = || *resolved_accent.get_or_insert_with(crate::desktop::accent_or_default);
+        let mut base = entry.table.clone();
+        let base_accent = substitute_accent(&mut base, &mut get_accent);
+        let (mut style, uses_accent) = if appearance.style_override.is_empty() {
+            (Style::from_table(base).unwrap_or_default(), base_accent)
         } else {
             let mut merged = entry.table.clone();
             merge_tables(&mut merged, &appearance.style_override);
-            Style::from_table(merged).unwrap_or_else(|e| {
-                warnings.push(format!("appearance.override ignored: {e}"));
-                Style::from_table(entry.table.clone()).unwrap_or_default()
-            })
+            let merged_accent = substitute_accent(&mut merged, &mut get_accent);
+            match Style::from_table(merged) {
+                Ok(s) => (s, merged_accent),
+                Err(e) => {
+                    warnings.push(format!("appearance.override ignored: {e}"));
+                    (Style::from_table(base).unwrap_or_default(), base_accent)
+                }
+            }
         };
         style.id.clone_from(&entry.info.id);
+        style.uses_accent = uses_accent;
         if !appearance.font.trim().is_empty() {
             style.font.family = appearance.font.trim().to_owned();
+            // The override is for all text.
+            style.secondary.family = None;
         }
         if let Some(color) = appearance.color {
             style.text.fill = color.into();
         }
         (style, warnings)
     }
+}
+
+/// Keys whose strings are never colours.
+const NOT_COLOURS: [&str; 6] = ["name", "description", "tags", "credits", "family", "features"];
+
+/// Replace every `"accent"` / `"accent/NN"` colour in a style table with the
+/// accent (asked for only if needed). Returns whether there was one.
+pub fn substitute_accent(table: &mut toml::Table, accent: &mut dyn FnMut() -> Color) -> bool {
+    fn walk(v: &mut toml::Value, accent: &mut dyn FnMut() -> Color) -> bool {
+        match v {
+            toml::Value::String(s) => match crate::desktop::accent_ref(s) {
+                Some(alpha) => {
+                    *s = accent().with_alpha_factor(alpha).to_string();
+                    true
+                }
+                None => false,
+            },
+            toml::Value::Array(a) => a.iter_mut().fold(false, |f, v| walk(v, accent) | f),
+            toml::Value::Table(t) => substitute_accent(t, accent),
+            _ => false,
+        }
+    }
+    let mut found = false;
+    for (k, v) in table.iter_mut() {
+        if !NOT_COLOURS.contains(&k.as_str()) {
+            found |= walk(v, accent);
+        }
+    }
+    found
 }
 
 /// Merge `over` into `base` recursively: tables merge, everything else replaces.
@@ -250,6 +305,57 @@ mod tests {
         assert!((s.text.size - 77.0).abs() < f32::EPSILON);
         assert_eq!(s.font.family, "Fira Sans");
         assert_eq!(s.text.fill.primary(), crate::color::Color::rgb(1, 2, 3));
+    }
+
+    #[test]
+    fn accent_colours_resolve() {
+        let mut t: toml::Table = r##"
+            name = "accent"
+            [text]
+            fill = { linear = ["accent", "#000000"] }
+            [secondary]
+            fill = "accent/50"
+            [analog]
+            second_hand = "accent"
+        "##
+        .parse()
+        .unwrap();
+        let red = Color::rgb(255, 0, 0);
+        assert!(substitute_accent(&mut t, &mut || red));
+        let s = Style::from_table(t).unwrap();
+        assert_eq!(s.name, "accent", "metadata is never a colour");
+        assert_eq!(s.text.fill.primary(), red);
+        assert_eq!(s.secondary.fill.unwrap().primary(), Color::rgba(255, 0, 0, 128));
+        assert_eq!(s.analog.second_hand, Some(red));
+        let mut plain: toml::Table = "[text]\nfill = \"#ffffff\"".parse().unwrap();
+        assert!(!substitute_accent(&mut plain, &mut || unreachable!("asked for an accent")));
+    }
+
+    #[test]
+    fn styles_and_overrides_may_use_the_accent() {
+        let dir = std::env::temp_dir().join(format!("horalux-accent-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("acc.toml"),
+            "name = \"A\"\ndescription = \"x\"\ntags = [\"t\"]\n[text]\nfill = \"accent\"\n",
+        )
+        .unwrap();
+        let (reg, w) = StyleRegistry::load(&dir);
+        assert!(w.is_empty(), "{w:?}");
+        let green = Color::rgb(0, 200, 0);
+        let a = Appearance { style: "acc".into(), ..Appearance::default() };
+        let (s, w) = reg.resolve_with_accent(&a, Some(green));
+        assert!(w.is_empty() && s.uses_accent && s.text.fill.primary() == green);
+        let plain = Appearance::default();
+        assert!(!reg.resolve_with_accent(&plain, Some(green)).0.uses_accent);
+        let o = Appearance {
+            style_override: "analog.second_hand = \"accent/80\"".parse().unwrap(),
+            ..Appearance::default()
+        };
+        let (s, _) = reg.resolve_with_accent(&o, Some(green));
+        assert!(s.uses_accent);
+        assert_eq!(s.analog.second_hand, Some(Color::rgba(0, 200, 0, 204)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
