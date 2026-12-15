@@ -13,7 +13,8 @@
 //! `--tick`: alternate between two widths), `--fade` (fade in over 1 s with
 //! `set_opacity`), `--opacity O`, `--blur` (ask for blur behind the panel),
 //! `--hide-after N` (hide after N s, present again 2 s later), `--env` (print
-//! the environment and exit).
+//! the environment and exit), `--flip-after N` (after N s, flip
+//! `over_fullscreen` and present again, like a live settings change).
 //!
 //! The pattern, in logical px: a 3 px opaque green (`#00c000`) border, a 40 %
 //! white translucent fill, an opaque red (`#e01010`) 60x30 block in the
@@ -40,6 +41,7 @@ struct Args {
     opacity: f32,
     blur: bool,
     hide_after: Option<u64>,
+    flip_after: Option<u64>,
     insets: u32,
     env: bool,
 }
@@ -56,6 +58,7 @@ fn parse() -> Result<Args, String> {
         opacity: 1.0,
         blur: false,
         hide_after: None,
+        flip_after: None,
         insets: 0,
         env: false,
     };
@@ -85,6 +88,7 @@ fn parse() -> Result<Args, String> {
             "--opacity" => a.opacity = val()?.parse().map_err(|_| "bad opacity")?,
             "--blur" => a.blur = true,
             "--hide-after" => a.hide_after = Some(val()?.parse().map_err(|_| "bad seconds")?),
+            "--flip-after" => a.flip_after = Some(val()?.parse().map_err(|_| "bad seconds")?),
             "--insets" => a.insets = val()?.parse().map_err(|_| "bad insets")?,
             "--env" => a.env = true,
             other => return Err(format!("unknown option {other}")),
@@ -295,6 +299,15 @@ fn main() {
                     d.present();
                     TimeoutAction::Drop
                 }
+            });
+    }
+    if let Some(after) = demo.args.flip_after {
+        let _ =
+            handle.insert_source(Timer::from_duration(Duration::from_secs(after)), |_, _, d: &mut Demo| {
+                d.args.target.over_fullscreen = !d.args.target.over_fullscreen;
+                println!("EVENT flipped over_fullscreen={}", d.args.target.over_fullscreen);
+                d.present();
+                TimeoutAction::Drop
             });
     }
     if demo.args.seconds > 0 {

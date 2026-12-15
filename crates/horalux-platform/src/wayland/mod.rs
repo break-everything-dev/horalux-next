@@ -281,13 +281,7 @@ impl WlBackend {
                 .collect(),
         };
         let level = if target.over_fullscreen { Layer::Overlay } else { Layer::Top };
-        // Drop surfaces that are no longer wanted, or on the wrong layer when
-        // the compositor cannot move them (layer-shell < v2).
-        let can_set_layer = st.layer_shell.as_ref().is_some_and(|l| l_version(l) >= 2);
-        st.surfaces.retain(|s| {
-            wanted.iter().any(|w| w.as_ref().map(|(o, _)| o) == s.output.as_ref())
-                && (s.level == level || can_set_layer)
-        });
+        st.surfaces.retain(|s| wanted.iter().any(|w| w.as_ref().map(|(o, _)| o) == s.output.as_ref()));
         let mut frames: Vec<(Scale, Rc<Frame>)> = Vec::new();
         let mut get_frame = |scale: Scale| -> Rc<Frame> {
             if let Some((_, f)) = frames.iter().find(|(s, _)| *s == scale) {
@@ -316,12 +310,30 @@ impl WlBackend {
                 break;
             }
             match idx {
+                // Another layer: a new surface. `set_layer` (layer-shell v2)
+                // is not enough: KWin 5.27 does not restack a mapped surface
+                // for it. The old surface stays until the new one is drawn.
+                Some(i) if st.surfaces[i].level != level => {
+                    let old = st.surfaces.remove(i);
+                    let new = NewSurface {
+                        output: w,
+                        level,
+                        frame,
+                        render_scale: scale,
+                        anchor: target.anchor,
+                        offset: target.offset,
+                        area,
+                    };
+                    match st.create_surface(new) {
+                        Some(mut s) => {
+                            s.old = Some(Box::new(old));
+                            st.surfaces.push(s);
+                        }
+                        None => st.surfaces.push(old),
+                    }
+                }
                 Some(i) => {
                     let s = &mut st.surfaces[i];
-                    if s.level != level {
-                        s.layer.set_layer(level);
-                        s.level = level;
-                    }
                     s.frame = frame;
                     s.render_scale = scale;
                     s.reported_scale = scale;
@@ -378,18 +390,6 @@ impl WlBackend {
             })
             .collect()
     }
-}
-
-/// The bound `zwlr_layer_shell_v1` version (`set_layer` needs 2).
-fn l_version(l: &LayerShell) -> u32 {
-    use smithay_client_toolkit::globals::ProvidesBoundGlobal;
-    use wayland_client::Proxy as _;
-    use wayland_protocols_wlr_layer::ZwlrLayerShellV1;
-    <LayerShell as ProvidesBoundGlobal<ZwlrLayerShellV1, 1>>::bound_global(l).map_or(1, |p| p.version())
-}
-
-mod wayland_protocols_wlr_layer {
-    pub(super) use smithay_client_toolkit::reexports::protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 }
 
 /// Fill `info` from a short-lived Wayland connection; `false` if none.

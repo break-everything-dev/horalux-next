@@ -135,6 +135,19 @@ stop_demo
 demo fs-under --anchor center --offset 0,0 --size 400x200 --seconds 30 --over-fullscreen false || ko "overlay did not start"
 sleep 1; shot fs-under
 check "over_fullscreen = false (top layer): hidden under a full-screen window" near "$(pixel "$OUT/fs-under.png" 640 360)" 336699 2
+stop_demo
+# Live change (a settings change while shown): the layer must follow at once.
+demo fs-flip --anchor center --offset 0,0 --size 400x200 --seconds 30 --flip-after 3 || ko "overlay did not start"
+sleep 1.5; shot fs-flip-before
+wait_for "$OUT/fs-flip.log" "EVENT flipped" 5; sleep 1; shot fs-flip-after
+check "live over_fullscreen true -> false: hidden at once under the full-screen window" bash -c \
+    "near \$(pixel '$OUT/fs-flip-before.png' 640 360) e01010 2 && near \$(pixel '$OUT/fs-flip-after.png' 640 360) 336699 2"
+stop_demo
+demo fs-flip2 --anchor center --offset 0,0 --size 400x200 --seconds 30 --over-fullscreen false --flip-after 3 || ko "overlay did not start"
+sleep 1.5; shot fs-flip2-before
+wait_for "$OUT/fs-flip2.log" "EVENT flipped" 5; sleep 1; shot fs-flip2-after
+check "live over_fullscreen false -> true: back above the full-screen window at once" bash -c \
+    "near \$(pixel '$OUT/fs-flip2-before.png' 640 360) 336699 2 && near \$(pixel '$OUT/fs-flip2-after.png' 640 360) e01010 2"
 swaymsg -q '[app_id="click-logger"]' fullscreen disable; sleep 1; shot fs-left
 check "  ... and visible when it leaves full-screen" near "$(pixel "$OUT/fs-left.png" 640 360)" e01010 2
 stop_demo

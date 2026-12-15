@@ -45,7 +45,7 @@ stop_demo() { kill "$DEMO" 2>/dev/null; wait "$DEMO" 2>/dev/null; sleep 0.3; }
 
 # ------------------------------------------------------ 1. virtual KWin
 SOCK=wayland-hx-plat-kwinv
-dbus-run-session -- "$KWIN" --virtual --width $SW --height $SH --scale 1.5 --socket $SOCK >"$OUT/kwin-virtual.log" 2>&1 &
+dbus-run-session -- "$KWIN" --virtual --no-lockscreen --width $SW --height $SH --scale 1.5 --socket $SOCK >"$OUT/kwin-virtual.log" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 150); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
 sleep 2
@@ -81,15 +81,47 @@ kill_kwin $SOCK
 # ------------------------------------------------------- 2. nested KWin
 export DISPLAY=:$DNUM
 [ -e "/tmp/.X$DNUM-lock" ] && { echo "display :$DNUM is taken"; exit 2; }
-bg Xvfb ":$DNUM" -screen 0 1400x900x24 -nolisten tcp -noreset 2>"$OUT/xvfb.log"
+bg Xvfb ":$DNUM" -screen 0 4000x1200x24 -nolisten tcp -noreset 2>"$OUT/xvfb.log"
 for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 SOCK=wayland-hx-plat-kwinn
-dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --width $SW --height $SH --socket $SOCK >"$OUT/kwin-nested.log" 2>&1 &
+dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --socket $SOCK >"$OUT/kwin-nested.log" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 200); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
 sleep 2
 WID=$(xwininfo -root -tree | grep -i '"KDE Wayland Compositor' | awk '{print $1}' | head -1)
-[ -n "$WID" ] || { ko "KWin's nested window not found"; summary "KWin Wayland"; exit 1; }
+[ -n "$WID" ] || { ko "KWin's nested window not found"; # --------------------------- 3. nested KWin, two outputs at 150 % (KDE tester)
+pkill -f "$KWIN .*--socket $SOCK" 2>/dev/null; sleep 1
+SOCK=wayland-hx-plat-kwin2
+dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --scale 1.5 \
+    --output-count 2 --socket $SOCK >"$OUT/kwin-two.log" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 200); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
+sleep 2
+export WAYLAND_DISPLAY=$SOCK
+WINS=$(xwininfo -root -tree | grep -i '"KDE Wayland Compositor' | awk '{print $1}')
+# Both output windows open at 0,0: move one aside so each can be captured.
+xdotool windowmove "$(echo "$WINS" | head -1)" $((SW * 3 / 2 + 40)) 0
+sleep 1
+PW=$((SW * 3 / 2)) PH=$((SH * 3 / 2))
+for a in top-right bottom-left; do
+    for o in 24 0; do
+        demo "two-$a-$o" --output all --anchor "$a" --offset "$o,$o" --insets 30 --seconds 5 ||
+            { ko "two outputs $a: overlay did not start"; continue; }
+        sleep 1.5
+        check "  ... shown on both outputs" grep -q 'showing=\["X11-0", "X11-1"\]' "$OUT/two-$a-$o.log"
+        read -r x y <<<"$(expected_pos "$a" $((o * 3 / 2)) $((o * 3 / 2)) 360 120 $PW $PH)"
+        n=0
+        for w in $WINS; do
+            n=$((n + 1))
+            import -window "$w" "$OUT/two-$a-$o-$n.png" 2>/dev/null
+            expect "150 %, output $n, insets 30, $a +$o+$o: panel ${o} logical px (= $((o * 3 / 2)) px) from the edges" \
+                "$(bbox "$OUT/two-$a-$o-$n.png" 00c000 2%)" "360x120+$x+$y"
+        done
+        stop_demo
+    done
+done
+
+summary "KWin Wayland"; exit 1; }
 export WAYLAND_DISPLAY=$SOCK
 shot() { import -window "$WID" "$OUT/$1.png" 2>/dev/null; }
 clicks() { grep -c '^CLICK' "$1" 2>/dev/null || true; }
@@ -170,5 +202,50 @@ sleep 1.5; shot fs-under
 check "over_fullscreen = false (top layer): hidden under the active full-screen window" \
     near "$(pixel "$OUT/fs-under.png" 640 360)" 336699 2
 stop_demo
+# Live change (a settings change while shown): the layer must follow at once.
+demo fs-flip --anchor center --offset 0,0 --size 400x200 --seconds 30 --flip-after 3 || ko "overlay did not start"
+sleep 1.5; shot fs-flip-before
+wait_for "$OUT/fs-flip.log" "EVENT flipped" 5; sleep 1; shot fs-flip-after
+check "live over_fullscreen true -> false: hidden at once under the full-screen window" bash -c \
+    "near \$(pixel '$OUT/fs-flip-before.png' 640 360) e01010 2 && near \$(pixel '$OUT/fs-flip-after.png' 640 360) 336699 2"
+stop_demo
+demo fs-flip2 --anchor center --offset 0,0 --size 400x200 --seconds 30 --over-fullscreen false --flip-after 3 || ko "overlay did not start"
+sleep 1.5; shot fs-flip2-before
+wait_for "$OUT/fs-flip2.log" "EVENT flipped" 5; sleep 1; shot fs-flip2-after
+check "live over_fullscreen false -> true: back above the full-screen window at once" bash -c \
+    "near \$(pixel '$OUT/fs-flip2-before.png' 640 360) 336699 2 && near \$(pixel '$OUT/fs-flip2-after.png' 640 360) e01010 2"
+stop_demo
+
+# --------------------------- 3. nested KWin, two outputs at 150 % (KDE tester)
+pkill -f "$KWIN .*--socket $SOCK" 2>/dev/null; sleep 1
+SOCK=wayland-hx-plat-kwin2
+dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --scale 1.5 \
+    --output-count 2 --socket $SOCK >"$OUT/kwin-two.log" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 200); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
+sleep 2
+export WAYLAND_DISPLAY=$SOCK
+WINS=$(xwininfo -root -tree | grep -i '"KDE Wayland Compositor' | awk '{print $1}')
+# Both output windows open at 0,0: move one aside so each can be captured.
+xdotool windowmove "$(echo "$WINS" | head -1)" $((SW * 3 / 2 + 40)) 0
+sleep 1
+PW=$((SW * 3 / 2)) PH=$((SH * 3 / 2))
+for a in top-right bottom-left; do
+    for o in 24 0; do
+        demo "two-$a-$o" --output all --anchor "$a" --offset "$o,$o" --insets 30 --seconds 5 ||
+            { ko "two outputs $a: overlay did not start"; continue; }
+        sleep 1.5
+        check "  ... shown on both outputs" grep -q 'showing=\["X11-0", "X11-1"\]' "$OUT/two-$a-$o.log"
+        read -r x y <<<"$(expected_pos "$a" $((o * 3 / 2)) $((o * 3 / 2)) 360 120 $PW $PH)"
+        n=0
+        for w in $WINS; do
+            n=$((n + 1))
+            import -window "$w" "$OUT/two-$a-$o-$n.png" 2>/dev/null
+            expect "150 %, output $n, insets 30, $a +$o+$o: panel ${o} logical px (= $((o * 3 / 2)) px) from the edges" \
+                "$(bbox "$OUT/two-$a-$o-$n.png" 00c000 2%)" "360x120+$x+$y"
+        done
+        stop_demo
+    done
+done
 
 summary "KWin Wayland"

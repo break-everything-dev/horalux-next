@@ -190,6 +190,14 @@ if xwininfo -name logger-b 2>/dev/null | grep -q "Width: $SW"; then
     shot fs-left
     check "over_fullscreen = false: back on top when it leaves full-screen" near "$(pixel "$OUT/fs-left.png" 640 360)" e01010 2
     check "  ... and mapped again by an event when it left full-screen" grep -q 'restack .*Show' "$OUT/under.err"
+    stop_demo
+    wmctrl -r logger-b -b add,fullscreen; sleep 1.5
+    demo fs-flip --anchor center --offset 0,0 --size 400x200 --seconds 30 --flip-after 3 || ko "overlay did not start"
+    sleep 1.5; shot fs-flip-before
+    wait_for "$OUT/fs-flip.log" "EVENT flipped" 5; sleep 1; shot fs-flip-after
+    check "live over_fullscreen true -> false: hidden at once" bash -c \
+        "near \$(pixel '$OUT/fs-flip-before.png' 640 360) e01010 2 && near \$(pixel '$OUT/fs-flip-after.png' 640 360) 996633 2"
+    wmctrl -r logger-b -b remove,fullscreen; sleep 1
 else
     skip "over_fullscreen (the WM did not make the window full-screen)"
 fi

@@ -91,6 +91,9 @@ pub(super) struct LayerSurf {
     sent: Option<Layout>,
     committed: Option<Committed>,
     buffers: [Option<ShmBuffer>; 2],
+    /// The surface this one replaces (another layer): kept on screen until
+    /// this one shows its first picture, so the switch has no gap.
+    pub(super) old: Option<Box<LayerSurf>>,
 }
 
 impl Drop for LayerSurf {
@@ -213,6 +216,7 @@ impl WlState {
             sent: None,
             committed: None,
             buffers: [None, None],
+            old: None,
         };
         let (_, layout) = self.layout_for(&s);
         apply_layout(&s.layer, &mut s.sent, layout);
@@ -333,6 +337,7 @@ impl WlState {
             s.blur_sent = blur;
         }
         surface.commit();
+        s.old = None;
         s.committed = Some(Committed { frame: Rc::clone(&s.frame), layout: bl, k });
         s.dirty = false;
     }
