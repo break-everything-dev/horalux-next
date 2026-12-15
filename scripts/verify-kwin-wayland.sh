@@ -12,7 +12,7 @@
 # KWin's virtual backend has no input devices and ordinary clients may not use
 # fake-input, hence the nested session for clicks (method from Sonolux).
 #
-# Usage: scripts/verify-kwin-wayland.sh [display-number 50-69, default 57]
+# Usage: [KWIN=/path/to/kwin_wayland] scripts/verify-kwin-wayland.sh [display-number 50-69, default 57]
 # Needs: kwin_wayland (Plasma 5.27+), Xvfb, xdotool, xwininfo, ImageMagick,
 #        dbus-run-session.
 # Build first: cargo build -p horalux-platform --examples
@@ -27,13 +27,14 @@ mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 unset DISPLAY WAYLAND_DISPLAY
 # kwin_wayland usually has a file capability (cap_sys_resource) that a
 # container refuses to exec; a plain copy runs without it.
-KWIN=$(command -v kwin_wayland)
+# KWIN=/path/to/kwin_wayland (or a wrapper) tests another KWin build.
+KWIN=${KWIN:-$(command -v kwin_wayland)}
 if ! "$KWIN" --help >/dev/null 2>&1; then
     mkdir -p "$OUT/bin" && cp "$KWIN" "$OUT/bin/kwin_wayland" && KWIN="$OUT/bin/kwin_wayland"
 fi
-kill_kwin() { pkill -f "$KWIN .*--socket $1" 2>/dev/null; sleep 1; }
+kill_kwin() { pkill -f "kwin_wayland .*--socket $1" 2>/dev/null; sleep 1; }
 # dbus-run-session does not always take KWin down with it.
-trap 'cleanup; pkill -f "$KWIN .*--socket wayland-hx-plat-kwin" 2>/dev/null' EXIT
+trap 'cleanup; pkill -f "kwin_wayland .*--socket wayland-hx-plat-kwin" 2>/dev/null' EXIT
 
 demo() { # log args... ; sets DEMO
     WAYLAND_DEBUG=${WDEBUG:-0} RUST_LOG=info,horalux_platform=debug env -u DISPLAY "$EX/overlay_demo" "${@:2}" \
@@ -62,9 +63,13 @@ E="$OUT/virtual.err"
 check "primary output from kde_output_order_v1" grep -q 'EVENT output Virtual-0 .* primary=true' "$OUT/virtual.log"
 check "overlay layer (3), empty input region, no keyboard, exclusive zone 0" bash -c \
     "grep -qE 'get_layer_surface\(.*, 3, Some\(\"horalux\"\)\)' '$E' && grep -q 'set_input_region(wl_region' '$E' && ! grep -q 'wl_region@[0-9]*\.add' '$E' && grep -q 'set_keyboard_interactivity(0)' '$E' && grep -q 'set_exclusive_zone(0)' '$E'"
-check "fractional scale 1.5 from KWin" grep -q 'preferred_scale, (180)' "$E"
-check "rendered at 1.5: 360x120 buffer, viewport 240x80" bash -c \
-    "grep -q 'EVENT render scale=1.500' '$OUT/virtual.log' && grep -q 'create_buffer(wl_buffer@[0-9]*, 0, 360, 120, 1440, 0)' '$E' && grep -q 'set_destination(240, 80)' '$E'"
+if grep -q 'EVENT output .* scale=1.500' "$OUT/virtual.log"; then
+    check "fractional scale 1.5 from KWin" grep -q 'preferred_scale, (180)' "$E"
+    check "rendered at 1.5: 360x120 buffer, viewport 240x80" bash -c \
+        "grep -q 'EVENT render scale=1.500' '$OUT/virtual.log' && grep -q 'create_buffer(wl_buffer@[0-9]*, 0, 360, 120, 1440, 0)' '$E' && grep -q 'set_destination(240, 80)' '$E'"
+else
+    skip "fractional scale: this KWin did not apply --scale 1.5 to its output (KWin 6 keeps output scales in its own configuration)"
+fi
 check "configure acked, no frame callbacks" bash -c \
     "grep -q 'ack_configure' '$E' && ! grep -q 'wl_surface@[0-9]*\.frame(' '$E'"
 if grep -q 'KDE blur: *yes' "$OUT/env.txt"; then
@@ -89,39 +94,7 @@ PIDS+=($!)
 for _ in $(seq 1 200); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
 sleep 2
 WID=$(xwininfo -root -tree | grep -i '"KDE Wayland Compositor' | awk '{print $1}' | head -1)
-[ -n "$WID" ] || { ko "KWin's nested window not found"; # --------------------------- 3. nested KWin, two outputs at 150 % (KDE tester)
-pkill -f "$KWIN .*--socket $SOCK" 2>/dev/null; sleep 1
-SOCK=wayland-hx-plat-kwin2
-dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --scale 1.5 \
-    --output-count 2 --socket $SOCK >"$OUT/kwin-two.log" 2>&1 &
-PIDS+=($!)
-for _ in $(seq 1 200); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
-sleep 2
-export WAYLAND_DISPLAY=$SOCK
-WINS=$(xwininfo -root -tree | grep -i '"KDE Wayland Compositor' | awk '{print $1}')
-# Both output windows open at 0,0: move one aside so each can be captured.
-xdotool windowmove "$(echo "$WINS" | head -1)" $((SW * 3 / 2 + 40)) 0
-sleep 1
-PW=$((SW * 3 / 2)) PH=$((SH * 3 / 2))
-for a in top-right bottom-left; do
-    for o in 24 0; do
-        demo "two-$a-$o" --output all --anchor "$a" --offset "$o,$o" --insets 30 --seconds 5 ||
-            { ko "two outputs $a: overlay did not start"; continue; }
-        sleep 1.5
-        check "  ... shown on both outputs" grep -q 'showing=\["X11-0", "X11-1"\]' "$OUT/two-$a-$o.log"
-        read -r x y <<<"$(expected_pos "$a" $((o * 3 / 2)) $((o * 3 / 2)) 360 120 $PW $PH)"
-        n=0
-        for w in $WINS; do
-            n=$((n + 1))
-            import -window "$w" "$OUT/two-$a-$o-$n.png" 2>/dev/null
-            expect "150 %, output $n, insets 30, $a +$o+$o: panel ${o} logical px (= $((o * 3 / 2)) px) from the edges" \
-                "$(bbox "$OUT/two-$a-$o-$n.png" 00c000 2%)" "360x120+$x+$y"
-        done
-        stop_demo
-    done
-done
-
-summary "KWin Wayland"; exit 1; }
+[ -n "$WID" ] || { ko "KWin's nested window not found"; summary "KWin Wayland"; exit 1; }
 export WAYLAND_DISPLAY=$SOCK
 shot() { import -window "$WID" "$OUT/$1.png" 2>/dev/null; }
 clicks() { grep -c '^CLICK' "$1" 2>/dev/null || true; }
@@ -217,7 +190,7 @@ check "live over_fullscreen false -> true: back above the full-screen window at 
 stop_demo
 
 # --------------------------- 3. nested KWin, two outputs at 150 % (KDE tester)
-pkill -f "$KWIN .*--socket $SOCK" 2>/dev/null; sleep 1
+kill_kwin $SOCK
 SOCK=wayland-hx-plat-kwin2
 dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --scale 1.5 \
     --output-count 2 --socket $SOCK >"$OUT/kwin-two.log" 2>&1 &
@@ -229,20 +202,23 @@ WINS=$(xwininfo -root -tree | grep -i '"KDE Wayland Compositor' | awk '{print $1
 # Both output windows open at 0,0: move one aside so each can be captured.
 xdotool windowmove "$(echo "$WINS" | head -1)" $((SW * 3 / 2 + 40)) 0
 sleep 1
-PW=$((SW * 3 / 2)) PH=$((SH * 3 / 2))
+read -r PW PH <<<"$(xwininfo -id "$(echo "$WINS" | tail -1)" | awk '/^ *Width/ {w=$NF} /^ *Height/ {h=$NF} END {print w, h}')"
 for a in top-right bottom-left; do
     for o in 24 0; do
         demo "two-$a-$o" --output all --anchor "$a" --offset "$o,$o" --insets 30 --seconds 5 ||
             { ko "two outputs $a: overlay did not start"; continue; }
         sleep 1.5
         check "  ... shown on both outputs" grep -q 'showing=\["X11-0", "X11-1"\]' "$OUT/two-$a-$o.log"
-        read -r x y <<<"$(expected_pos "$a" $((o * 3 / 2)) $((o * 3 / 2)) 360 120 $PW $PH)"
+        # The scale KWin really applied (KWin 6 ignores --scale for the output).
+        sc=$(awk '/EVENT output X11-0/ {sub("scale=", "", $5); print $5; exit}' "$OUT/two-$a-$o.log")
+        p() { awk -v v="$1" -v s="$sc" 'BEGIN {printf "%d", v * s + 0.5}'; }
+        read -r x y <<<"$(expected_pos "$a" "$(p $o)" "$(p $o)" "$(p 240)" "$(p 80)" "$PW" "$PH")"
         n=0
         for w in $WINS; do
             n=$((n + 1))
             import -window "$w" "$OUT/two-$a-$o-$n.png" 2>/dev/null
-            expect "150 %, output $n, insets 30, $a +$o+$o: panel ${o} logical px (= $((o * 3 / 2)) px) from the edges" \
-                "$(bbox "$OUT/two-$a-$o-$n.png" 00c000 2%)" "360x120+$x+$y"
+            expect "scale $sc, output $n, insets 30, $a +$o+$o: panel $o logical px (= $(p $o) px) from the edges" \
+                "$(bbox "$OUT/two-$a-$o-$n.png" 00c000 2%)" "$(p 240)x$(p 80)+$x+$y"
         done
         stop_demo
     done

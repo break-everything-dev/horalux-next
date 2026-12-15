@@ -14,8 +14,10 @@ checked or not possible.
 
 | Environment | Placed correctly (all 9 positions) | Transparent | Stays above windows | Above full-screen windows (`over_fullscreen = true`) | Hidden by full-screen windows (`over_fullscreen = false`) | Click-through |
 |---|---|---|---|---|---|---|
-| **KDE Plasma, Wayland** (KWin) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ [1] |
-| KDE Plasma, X11 (KWin) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **KDE Plasma 5, Wayland** (KWin 5.27) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ [1] |
+| **KDE Plasma 6, Wayland** (KWin 6.3) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ [6] |
+| KDE Plasma 5, X11 (KWin 5.27) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| KDE Plasma 6, X11 | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | GNOME, Wayland (Mutter, through XWayland) | ✓ [2] | ~ [2] | ✓ | ✓ | ✗ [3] | ✓ |
 | GNOME, X11 (Mutter) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | sway (and other wlroots compositors) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -32,8 +34,9 @@ has workspaces).
 ### Also checked
 
 * **Fractional scaling** (125 %, 150 % ... as KDE users often run): checked at
-  150 % on KWin and sway. The clock is rendered at exactly 1.5× and shown
-  pixel for pixel, so text stays sharp.
+  150 % on KWin 5.27 (also with two monitors) and sway; not yet on KWin 6.
+  The clock is rendered at exactly 1.5× and shown pixel for pixel, so text
+  stays sharp.
 * **HiDPI on X11** (`Xft.dpi`, as KDE, GNOME and Xfce set it): checked at
   144 dpi (1.5×), including a change while the clock is shown.
 * **Several monitors:** `output = "all"`, a named monitor and the primary
@@ -41,6 +44,12 @@ has workspaces).
   KWin's primary output, X11 RandR monitors).
 * **Turning the compositor off and on** (X11): the clock switches between
   translucent and the shaped look by itself.
+* **Changing "above full-screen windows" while the clock is shown** applies at
+  once (KWin 5.27 and 6.3, sway, X11).
+* **Distances are measured to the clock itself**, not to its shadow: with
+  `offset = [24, 24]` the panel's edge is exactly 24 px from the screen edges
+  (24 logical px, 36 pixels, at 150 %); with `[0, 0]` it touches them and the
+  shadow is cut at the screen edge rather than spilling onto the next monitor.
 * **Fades and size changes:** opacity changes and frames growing and
   shrinking keep the clock exactly in its corner; the new size and the new
   picture are applied together (checked in the Wayland protocol on sway).
@@ -69,8 +78,12 @@ has workspaces).
 5. Hyprland, COSMIC and other compositors with the layer-shell protocol use
    the same code path as KDE Plasma and sway, so they are expected to work,
    but nobody has checked yet.
+6. KWin 6.3.4 (from Ubuntu 25.04 packages, run without installing them) passed
+   the same checks as KWin 5.27, at 100 % scale only: the test setup could not
+   give KWin 6's virtual monitors a fractional scale. This is KWin's Wayland
+   server, not a full Plasma 6 session; Plasma 6 on X11 was not tested.
 
-Versions used: KWin 5.27, Mutter 46, sway 1.9, Xfwm4 4.18, Openbox 3.6, i3
+Versions used: KWin 5.27.11 (Plasma 5) and 6.3.4 (Plasma 6, Wayland only), Mutter 46, sway 1.9, Xfwm4 4.18, Openbox 3.6, i3
 4.23, picom 10.2, Xvfb 21.1, XWayland 23.2. How each check works, and the
 commands to repeat them, are in the developer document,
 [`dev/platform.md`](dev/platform.md#verification).
@@ -78,6 +91,8 @@ commands to repeat them, are in the developer document,
 ## Never verified anywhere
 
 * **Real hardware:** real GPUs, displays, mice and keyboards.
+* **Plasma 6 / KWin 6** beyond the checks in note 6: fractional scaling, X11
+  sessions, and a real Plasma 6 desktop.
 * **Full desktops:** Plasma with `plasmashell` and its panels and effects,
   GNOME Shell with extensions, Xfce with real panels.
 * **Hyprland, COSMIC, Cinnamon, MATE**, and other desktops.

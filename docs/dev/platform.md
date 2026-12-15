@@ -136,10 +136,13 @@ commit                                                  # no buffer yet
 ```
 
 * **Layers.** `over_fullscreen = true` uses `overlay`, `false` uses `top`.
-  Observed (screenshots): on KWin 5.27 and sway 1.9 an `overlay` surface is
-  drawn above an active full-screen window and `top` is hidden under it. A
-  change of `over_fullscreen` uses `set_layer` (layer-shell v2+) or recreates
-  the surface.
+  Observed (screenshots): on KWin 5.27, KWin 6.3 and sway 1.9 an `overlay`
+  surface is drawn above an active full-screen window and `top` is hidden
+  under it. A live change of `over_fullscreen` **creates a new surface** on
+  the other layer: `set_layer` (layer-shell v2), even committed, does not
+  restack a mapped surface on KWin 5.27 (it does on sway). The old surface
+  stays until the new one has committed its first buffer (same picture, same
+  place), so the switch has no gap.
 * **Anchors and margins** come from `layout::surface_layout`: the visible
   clock is placed in physical px, the frame around it is cropped to the
   output, and the result becomes an anchored edge, a margin (whole logical
@@ -331,8 +334,9 @@ two outputs: nothing of a cropped frame appears on the neighbour.
 | X11 i3 + picom | ✓ | ✓ | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | (49/49) |
 | X11 no WM + picom | ✓ | ✓; shaped fallback ✓ | ✓ (client raises: 2 restacks) | n/a | ✓ 4/4, control 1/0 | (43/43) |
 | Wayland sway | ✓ pixels | ✓ blended | ✓ overlay layer | ✓ / ✓ (overlay / top) | ✓ 4/4, control 1/0 (virtual pointer) | insets ✓ (also at 1.5), fractional 1.5 ✓ (360x120 buffer, 1:1), hotplug ✓, atomic resize ✓, idle 0 requests ✓ (52/52) |
-| Wayland KWin (virtual) | protocol | | | layer 3 / 2 | protocol: empty input region | fractional 1.5 ✓, KDE output order (primary) ✓, blur: not offered without GL |
-| Wayland KWin (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | insets ✓ (33/33 incl. virtual) |
+| Wayland KWin 5.27 (virtual) | protocol | | | layer 3 / 2 | protocol: empty input region | fractional 1.5 ✓, KDE output order (primary) ✓, blur: not offered without GL |
+| Wayland KWin 5.27 (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | insets ✓, two outputs at 150 % ✓ |
+| Wayland KWin 6.3.4 (virtual + nested) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4, control 1/0 | insets ✓ at 100 %; 150 % not applicable (see notes) |
 | GNOME: Mutter Wayland + XWayland | ✓ window geometry | not observable (no screenshots) | | ✓ / ✗ (limitation) | ✓ 4/4 to a native Wayland window, control 1/0 | auto → xwayland ✓ (16/16) |
 
 Performance (`scripts/verify-perf.sh`, release build, `overlay_demo`
@@ -369,7 +373,16 @@ stacking order, XRes pixmap bytes), `scripts/platform/common.sh`,
 `scripts/platform/mutter_rd.py` (Mutter RemoteDesktop input).
 
 Sandbox notes: `kwin_wayland`'s file capability cannot be exec'd in a
-container; a plain copy runs. KWin's virtual backend has no input devices,
+container; a plain copy runs. KWin runs with `--no-lockscreen` (its screen
+locker would start after 5 minutes). **KWin 6.3.4** was tested by
+downloading Ubuntu 25.04's `kwin-wayland` with its dependency closure
+(`apt-get download` with a private sources list, no system change),
+extracting the packages and starting KWin with their own glibc loader
+(`KWIN_FORCE_OWN_QPA=1`, `QT_PLUGIN_PATH`); `KWIN=/path/to/wrapper
+scripts/verify-kwin-wayland.sh` runs the whole script against it. KWin 6's
+`--scale` only sizes the nested window (the outputs stay at scale 1), so
+fractional scaling was not verified on KWin 6; the script reads the scale
+KWin actually applied. KWin's virtual backend has no input devices,
 so clicks go through KWin nested in an Xvfb window. Xvfb needs `-noreset`
 (it resets when the last client leaves, dropping the root background).
 Mutter picks XWayland's display number itself. Headless Mutter has no
