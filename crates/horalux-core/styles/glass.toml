@@ -1,0 +1,19 @@
+# Placeholder for the default style; the render work stream replaces it.
+name = "Glass"
+description = "Frosted dark glass panel with crisp white type"
+tags = ["modern", "dark", "panel"]
+
+[font]
+family = "sans-serif"
+weight = 600
+
+[text]
+size = 40
+fill = "#ffffff"
+
+[panel]
+fill = "#1a1b26b8"
+radius = 14
+padding = [18, 8]
+border = { width = 1, color = "#ffffff26" }
+blur_behind = true

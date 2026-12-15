@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/horalux-core",
+    "crates/horalux-render",
+    "crates/horalux-platform",
+    "crates/horalux",
+    "crates/horalux-gui",
+]
+default-members = ["crates/horalux", "crates/horalux-gui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+authors = ["Horalux contributors"]
+repository = "https://github.com/break-everything-dev/horalux"
+homepage = "https://github.com/break-everything-dev/horalux"
+keywords = ["clock", "osd", "wayland", "x11", "desktop"]
+categories = ["gui", "date-and-time"]
+
+[workspace.dependencies]
+horalux-core = { path = "crates/horalux-core", version = "0.1.0" }
+horalux-render = { path = "crates/horalux-render", version = "0.1.0" }
+horalux-platform = { path = "crates/horalux-platform", version = "0.1.0" }
+
+anyhow = "1"
+chrono = { version = "0.4.42", default-features = false, features = ["clock", "std", "serde", "unstable-locales"] }
+chrono-tz = "0.10"
+clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+directories = "6"
+rustix = { version = "1", features = ["fs", "process", "net", "time", "event", "pipe"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_ignored = "0.1"
+serde_path_to_error = "0.1"
+thiserror = "2"
+toml = { version = "1", features = ["preserve_order"] }
+toml_edit = "0.25"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+print_stdout = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+panic = "unwind"
+opt-level = 3
+
+# Keep debug builds quick to compile on small machines but not painfully slow to run.
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

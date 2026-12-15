@@ -1,0 +1,23 @@
+[package]
+name = "horalux"
+description = "Horalux: a modern on-screen clock for Linux desktops (daemon and command line)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "horalux"
+path = "src/main.rs"
+
+[dependencies]
+horalux-core.workspace = true
+horalux-render.workspace = true
+horalux-platform.workspace = true
+anyhow.workspace = true
+
+[lints]
+workspace = true
