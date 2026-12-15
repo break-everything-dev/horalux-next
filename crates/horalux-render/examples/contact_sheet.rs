@@ -18,6 +18,9 @@ use horalux_core::style::{Style, StyleRegistry};
 use horalux_render::{Renderer, Scene, encode_png};
 
 const CELL_W: u32 = 360;
+
+/// A change to a configuration.
+type Edit = Box<dyn Fn(&mut Config)>;
 const PAD: u32 = 16;
 
 /// A canvas of straight RGB pixels.
@@ -165,7 +168,7 @@ fn main() {
     } else {
         vec![ids.clone()]
     };
-    for face in &faces {
+    for face in faces.iter().filter(|_| !ids.is_empty()) {
         for (n, group) in groups.iter().enumerate() {
             let mut rows: Vec<(String, Vec<Frame>)> = Vec::new();
             for id in group {
@@ -204,6 +207,101 @@ fn main() {
             };
             canvas.save(&out.join(file));
         }
+    }
+    // Special cases: one row each, on the three backgrounds.
+    if style_filter.is_empty() || style_filter == "specials" {
+        let specials: Vec<(&str, &str, Edit)> = vec![
+            (
+                "BCD labels",
+                "glass",
+                Box::new(|c| {
+                    c.clock.face = Face::Binary;
+                    c.clock.binary.labels = true;
+                }),
+            ),
+            (
+                "ja_JP long",
+                "glass",
+                Box::new(|c| {
+                    c.clock.locale = "ja_JP".into();
+                    c.clock.date = DateFormat::Long;
+                }),
+            ),
+            (
+                "exact words",
+                "paper",
+                Box::new(|c| {
+                    c.clock.face = Face::Word;
+                    c.clock.word.precision = WordPrecision::Exact;
+                }),
+            ),
+            (
+                "LCD 12h",
+                "lcd",
+                Box::new(|c| {
+                    c.clock.time = horalux_core::config::TimeFormat::H12;
+                    c.clock.date = DateFormat::None;
+                }),
+            ),
+            (
+                "roman",
+                "paper",
+                Box::new(|c| {
+                    c.clock.face = Face::Analog;
+                    c.clock.analog.numerals = Numerals::Roman;
+                    c.clock.analog.ticks = Ticks::Minutes;
+                }),
+            ),
+            (
+                "world clock",
+                "nord",
+                Box::new(|c| {
+                    c.clock.custom = "%H:%M\\nTokyo %{tz:Asia/Tokyo} · NYC %{tz:America/New_York}".into();
+                }),
+            ),
+            (
+                "VFD fuzzy",
+                "vfd",
+                Box::new(|c| {
+                    c.clock.custom = "%{fuzzy}\\n%a %-d %b".into();
+                }),
+            ),
+            (
+                "pill analog",
+                "pill",
+                Box::new(|c| {
+                    c.clock.face = Face::Analog;
+                    c.clock.date = DateFormat::None;
+                    c.clock.analog.size = 96;
+                }),
+            ),
+        ];
+        let mut frames = Vec::new();
+        for (name, style, edit) in &specials {
+            let mut c = Config::default();
+            c.clock.timezone = "UTC".into();
+            c.clock.date = DateFormat::Short;
+            c.clock.seconds = true;
+            c.appearance.style = (*style).into();
+            edit(&mut c);
+            let (scene, w) = Scene::new(&c, &reg);
+            assert!(w.is_empty(), "{name}: {w:?}");
+            frames.push(((*name).to_owned(), r.render(&scene, now, Scale::ONE)));
+        }
+        let row_h: Vec<u32> = frames.iter().map(|(_, f)| f.height().max(40) + PAD).collect();
+        let mut canvas = Canvas::new(130 + 3 * CELL_W, row_h.iter().sum::<u32>() + PAD);
+        let mut y = PAD / 2;
+        for ((name, f), rh) in frames.iter().zip(&row_h) {
+            for kind in 0..3 {
+                canvas.background(130 + kind as u32 * CELL_W, y - PAD / 2, CELL_W, *rh, kind);
+                let x = 130 + kind as u32 * CELL_W + CELL_W.saturating_sub(f.width()) / 2;
+                canvas.blit(f, x, y + (rh - PAD).saturating_sub(f.height()) / 2);
+            }
+            let l = label(&mut r, name);
+            canvas.blit(&l, 8, y + 4);
+            y += rh;
+        }
+        canvas.save(&out.join("specials.png"));
     }
     // Scales of the default style.
     if style_filter.is_empty() || style_filter == "scales" {

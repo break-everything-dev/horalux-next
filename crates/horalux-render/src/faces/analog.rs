@@ -147,7 +147,7 @@ impl Analog {
         let r = self.radius;
         let size_px = r * match s.clock.analog.numerals {
             Numerals::Quarters => 0.25,
-            Numerals::Roman => 0.17,
+            Numerals::Roman => 0.15,
             _ => 0.2,
         };
         let mut style = s.primary();

@@ -140,7 +140,11 @@ fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: DateTime<Utc>) -> Opt
     let (mut l, mut t, mut r, mut b) = (-ink.left, -ink.top, cw + ink.right, ch + ink.bottom);
     let mut panel_rect = None;
     if let Some(panel) = &style.panel {
-        let (px, py) = ((panel.padding[0] * k).round(), (panel.padding[1] * k).round());
+        let (mut px, mut py) = ((panel.padding[0] * k).round(), (panel.padding[1] * k).round());
+        if layout.uniform_padding() {
+            px = px.max(py);
+            py = px;
+        }
         let ps: Sides = effects::panel_sides(panel, k);
         l = l.min(-px - ps.left);
         t = t.min(-py - ps.top);
@@ -210,4 +214,17 @@ pub fn encode_png(frame: &Frame) -> Vec<u8> {
         })
         .collect();
     Pixmap::from_vec(data, size).and_then(|pm| pm.encode_png().ok()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renderer_and_scene_can_move_between_threads() {
+        fn send<T: Send>() {}
+        send::<Renderer>();
+        send::<Scene>();
+        send::<Frame>();
+    }
 }

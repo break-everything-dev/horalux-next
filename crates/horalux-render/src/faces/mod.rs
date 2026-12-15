@@ -63,6 +63,12 @@ impl FaceLayout {
         (w.ceil().max(1.0), h.ceil().max(1.0))
     }
 
+    /// Whether a panel should pad all sides equally (a round dial in a
+    /// round panel).
+    pub fn uniform_padding(&self) -> bool {
+        matches!(self, Self::Analog(_))
+    }
+
     /// What does not change during the day.
     pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
         match self {
