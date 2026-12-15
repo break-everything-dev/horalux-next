@@ -144,6 +144,7 @@ fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: DateTime<Utc>) -> Opt
     // Box edges relative to the face's top-left corner.
     let (mut l, mut t, mut r, mut b) = (-ink.left, -ink.top, cw + ink.right, ch + ink.bottom);
     let mut panel_rect = None;
+    let mut panel_radius = 0.0f32;
     if let Some(panel) = &style.panel {
         let (mut px, mut py) = ((panel.padding[0] * k).round(), (panel.padding[1] * k).round());
         if layout.uniform_padding() {
@@ -156,6 +157,13 @@ fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: DateTime<Utc>) -> Opt
         r = r.max(cw + px + ps.right);
         b = b.max(ch + py + ps.bottom);
         panel_rect = Some((-px, -py, cw + 2.0 * px, ch + 2.0 * py));
+        // Corners must not cut into the content: a corner circle of radius r
+        // clears the content's corner while r <= px + py + sqrt(2 px py).
+        // A dial alone may sit in a full circle.
+        panel_radius = panel.radius * k;
+        if !layout.round_content() {
+            panel_radius = panel_radius.min(px + py + (2.0 * px * py).sqrt());
+        }
     }
     let origin = ((-l).ceil(), (-t).ceil());
     let width = ((origin.0 + r).ceil() as u32).clamp(1, MAX_SIDE * 2);
@@ -166,14 +174,14 @@ fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: DateTime<Utc>) -> Opt
     if let (Some(panel), Some((x, y, w, h))) = (&style.panel, panel_rect)
         && let Some(rect) = Rect::from_xywh(origin.0 + x, origin.1 + y, w, h)
     {
-        effects::draw_panel(&mut base, panel, rect, k);
+        effects::draw_panel(&mut base, panel, rect, k, panel_radius);
         if panel.blur_behind {
             blur = Some(BlurRegion {
                 x: rect.x().max(0.0) as u32,
                 y: rect.y().max(0.0) as u32,
                 width: rect.width() as u32,
                 height: rect.height() as u32,
-                radius: (panel.radius * k).min(w.min(h) / 2.0).round() as u32,
+                radius: panel_radius.min(w.min(h) / 2.0).round() as u32,
             });
         }
     }

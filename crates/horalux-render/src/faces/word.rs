@@ -50,6 +50,7 @@ impl Word {
         let s = ctx.scene;
         let precision = s.clock.word.precision;
         let mut style = s.primary();
+        style.tiles = None;
         let lower = style.transform == TextTransform::Lower;
         let (mode, width, body_h);
         match s.clock.word.layout {
@@ -169,10 +170,10 @@ impl Word {
             let all: Vec<(usize, usize)> =
                 (0..GRID.len()).flat_map(|r| (0..GRID_COLUMNS).map(move |c| (r, c))).collect();
             if let Some(p) = self.letters_path(ctx, origin, &all) {
-                layer.under.push(Item::solid(p, self.dim));
+                layer.dim.push(Item::solid(p, self.dim));
             }
             for p in self.minute_dots(origin, None) {
-                layer.under.push(Item::solid(p, self.dim));
+                layer.dim.push(Item::solid(p, self.dim));
             }
         }
         if let Some(date) = &self.date {

@@ -27,12 +27,22 @@ pub(crate) struct Item {
     pub embolden: f32,
     /// Multiplier for the style's outline width (smaller for small text).
     pub outline_scale: f32,
+    /// Give the item full-strength effects even if it is drawn faint (the
+    /// shape, not its pixels, casts the shadows and glow).
+    pub full_effects: bool,
 }
 
 impl Item {
     /// A filled item.
     pub fn fill(path: Path, paint: Paint, bbox: Rect) -> Self {
-        Self { path, fill: Fill::Paint { paint, bbox }, alpha: 1.0, embolden: 0.0, outline_scale: 1.0 }
+        Self {
+            path,
+            fill: Fill::Paint { paint, bbox },
+            alpha: 1.0,
+            embolden: 0.0,
+            outline_scale: 1.0,
+            full_effects: false,
+        }
     }
 
     /// A solid-colour item.
@@ -43,13 +53,27 @@ impl Item {
 
     /// A stroked item.
     pub fn stroke(path: Path, color: Color, width: f32, cap: LineCap) -> Self {
-        Self { path, fill: Fill::Stroke { color, width, cap }, alpha: 1.0, embolden: 0.0, outline_scale: 1.0 }
+        Self {
+            path,
+            fill: Fill::Stroke { color, width, cap },
+            alpha: 1.0,
+            embolden: 0.0,
+            outline_scale: 1.0,
+            full_effects: false,
+        }
     }
 
     /// With an opacity multiplier.
     #[must_use]
     pub fn with_alpha(mut self, alpha: f32) -> Self {
         self.alpha *= alpha;
+        self
+    }
+
+    /// With full-strength effects (see [`Item::full_effects`]).
+    #[must_use]
+    pub fn with_full_effects(mut self) -> Self {
+        self.full_effects = true;
         self
     }
 
@@ -65,13 +89,17 @@ impl Item {
     }
 }
 
-/// What a face draws at one moment: `under` is drawn as is (dial faces,
-/// unlit dots, ghost segments); `ink` gets the style's outline, shadows and
-/// glow.
+/// What a face draws at one moment, back to front: `under` as is (dials,
+/// tiles); `dim`, the unlit elements (unlit dots and letters, ghost
+/// segments), with the style's effects at `dim_effects` strength; `ink`
+/// with the style's outline, shadows and glow; `over` as is, on top (tile
+/// hinges).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Layer {
     pub under: Vec<Item>,
+    pub dim: Vec<Item>,
     pub ink: Vec<Item>,
+    pub over: Vec<Item>,
 }
 
 /// A style colour as a tiny-skia colour, with an extra opacity.

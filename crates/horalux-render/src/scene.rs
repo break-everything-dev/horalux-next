@@ -9,7 +9,7 @@ use horalux_core::color::{Color, Paint};
 use horalux_core::config::{ClockConfig, Config, DateFormat, DatePosition, Face, TimeFormat};
 use horalux_core::format::{self, Formatter, Tick};
 use horalux_core::placement::{Align, Anchor};
-use horalux_core::style::{Style, StyleRegistry, TextAlign, TextTransform};
+use horalux_core::style::{Style, StyleRegistry, TextAlign, TextTransform, Tiles};
 
 use crate::fonts::FontRequest;
 
@@ -48,6 +48,8 @@ pub(crate) struct LineStyle {
     pub opacity: f32,
     pub features: Vec<String>,
     pub ghost: Option<Color>,
+    /// Split-flap cards behind the characters (main line only).
+    pub tiles: Option<Tiles>,
 }
 
 impl Scene {
@@ -151,6 +153,7 @@ impl Scene {
             opacity: 1.0,
             features: s.font.features.clone(),
             ghost: s.text.ghost,
+            tiles: s.tiles.clone(),
         }
     }
 
@@ -159,7 +162,11 @@ impl Scene {
         let s = &self.style;
         let p = self.primary();
         LineStyle {
-            req: FontRequest { weight: s.secondary.weight.unwrap_or(s.font.weight), ..p.req },
+            req: FontRequest {
+                family: s.secondary.family.clone().filter(|f| !f.trim().is_empty()).unwrap_or(p.req.family),
+                weight: s.secondary.weight.unwrap_or(s.font.weight),
+                italic: s.secondary.italic.unwrap_or(p.req.italic),
+            },
             size: s.text.size * s.secondary.scale,
             fill: s.secondary.fill.clone().unwrap_or(p.fill),
             letter_spacing: s.secondary.letter_spacing.unwrap_or(p.letter_spacing),
@@ -167,7 +174,15 @@ impl Scene {
             opacity: s.secondary.opacity,
             features: p.features,
             ghost: p.ghost,
+            tiles: None,
         }
+    }
+
+    /// Whether the style uses the desktop's accent colour (`"accent"`), so
+    /// the scene must be rebuilt when the accent changes (watch
+    /// [`horalux_core::desktop::accent_sources`]).
+    pub fn uses_accent(&self) -> bool {
+        self.style.uses_accent
     }
 
     /// The main colour: the first colour of the text fill.
@@ -224,6 +239,16 @@ fn sanitize(mut s: Style) -> Style {
         clampf(&mut r.width, 0.0, 50.0, 1.0);
     }
     clampf(&mut s.binary.gap, 0.0, 4.0, 0.35);
+    clampf(&mut s.dim_effects, 0.0, 1.0, 0.0);
+    if let Some(t) = &mut s.tiles {
+        clampf(&mut t.radius, 0.0, 1000.0, 6.0);
+        clampf(&mut t.padding[0], 0.0, 200.0, 6.0);
+        clampf(&mut t.padding[1], 0.0, 200.0, 6.0);
+        clampf(&mut t.gap, 0.0, 200.0, 4.0);
+        for st in t.hinge.iter_mut().chain(t.border.iter_mut()) {
+            clampf(&mut st.width, 0.0, 50.0, 1.0);
+        }
+    }
     s
 }
 

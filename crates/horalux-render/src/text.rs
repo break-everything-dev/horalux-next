@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::str::FromStr as _;
 
-use horalux_core::style::TextTransform;
+use horalux_core::style::{TextTransform, TileSplit};
 use tiny_skia::{Path, PathBuilder, Transform};
 
 use crate::fonts::{FaceId, FontDb, Procedural, Source};
@@ -32,6 +32,12 @@ pub(crate) struct Glyph {
     pub glyph: GlyphRef,
     pub x: f32,
     pub y: f32,
+    /// The character of its cluster and the cluster's byte offset.
+    pub ch: char,
+    pub cluster: usize,
+    /// Pen position before the glyph and its advance (without letter spacing).
+    pub pen: f32,
+    pub adv: f32,
 }
 
 /// A laid-out line.
@@ -47,6 +53,8 @@ pub(crate) struct Line {
     pub bottom: f32,
     /// Synthetic bold stroke width, px (0 for none).
     pub embolden: f32,
+    /// Split-flap cards: `(x0, x1)` px for each, when the style has tiles.
+    pub tiles: Vec<(f32, f32)>,
 }
 
 /// Measured extent of a set of possible contents of one line.
@@ -71,6 +79,48 @@ impl Extent {
 pub(crate) struct Shaper {
     digit_advance: HashMap<(FaceId, Vec<String>), f32>,
     proc_paths: HashMap<(Procedural, char, u16, bool), Option<Path>>,
+}
+
+/// Make room for split-flap cards: each run of letters and digits (or each
+/// character) gets `pad` on both sides, and `gap` between touching cards.
+fn apply_tiles(line: &mut Line, pad: f32, gap: f32, split: TileSplit) {
+    let mut shift = 0.0f32;
+    let mut group = 0usize;
+    let mut open: Option<(usize, f32)> = None;
+    let mut last_end = 0.0f32;
+    let mut tiles = Vec::new();
+    for g in &mut line.glyphs {
+        let key = g.ch.is_alphanumeric().then_some(match split {
+            TileSplit::Group => group,
+            TileSplit::Char => g.cluster,
+        });
+        if key.is_none() {
+            group += 1;
+        }
+        if let Some((k, x0)) = open
+            && Some(k) != key
+        {
+            tiles.push((x0, last_end + shift + pad));
+            shift += pad + if key.is_some() { gap } else { 0.0 };
+            open = None;
+        }
+        if let Some(k) = key
+            && open.is_none()
+        {
+            shift += pad;
+            open = Some((k, g.pen + shift - pad));
+        }
+        if key.is_some() {
+            last_end = g.pen + g.adv;
+        }
+        g.x += shift;
+    }
+    if let Some((_, x0)) = open {
+        tiles.push((x0, last_end + shift + pad));
+        shift += pad;
+    }
+    line.width += shift;
+    line.tiles = tiles;
 }
 
 /// Apply a case transformation.
@@ -113,16 +163,34 @@ impl Shaper {
             let run = &text[start..end];
             match src {
                 Source::Proc(p, _) => {
-                    for c in run.chars() {
-                        line.glyphs.push(Glyph { src, glyph: GlyphRef::Char(c), x: pen, y: 0.0 });
-                        pen += p.advance(c) * size + spacing;
+                    for (i, c) in run.char_indices() {
+                        let adv = p.advance(c) * size;
+                        let glyph = GlyphRef::Char(c);
+                        line.glyphs.push(Glyph {
+                            src,
+                            glyph,
+                            x: pen,
+                            y: 0.0,
+                            ch: c,
+                            cluster: start + i,
+                            pen,
+                            adv,
+                        });
+                        pen += adv + spacing;
                     }
                 }
-                Source::Face(id) => pen = self.shape_run(db, id, run, style, size, spacing, pen, &mut line),
+                Source::Face(id) => {
+                    pen = self.shape_run(db, id, (start, run), style, size, spacing, pen, &mut line);
+                }
             }
         }
         line.width = (pen - spacing).max(0.0);
         self.ink(db, &mut line);
+        if let Some(t) = &style.tiles {
+            apply_tiles(&mut line, t.padding[0] * k, t.gap * k, t.split);
+            line.top += t.padding[1] * k;
+            line.bottom += t.padding[1] * k;
+        }
         line
     }
 
@@ -131,7 +199,7 @@ impl Shaper {
         &mut self,
         db: &mut FontDb,
         id: FaceId,
-        run: &str,
+        (start, run): (usize, &str),
         style: &LineStyle,
         size: f32,
         spacing: f32,
@@ -165,6 +233,10 @@ impl Shaper {
                 glyph: GlyphRef::Id(info.glyph_id),
                 x: pen + dx,
                 y: -(pos.y_offset as f32) * k,
+                ch,
+                cluster: start + info.cluster as usize,
+                pen,
+                adv,
             });
             pen += adv;
             // Letter spacing goes after each cluster, not inside one.
@@ -273,6 +345,7 @@ mod tests {
             opacity: 1.0,
             features: Vec::new(),
             ghost: None,
+            tiles: None,
         }
     }
 

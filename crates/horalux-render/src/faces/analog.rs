@@ -60,6 +60,11 @@ impl Analog {
         }
     }
 
+    /// Whether a date line is shown below the dial.
+    pub fn has_date(&self) -> bool {
+        self.date.is_some()
+    }
+
     /// The box.
     pub fn size(&self) -> (f32, f32) {
         (self.width, 2.0 * self.radius + self.date.as_ref().map_or(0.0, DateLine::height))
@@ -104,7 +109,10 @@ impl Analog {
             for i in (0..60).filter(|i| i % 5 != 0) {
                 let (p0, p1) = (polar(c, i as f32 / 60.0, outer - len), polar(c, i as f32 / 60.0, outer));
                 if let Some(p) = paint::segment(p0.0, p0.1, p1.0, p1.1) {
-                    layer.ink.push(Item::stroke(p, tick_color, w, LineCap::Butt).with_alpha(0.6));
+                    layer.ink.push(
+                        Item::stroke(p, tick_color.with_alpha_factor(0.6), w, LineCap::Butt)
+                            .with_full_effects(),
+                    );
                 }
             }
         }
@@ -156,6 +164,7 @@ impl Analog {
         style.transform = TextTransform::None;
         style.fill = Paint::Solid(s.style.analog.numerals.unwrap_or_else(|| s.base()));
         style.opacity = 1.0;
+        style.tiles = None;
         // Numerals sit inside the ticks; their centre ring leaves room for the widest.
         let ring = outer - size_px * if roman { 0.75 } else { 0.62 } - r * 0.02;
         for i in which {

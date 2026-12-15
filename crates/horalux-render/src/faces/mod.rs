@@ -69,6 +69,12 @@ impl FaceLayout {
         matches!(self, Self::Analog(_))
     }
 
+    /// Whether the content is round (a dial alone), so a panel may become a
+    /// circle around it.
+    pub fn round_content(&self) -> bool {
+        matches!(self, Self::Analog(a) if !a.has_date())
+    }
+
     /// What does not change during the day.
     pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
         match self {
@@ -161,7 +167,7 @@ pub(crate) fn draw_line(
     if let Some(ghost) = style.ghost
         && let Some(p) = ctx.shaper.path(ctx.db, line, x, baseline, true)
     {
-        layer.under.push(Item::solid(p, ghost).with_alpha(style.opacity));
+        layer.dim.push(Item::solid(p, ghost).with_alpha(style.opacity));
     }
     if let Some(p) = ctx.shaper.path(ctx.db, line, x, baseline, false) {
         let mut item = Item::fill(p, style.fill.clone(), bbox).with_alpha(style.opacity);

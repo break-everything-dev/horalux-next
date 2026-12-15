@@ -210,7 +210,7 @@ impl Binary {
         let mut layer = Layer::default();
         for d in &self.dots {
             if let Some(p) = self.dot_path(origin.0 + d.x, origin.1 + d.y) {
-                layer.under.push(Item::solid(p, self.off));
+                layer.dim.push(Item::solid(p, self.off));
             }
         }
         for l in &self.labels {

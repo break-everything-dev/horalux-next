@@ -5,10 +5,14 @@
 use chrono::{DateTime, Utc};
 use horalux_core::placement::Align;
 
+use horalux_core::style::Tiles;
+use tiny_skia::LineCap;
+
 use super::{Ctx, align_x, day_samples, draw_line, measure};
-use crate::paint::{self, Layer};
+use crate::paint::{self, Item, Layer};
 use crate::scene::LineStyle;
 use crate::text::Extent;
+use crate::text::Line;
 
 #[derive(Debug, Clone)]
 struct Slot {
@@ -98,8 +102,44 @@ impl Digital {
         let Some(bbox) = paint::rect(origin.0, origin.1, self.width, self.height) else { return Some(layer) };
         for (slot, l) in self.slots.iter().zip(&lines) {
             let x = origin.0 + align_x(self.align, self.width, l.width);
-            draw_line(ctx, &mut layer, l, &slot.style, x, origin.1 + slot.baseline, bbox);
+            let baseline = origin.1 + slot.baseline;
+            if let Some(t) = &slot.style.tiles {
+                tiles(
+                    &mut layer,
+                    t,
+                    l,
+                    x,
+                    baseline - slot.extent.top,
+                    slot.extent.top + slot.extent.bottom,
+                    ctx.k,
+                );
+            }
+            draw_line(ctx, &mut layer, l, &slot.style, x, baseline, bbox);
         }
         Some(layer)
+    }
+}
+
+/// Split-flap cards behind a line: fill and border under the text, the
+/// hinge across the middle over it.
+fn tiles(layer: &mut Layer, t: &Tiles, line: &Line, x: f32, top: f32, height: f32, k: f32) {
+    for &(x0, x1) in &line.tiles {
+        let (l, r) = ((x + x0).round(), (x + x1).round());
+        let Some(rect) = paint::rect(l, top.round(), r - l, height.round()) else { continue };
+        let Some(card) = paint::rounded_rect(rect, t.radius * k) else { continue };
+        layer.under.push(Item::fill(card.clone(), t.fill.clone(), rect));
+        if let Some(b) = t.border.as_ref().filter(|b| b.width > 0.0 && b.color.a > 0) {
+            layer.under.push(Item::stroke(card, b.color, b.width * k, LineCap::Butt));
+        }
+        if let Some(h) = t.hinge.as_ref().filter(|h| h.width > 0.0 && h.color.a > 0)
+            && let Some(p) = paint::segment(
+                rect.left(),
+                rect.top() + rect.height() / 2.0,
+                rect.right(),
+                rect.top() + rect.height() / 2.0,
+            )
+        {
+            layer.over.push(Item::stroke(p, h.color, h.width * k, LineCap::Butt));
+        }
     }
 }

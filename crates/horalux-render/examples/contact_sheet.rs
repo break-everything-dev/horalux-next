@@ -173,7 +173,9 @@ fn main() {
             let mut rows: Vec<(String, Vec<Frame>)> = Vec::new();
             for id in group {
                 let entry = reg.get(id).unwrap();
-                let style = Style::from_table(entry.table.clone()).unwrap();
+                let style = reg
+                    .resolve(&horalux_core::config::Appearance { style: id.clone(), ..Default::default() })
+                    .0;
                 for (i, cfg) in configs(*face).iter().enumerate() {
                     let (scene, w) = Scene::with_style(cfg, Style { id: id.clone(), ..style.clone() });
                     assert!(w.is_empty(), "{w:?}");

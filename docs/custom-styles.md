@@ -75,6 +75,30 @@ shape = "rounded"
 Colours are `"#rgb"`, `"#rgba"`, `"#rrggbb"`, `"#rrggbbaa"` (alpha last,
 `00` transparent, `ff` opaque) or `"transparent"`.
 
+### The desktop's accent colour
+
+Any colour may be `"accent"`: the accent colour of your desktop. Add an
+opacity in percent after a slash: `"accent/60"` (`"accent/0.6"` works too).
+
+```toml
+[text]
+fill = "#ffffff"
+[secondary]
+fill = "accent"
+[panel]
+border = { width = 1, color = "accent/50" }
+[analog]
+second_hand = "accent"
+```
+
+Horalux reads KDE Plasma's accent (`~/.config/kdeglobals`: `[General]
+AccentColor`, else the selection colour), then GNOME's (`gsettings get
+org.gnome.desktop.interface accent-color`; GNOME is asked first on a GNOME
+session); without either it uses Breeze blue `#3daee9`. When you change the
+accent, the clock follows.
+
+### Gradients
+
 Wherever a key says *paint*, a gradient works too:
 
 ```toml
@@ -110,7 +134,8 @@ features = ["ss01"]     # OpenType features, HarfBuzz syntax ("-liga", "cv11=2")
   drawn with a fallback font chosen by fontconfig.
 * Digits always have one width (tabular figures are requested, and enforced
   when the font has none), so the clock never jiggles.
-* `appearance.font` in the configuration replaces the family of any style.
+* `appearance.font` in the configuration replaces the family of any style
+  (main and secondary lines alike).
 
 ### Built-in display fonts
 
@@ -179,6 +204,8 @@ Defaults are given for each key; "from the text" means derived from
 | `letter_spacing` | `text.letter_spacing` | In em |
 | `transform` | `text.transform` | Case |
 | `opacity` | `0.85` | Opacity multiplier |
+| `family` | `font.family` | Another font for the date, such as `"serif"` or `"builtin:dotmatrix"` |
+| `italic` | `font.italic` | Italic date |
 
 ### `[outline]`
 
@@ -203,6 +230,13 @@ Any number, drawn back to front (a single `[shadow]` table works too).
 
 Shadows and glow apply to everything the face draws in the text's role:
 digits and dates, dial ticks, numerals and hands, lit binary dots, lit words.
+Faint dial ticks get them at full strength. *Unlit* elements (unlit binary
+dots and word-grid letters, ghost segments) are flat unless `dim_effects`
+is set:
+
+| Key (top level) | Default | Meaning |
+|---|---|---|
+| `dim_effects` | `0` | Strength (0 to 1) of the outline, shadows and glow on unlit elements; `0.3` gives them a faint halo on busy wallpapers |
 
 ### `[glow]`
 
@@ -219,11 +253,41 @@ Present only if the table is.
 | Key | Default | Meaning |
 |---|---|---|
 | `fill` | `"#14141cc8"` | Paint |
-| `radius` | `12` | Corner radius px; a large value (`999`) gives a pill, or a circle around a dial |
+| `radius` | `12` | Corner radius px. It never grows so large that a corner would cut into the content (at most `padding_x + padding_y + √(2·padding_x·padding_y)`), so `999` means "as round as possible": a pill around text, a circle around a dial alone |
 | `padding` | `[16, 8]` | `[horizontal, vertical]` px around the content |
 | `border` | none | `{ width = 1, color = "#ffffff26" }`, drawn inside the edge |
 | `shadow` | none | Shadows of the panel itself (`[[panel.shadow]]`, same keys as above); hidden under the panel |
 | `blur_behind` | `false` | Ask the compositor to blur what is behind the panel (KDE Plasma; ignored elsewhere) |
+
+### `[tiles]`: split-flap cards
+
+Present only if the table is: a card behind each group of letters and
+digits of the main line (`21`, `05`, `PM`) or behind every character, for a
+flip-clock look. The digital face only; date lines and other faces have no
+cards.
+
+```toml
+[tiles]
+fill = { linear = ["#2c2c2e", "#1c1c1e"] }
+radius = 6
+padding = [6, 6]
+gap = 4
+hinge = { width = 1.5, color = "#000000b0" }
+split = "char"
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `fill` | `"#1c1c1ef0"` | Paint of each card (gradients span the card) |
+| `radius` | `6` | Corner radius px |
+| `padding` | `[6, 6]` | `[horizontal, vertical]` px around the characters |
+| `gap` | `4` | Extra space between cards that touch, px (with `split = "char"`) |
+| `hinge` | none | `{ width, color }`: the split line across the middle of each card, drawn over the digits |
+| `border` | none | `{ width, color }` around each card |
+| `split` | `"group"` | `"group"`: one card per run of letters and digits, separators (`:`, spaces) outside; `"char"`: one card per letter or digit |
+
+The cards are part of the clock's box, so the frame still keeps one size all
+day; style effects apply to the text, not to the cards.
 
 ### `[analog]`
 

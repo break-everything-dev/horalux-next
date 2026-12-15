@@ -66,7 +66,8 @@ fn every_style_and_face_is_valid_and_stable_over_a_day() {
     let styles = reg.list();
     assert!(styles.len() >= 24, "at least 24 built-in styles");
     for (n, info) in styles.iter().enumerate() {
-        let style = Style::from_table(reg.get(&info.id).unwrap().table.clone()).unwrap();
+        let style =
+            reg.resolve(&horalux_core::config::Appearance { style: info.id.clone(), ..Default::default() }).0;
         for face in [Face::Digital, Face::Analog, Face::Binary, Face::Word] {
             for (c, cfg) in configs(face).into_iter().enumerate() {
                 // Alternate scales across styles to keep the test quick.

@@ -56,6 +56,7 @@ impl TextSampler {
             opacity: 1.0,
             features: Vec::new(),
             ghost: None,
+            tiles: None,
         };
         let line = self.shaper.layout(&mut self.db, text, &style, scale.as_f32());
         let frame = (|| {

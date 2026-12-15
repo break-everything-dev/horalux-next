@@ -27,6 +27,8 @@ pub(crate) struct Effects {
     pub shadows: Vec<ShadowFx>,
     /// Glow: radius, colour, strength.
     pub glow: Option<(f32, Color, f32)>,
+    /// Strength of the effects on unlit elements, 0..=1.
+    pub dim: f32,
 }
 
 /// Extents around a box, px.
@@ -89,6 +91,7 @@ impl Effects {
                 .as_ref()
                 .filter(|g| g.radius > 0.0 && g.color.a > 0 && g.strength > 0.0)
                 .map(|g| (g.radius * k, g.color, g.strength)),
+            dim: if style.dim_effects.is_finite() { style.dim_effects.clamp(0.0, 1.0) } else { 0.0 },
         }
     }
 
@@ -110,9 +113,9 @@ pub(crate) fn panel_sides(panel: &Panel, k: f32) -> Sides {
     shadows(&panel.shadow, k).iter().fold(Sides::default(), |acc, s| acc.max(shadow_sides(s)))
 }
 
-/// Draw the panel (shadows, fill, border) into `pm` at `r`.
-pub(crate) fn draw_panel(pm: &mut Pixmap, panel: &Panel, r: Rect, k: f32) {
-    let radius = panel.radius * k;
+/// Draw the panel (shadows, fill, border) into `pm` at `r` with corner
+/// radius `radius` (px).
+pub(crate) fn draw_panel(pm: &mut Pixmap, panel: &Panel, r: Rect, k: f32, radius: f32) {
     let Some(shape) = paint::rounded_rect(r, radius) else { return };
     let fx = shadows(&panel.shadow, k);
     if !fx.is_empty()
@@ -154,16 +157,33 @@ pub(crate) struct Scratch {
     ink: Option<Pixmap>,
 }
 
-/// Draw a layer onto `canvas`: `under` items, then shadows, glow, and the
-/// ink itself (with its outline). Effects are computed only over the ink's
-/// bounding box (plus the effects' reach), not the whole canvas.
+/// Draw a layer onto `canvas`: `under` items, shadows and glow, `dim`
+/// items, the ink with its outline, then `over` items. Effects are computed
+/// only over the ink's bounding box (plus the effects' reach), not the whole
+/// canvas.
 pub(crate) fn draw_layer(canvas: &mut Pixmap, layer: &Layer, fx: &Effects, scratch: &mut Scratch) {
+    let id = Transform::identity();
     for item in &layer.under {
-        paint::draw_item(canvas, item, None, Transform::identity());
+        paint::draw_item(canvas, item, None, id);
     }
+    let dim_fx = fx.dim > 0.0;
+    if !dim_fx {
+        for item in &layer.dim {
+            paint::draw_item(canvas, item, None, id);
+        }
+    }
+    draw_with_effects(canvas, layer, fx, scratch, dim_fx);
+    for item in &layer.over {
+        paint::draw_item(canvas, item, None, id);
+    }
+}
+
+fn draw_with_effects(canvas: &mut Pixmap, layer: &Layer, fx: &Effects, scratch: &mut Scratch, dim_fx: bool) {
     let outline = fx.outline.map_or(0.0, |(_, w)| w);
-    let Some(bounds) =
-        layer.ink.iter().map(|i| (i.path.bounds(), i.bleed(outline))).fold(None, |acc, (b, e)| {
+    let dims: &[Item] = if dim_fx { &layer.dim } else { &[] };
+    let Some(bounds) = layer.ink.iter().chain(dims).map(|i| (i.path.bounds(), i.bleed(outline))).fold(
+        None,
+        |acc, (b, e)| {
             let (l, t, r, bt) = (b.left() - e, b.top() - e, b.right() + e, b.bottom() + e);
             Some(match acc {
                 None => (l, t, r, bt),
@@ -171,8 +191,8 @@ pub(crate) fn draw_layer(canvas: &mut Pixmap, layer: &Layer, fx: &Effects, scrat
                     (f32::min(al, l), f32::min(at, t), f32::max(ar, r), f32::max(ab, bt))
                 }
             })
-        })
-    else {
+        },
+    ) else {
         return;
     };
     let sides = fx.sides();
@@ -199,7 +219,24 @@ pub(crate) fn draw_layer(canvas: &mut Pixmap, layer: &Layer, fx: &Effects, scrat
     }
     let (ox, oy) = (x0 as i32, y0 as i32);
     if !fx.shadows.is_empty() || fx.glow.is_some() {
-        let alpha: Vec<u8> = ink.pixels().iter().map(|p| p.alpha()).collect();
+        let mut alpha: Vec<u8> = ink.pixels().iter().map(|p| p.alpha()).collect();
+        // Shapes whose effects do not follow their pixels: faint items with
+        // full effects, and unlit items with weak ones.
+        let full: Vec<&Item> = layer.ink.iter().filter(|i| i.full_effects).collect();
+        let weak: Vec<&Item> = dims.iter().collect();
+        for (items, weight) in [(full, 1.0), (weak, fx.dim)] {
+            if items.is_empty() {
+                continue;
+            }
+            let Some(mut m) = Mask::new(w, h) else { continue };
+            for item in items {
+                coverage(&mut m, item, outline, ts);
+            }
+            let k = (weight * 256.0) as u32;
+            for (a, &c) in alpha.iter_mut().zip(m.data()) {
+                *a = (*a).max(((u32::from(c) * k) >> 8).min(255) as u8);
+            }
+        }
         let (wu, hu) = (w as usize, h as usize);
         let mut cache: Vec<(f32, Vec<u8>)> = Vec::new();
         let blurred = |cache: &mut Vec<(f32, Vec<u8>)>, sigma: f32| -> usize {
@@ -221,8 +258,43 @@ pub(crate) fn draw_layer(canvas: &mut Pixmap, layer: &Layer, fx: &Effects, scrat
             composite_mask(canvas, &m, color, strength, None);
         }
     }
+    // Unlit elements sit above the shadows and under the lit ones, with a
+    // weak outline.
+    let weak_outline = fx.outline.map(|(c, w)| (c.with_alpha_factor(fx.dim), w));
+    for item in dims {
+        paint::draw_item(canvas, item, weak_outline, Transform::identity());
+    }
     canvas.draw_pixmap(ox, oy, ink.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     scratch.ink = Some(ink);
+}
+
+/// Add an item's shape (with its outline) at full coverage to a mask.
+fn coverage(m: &mut Mask, item: &Item, outline: f32, ts: Transform) {
+    let ow = outline * item.outline_scale;
+    let stroked = |width: f32, cap: tiny_skia::LineCap| {
+        let stroke = tiny_skia::Stroke {
+            width,
+            line_cap: cap,
+            line_join: tiny_skia::LineJoin::Round,
+            ..Default::default()
+        };
+        item.path.stroke(&stroke, 1.0)
+    };
+    match &item.fill {
+        paint::Fill::Paint { .. } => {
+            m.fill_path(&item.path, FillRule::Winding, true, ts);
+            if ow > 0.0
+                && let Some(p) = stroked(2.0 * ow + item.embolden, tiny_skia::LineCap::Butt)
+            {
+                m.fill_path(&p, FillRule::Winding, true, ts);
+            }
+        }
+        paint::Fill::Stroke { width, cap, .. } => {
+            if let Some(p) = stroked(width + 2.0 * ow, *cap) {
+                m.fill_path(&p, FillRule::Winding, true, ts);
+            }
+        }
+    }
 }
 
 /// An alpha mask placed at `(x, y)` on a canvas.
@@ -392,6 +464,26 @@ mod tests {
         }
         assert_eq!(box_radii(2.0).len(), 3);
         assert!(blur(&[], 0, 0, 5.0).is_empty());
+    }
+
+    #[test]
+    fn faint_items_can_keep_full_effects() {
+        let fx = Effects { glow: Some((6.0, Color::WHITE, 1.0)), ..Effects::default() };
+        let line = paint::segment(10.0, 20.0, 50.0, 20.0).unwrap();
+        let halo = |color: Color, full: bool| {
+            let mut item = Item::stroke(line.clone(), color, 3.0, tiny_skia::LineCap::Butt);
+            item.full_effects = full;
+            let layer = Layer { ink: vec![item], ..Layer::default() };
+            let mut pm = Pixmap::new(60, 40).unwrap();
+            draw_layer(&mut pm, &layer, &fx, &mut Scratch::default());
+            pm.pixel(30, 24).unwrap().alpha()
+        };
+        let solid = halo(Color::rgb(20, 20, 20), false);
+        let faint_full = halo(Color::rgba(20, 20, 20, 153), true);
+        let faint = halo(Color::rgba(20, 20, 20, 153), false);
+        assert!(solid > 20, "{solid}");
+        assert!(faint_full.abs_diff(solid) <= 2, "{faint_full} vs {solid}");
+        assert!(faint + 5 < solid, "{faint} vs {solid}");
     }
 
     #[test]
