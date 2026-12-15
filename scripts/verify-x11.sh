@@ -238,4 +238,37 @@ sleep 2.2
 check "present after hide shows it again" bash -c "[ -n \"\$('$EX/x11_probe' overlay)\" ]"
 stop_demo
 
+# ------------------------------------------------ RandR monitors, Xft.dpi
+geoms() { # "WxH+X+Y" of every overlay window, sorted
+    for id in $("$EX/x11_probe" overlay); do
+        xwininfo -id "$id" 2>/dev/null | awk '/Absolute upper-left X/ {x=$NF} /Absolute upper-left Y/ {y=$NF}
+            /^ *Width/ {w=$NF} /^ *Height/ {h=$NF} END {print w "x" h "+" x "+" y}'
+    done | sort | tr '\n' ' ' | sed 's/ $//'
+}
+if xrandr --setmonitor HX-LEFT 640/169x720/190+0+0 none 2>/dev/null &&
+    xrandr --setmonitor HX-RIGHT 640/169x720/190+640+0 none 2>/dev/null; then
+    sleep 1
+    demo mm --output all --anchor top-left --offset 30,20 --seconds 30 || ko "overlay did not start"
+    sleep 1
+    check "output = all: one window per RandR monitor" grep -q 'showing=\["HX-LEFT", "HX-RIGHT", "screen"\]' "$OUT/mm.log"
+    expect "  ... each placed on its monitor" "$(geoms)" "240x80+30+20 240x80+30+20 240x80+670+20"
+    stop_demo
+    demo mm2 --output HX-RIGHT --anchor top-right --offset 30,20 --seconds 30 || ko "overlay did not start"
+    sleep 1
+    expect "output = HX-RIGHT, top-right" "$(geoms)" "240x80+1010+20"
+    echo "Xft.dpi: 144" | xrdb -merge
+    sleep 1.5
+    check "Xft.dpi 144: scale-changed event, rendered at 1.5" bash -c \
+        "grep -q 'EVENT scale-changed' '$OUT/mm2.log' && grep -q 'EVENT render scale=1.500' '$OUT/mm2.log'"
+    expect "  ... 360x120 frame, offset scaled to 45,30" "$(geoms)" "360x120+875+30"
+    xrandr --delmonitor HX-RIGHT; sleep 1.5
+    check "monitor removed: its window closed (event), clock moves to the primary" bash -c \
+        "grep -q 'EVENT surface-closed Some(\"HX-RIGHT\")' '$OUT/mm2.log' && grep 'EVENT ready' '$OUT/mm2.log' | tail -1 | grep -q 'showing=\[\"HX-LEFT\"\]'"
+    stop_demo
+    xrandr --delmonitor HX-LEFT 2>/dev/null
+    echo "Xft.dpi: 96" | xrdb -merge
+else
+    skip "RandR monitors (xrandr --setmonitor unsupported)"
+fi
+
 summary "X11 $WM"

@@ -1,0 +1,134 @@
+//! Handling X11 events: compositing manager start/stop (XFixes selection
+//! notify on `_NET_WM_CM_Sn`), monitor changes (RandR), `Xft.dpi` changes
+//! (`RESOURCE_MANAGER`), and root `SubstructureNotify` events that may call
+//! for a restack (filtered by `StackFilter`).
+
+use horalux_core::placement::Rect;
+use x11rb::connection::Connection;
+use x11rb::protocol::Event;
+use x11rb::protocol::xproto::AtomEnum;
+
+use super::outputs::{query_monitors, xft_scale};
+use super::{X11Backend, selection_owned, wm_name};
+use crate::event::PlatformEvent;
+
+impl X11Backend {
+    /// Handle everything the server sent (and everything x11rb buffered
+    /// while waiting for replies). Never blocks.
+    pub(crate) fn dispatch(&mut self) {
+        // Acting on events (restacking) can buffer more; restacking is
+        // idempotent, so this settles after a round or two.
+        for _ in 0..16 {
+            let mut restack = false;
+            let mut outputs = false;
+            let mut resources = false;
+            let mut compositor = false;
+            let mut any = false;
+            loop {
+                let ev = match self.conn.poll_for_event() {
+                    Ok(Some(ev)) => ev,
+                    Ok(None) => break,
+                    Err(e) => return self.lost(e),
+                };
+                any = true;
+                match ev {
+                    Event::XfixesSelectionNotify(e) if e.selection == self.cm_atom => compositor = true,
+                    Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => outputs = true,
+                    Event::PropertyNotify(e) if e.window == self.root => {
+                        if e.atom == u32::from(AtomEnum::RESOURCE_MANAGER) {
+                            resources = true;
+                        } else if e.atom == self.atoms._NET_SUPPORTING_WM_CHECK {
+                            self.env.x11_wm = wm_name(&self.conn, self.root, &self.atoms);
+                        }
+                    }
+                    // The root itself: screen size or RandR monitor list changed.
+                    Event::ConfigureNotify(e) if e.window == self.root => outputs = true,
+                    Event::ConfigureNotify(e) if e.event == self.root => {
+                        let rect = Rect {
+                            x: i32::from(e.x),
+                            y: i32::from(e.y),
+                            width: u32::from(e.width) + 2 * u32::from(e.border_width),
+                            height: u32::from(e.height) + 2 * u32::from(e.border_width),
+                        };
+                        let mons: Vec<Rect> = self.windows.iter().map(|w| w.monitor_px).collect();
+                        let ours = self.windows.iter().any(|w| w.win == e.window);
+                        if !ours
+                            && !e.override_redirect
+                            && self.filter.configure(e.window, e.above_sibling, rect, &mons)
+                        {
+                            restack = true;
+                        }
+                    }
+                    Event::MapNotify(e) if e.event == self.root => {
+                        restack |= !self.windows.iter().any(|w| w.win == e.window);
+                    }
+                    Event::UnmapNotify(e) if e.event == self.root => {
+                        restack |= self.target.as_ref().is_some_and(|t| !t.over_fullscreen);
+                    }
+                    Event::CirculateNotify(e) if e.event == self.root => restack = true,
+                    Event::DestroyNotify(e) if e.event == self.root => self.filter.forget(e.window),
+                    Event::Error(e) => tracing::debug!("X11 error (ignored): {e:?}"),
+                    _ => {}
+                }
+            }
+            if !any {
+                break;
+            }
+            if compositor {
+                self.compositor_changed();
+            }
+            if outputs || resources {
+                self.outputs_changed(resources);
+            }
+            if restack && !self.windows.is_empty() {
+                self.restack();
+            }
+            self.flush();
+            if self.lost {
+                return;
+            }
+        }
+    }
+
+    fn compositor_changed(&mut self) {
+        let now = selection_owned(&self.conn, self.cm_atom);
+        if now != self.compositing {
+            tracing::info!("X11 compositing manager {}", if now { "started" } else { "stopped" });
+            self.compositing = now;
+            self.reupload();
+            self.push(PlatformEvent::CompositingChanged { active: now });
+        }
+    }
+
+    fn outputs_changed(&mut self, resources: bool) {
+        let scale = if resources { xft_scale(&self.conn, self.root) } else { self.scale };
+        let monitors = query_monitors(&self.conn, self.root, scale);
+        if (scale - self.scale).abs() > 1e-6 {
+            self.scale = scale;
+            self.push(PlatformEvent::ScaleChanged);
+        }
+        if monitors != self.monitors {
+            self.monitors = monitors;
+            // Windows on a monitor that went away close now; the others keep
+            // their place until the daemon presents again.
+            let names: Vec<String> = self.monitors.iter().map(|m| m.info.name.clone()).collect();
+            let (keep, gone): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut self.windows).into_iter().partition(|w| names.contains(&w.monitor));
+            for w in gone {
+                let output = Some(w.monitor.clone());
+                self.ctx().destroy(w);
+                self.push(PlatformEvent::SurfaceClosed { output });
+            }
+            self.windows = keep;
+            for w in &mut self.windows {
+                if let Some(m) = self.monitors.iter().find(|m| m.info.name == w.monitor) {
+                    w.monitor_px = m.px;
+                }
+            }
+            if self.windows.is_empty() {
+                self.watch(false);
+            }
+            self.push(PlatformEvent::OutputsChanged);
+        }
+    }
+}

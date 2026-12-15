@@ -14,6 +14,7 @@
 //! Root window events are selected only while the clock is shown, so a
 //! hidden clock (interval mode) is not woken by other windows.
 
+mod events;
 mod outputs;
 mod stack;
 mod window;
@@ -24,10 +25,8 @@ use std::time::{Duration, Instant};
 
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
-use horalux_core::placement::Rect;
 use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::errors::ConnectError;
-use x11rb::protocol::Event;
 use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xfixes::{self, ConnectionExt as _};
@@ -205,6 +204,11 @@ impl X11Backend {
                 | randr::NotifyMask::OUTPUT_CHANGE;
             conn.randr_select_input(root, mask).map_err(PlatformError::x11)?;
         }
+        conn.change_window_attributes(
+            root,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+        )
+        .map_err(PlatformError::x11)?;
         let scale = xft_scale(&conn, root);
         let monitors = query_monitors(&conn, root, scale);
         let compositing = selection_owned(&conn, cm_atom);
@@ -275,7 +279,7 @@ impl X11Backend {
         if self.compositing && self.visual.argb { Mode::Alpha } else { Mode::Shaped }
     }
 
-    fn ctx(&self) -> Ctx<'_> {
+    pub(super) fn ctx(&self) -> Ctx<'_> {
         Ctx {
             conn: &self.conn,
             atoms: &self.atoms,
@@ -286,13 +290,13 @@ impl X11Backend {
         }
     }
 
-    fn push(&mut self, ev: PlatformEvent) {
+    pub(super) fn push(&mut self, ev: PlatformEvent) {
         if !self.events.contains(&ev) {
             self.events.push(ev);
         }
     }
 
-    fn lost(&mut self, e: impl std::fmt::Display) {
+    pub(super) fn lost(&mut self, e: impl std::fmt::Display) {
         if !self.lost {
             tracing::warn!("X11 connection lost: {e}");
             self.lost = true;
@@ -301,7 +305,7 @@ impl X11Backend {
         }
     }
 
-    fn flush(&mut self) {
+    pub(super) fn flush(&mut self) {
         if let Err(e) = self.conn.flush() {
             self.lost(e);
         }
@@ -390,7 +394,7 @@ impl X11Backend {
         self.dispatch();
     }
 
-    fn reupload(&mut self) {
+    pub(super) fn reupload(&mut self) {
         let mode = self.mode();
         let k = self.effective_opacity(mode);
         let mut windows = std::mem::take(&mut self.windows);
@@ -413,14 +417,17 @@ impl X11Backend {
     }
 
     /// Select (or stop selecting) the root events stacking needs.
-    fn watch(&mut self, on: bool) {
+    pub(super) fn watch(&mut self, on: bool) {
         if on == self.watching {
             return;
         }
+        // StructureNotify always: the root's ConfigureNotify also announces
+        // RandR monitor changes (`xrandr --setmonitor`). The rest only while
+        // shown, so other windows do not wake a hidden clock.
         let mask = if on {
-            EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE
+            EventMask::STRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE
         } else {
-            EventMask::NO_EVENT
+            EventMask::STRUCTURE_NOTIFY
         };
         let aux = ChangeWindowAttributesAux::new().event_mask(mask);
         let result = self.conn.change_window_attributes(self.root, &aux).map(drop);
@@ -435,7 +442,7 @@ impl X11Backend {
     }
 
     /// Put every window where the stacking rule wants it.
-    fn restack(&mut self) {
+    pub(super) fn restack(&mut self) {
         let Some(target) = &self.target else { return };
         if self.windows.is_empty() {
             return;
@@ -464,113 +471,16 @@ impl X11Backend {
             }
         }
     }
-
-    /// Handle everything the server sent (and everything x11rb buffered
-    /// while waiting for replies). Never blocks.
-    pub(crate) fn dispatch(&mut self) {
-        // A few rounds: acting on events (restacking) can buffer more.
-        for _ in 0..4 {
-            let mut restack = false;
-            let mut outputs = false;
-            let mut resources = false;
-            let mut compositor = false;
-            let mut any = false;
-            loop {
-                let ev = match self.conn.poll_for_event() {
-                    Ok(Some(ev)) => ev,
-                    Ok(None) => break,
-                    Err(e) => return self.lost(e),
-                };
-                any = true;
-                match ev {
-                    Event::XfixesSelectionNotify(e) if e.selection == self.cm_atom => compositor = true,
-                    Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => outputs = true,
-                    Event::PropertyNotify(e) if e.window == self.root => {
-                        if e.atom == u32::from(AtomEnum::RESOURCE_MANAGER) {
-                            resources = true;
-                        } else if e.atom == self.atoms._NET_SUPPORTING_WM_CHECK {
-                            self.env.x11_wm = wm_name(&self.conn, self.root, &self.atoms);
-                        }
-                    }
-                    Event::ConfigureNotify(e) if e.event == self.root => {
-                        let rect = Rect {
-                            x: i32::from(e.x),
-                            y: i32::from(e.y),
-                            width: u32::from(e.width) + 2 * u32::from(e.border_width),
-                            height: u32::from(e.height) + 2 * u32::from(e.border_width),
-                        };
-                        let mons: Vec<Rect> = self.windows.iter().map(|w| w.monitor_px).collect();
-                        let ours = self.windows.iter().any(|w| w.win == e.window);
-                        if !ours
-                            && !e.override_redirect
-                            && self.filter.configure(e.window, e.above_sibling, rect, &mons)
-                        {
-                            restack = true;
-                        }
-                    }
-                    Event::MapNotify(e) if e.event == self.root => {
-                        restack |= !self.windows.iter().any(|w| w.win == e.window);
-                    }
-                    Event::UnmapNotify(e) if e.event == self.root => {
-                        restack |= self.target.as_ref().is_some_and(|t| !t.over_fullscreen);
-                    }
-                    Event::CirculateNotify(e) if e.event == self.root => restack = true,
-                    Event::DestroyNotify(e) if e.event == self.root => self.filter.forget(e.window),
-                    Event::Error(e) => tracing::debug!("X11 error (ignored): {e:?}"),
-                    _ => {}
-                }
-            }
-            if !any {
-                break;
-            }
-            if compositor {
-                self.compositor_changed();
-            }
-            if outputs || resources {
-                self.outputs_changed(resources);
-            }
-            if restack && !self.windows.is_empty() {
-                self.restack();
-            }
-            self.flush();
-            if self.lost {
-                return;
-            }
-        }
-    }
-
-    fn compositor_changed(&mut self) {
-        let now = selection_owned(&self.conn, self.cm_atom);
-        if now != self.compositing {
-            tracing::info!("X11 compositing manager {}", if now { "started" } else { "stopped" });
-            self.compositing = now;
-            self.reupload();
-            self.push(PlatformEvent::CompositingChanged { active: now });
-        }
-    }
-
-    fn outputs_changed(&mut self, resources: bool) {
-        let scale = if resources { xft_scale(&self.conn, self.root) } else { self.scale };
-        let monitors = query_monitors(&self.conn, self.root, scale);
-        if (scale - self.scale).abs() > 1e-6 {
-            self.scale = scale;
-            self.push(PlatformEvent::ScaleChanged);
-        }
-        if monitors != self.monitors {
-            self.monitors = monitors;
-            self.push(PlatformEvent::OutputsChanged);
-        }
-    }
 }
 
 /// Whether someone owns the selection (a compositing manager for `_NET_WM_CM_Sn`).
-fn selection_owned(conn: &RustConnection, atom: Atom) -> bool {
+pub(super) fn selection_owned(conn: &RustConnection, atom: Atom) -> bool {
     conn.get_selection_owner(atom).ok().and_then(|c| c.reply().ok()).is_some_and(|r| r.owner != x11rb::NONE)
 }
 
 /// The EWMH window manager's name (`_NET_SUPPORTING_WM_CHECK` -> `_NET_WM_NAME`),
 /// checking that the check window points to itself (adapted from Sonolux).
-fn wm_name(conn: &RustConnection, root: Window, atoms: &Atoms) -> Option<String> {
+pub(super) fn wm_name(conn: &RustConnection, root: Window, atoms: &Atoms) -> Option<String> {
     let prop = |w: Window| -> Option<Window> {
         conn.get_property(false, w, atoms._NET_SUPPORTING_WM_CHECK, AtomEnum::WINDOW, 0, 1)
             .ok()?

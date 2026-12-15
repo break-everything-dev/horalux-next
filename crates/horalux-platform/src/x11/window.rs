@@ -265,13 +265,13 @@ impl Ctx<'_> {
                 bytes
             }
         };
-        self.put_image(w.pixmap, fw, fh, &bytes)?;
+        self.put_image(w.pixmap, fw, &bytes)?;
         w.shown = Some((Rc::clone(&w.frame), k, mode));
         Ok(())
     }
 
     /// `PutImage` in bands that fit the server's maximum request size.
-    fn put_image(&self, pixmap: Pixmap, w: u32, h: u32, bytes: &[u8]) -> Res<()> {
+    fn put_image(&self, pixmap: Pixmap, w: u32, bytes: &[u8]) -> Res<()> {
         let c = self.conn;
         let gc = c.generate_id()?;
         c.create_gc(gc, pixmap, &Default::default())?;
@@ -284,7 +284,6 @@ impl Ctx<'_> {
             c.put_image(ImageFormat::Z_PIXMAP, pixmap, gc, clamp16(w), n, 0, y, 0, self.visual.depth, band)?;
         }
         c.free_gc(gc)?;
-        let _ = h;
         Ok(())
     }
 
