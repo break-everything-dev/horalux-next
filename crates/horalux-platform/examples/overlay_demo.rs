@@ -40,6 +40,7 @@ struct Args {
     opacity: f32,
     blur: bool,
     hide_after: Option<u64>,
+    insets: u32,
     env: bool,
 }
 
@@ -55,6 +56,7 @@ fn parse() -> Result<Args, String> {
         opacity: 1.0,
         blur: false,
         hide_after: None,
+        insets: 0,
         env: false,
     };
     let mut it = std::env::args().skip(1);
@@ -83,6 +85,7 @@ fn parse() -> Result<Args, String> {
             "--opacity" => a.opacity = val()?.parse().map_err(|_| "bad opacity")?,
             "--blur" => a.blur = true,
             "--hide-after" => a.hide_after = Some(val()?.parse().map_err(|_| "bad seconds")?),
+            "--insets" => a.insets = val()?.parse().map_err(|_| "bad insets")?,
             "--env" => a.env = true,
             other => return Err(format!("unknown option {other}")),
         }
@@ -90,11 +93,15 @@ fn parse() -> Result<Args, String> {
     Ok(a)
 }
 
-/// The test pattern at `scale`; `n` changes a small bar pattern (ticks).
-fn pattern(size: (u32, u32), scale: Scale, n: u64, blur: bool) -> Frame {
+/// The test pattern at `scale`; `n` changes a small bar pattern (ticks);
+/// `insets` (logical px) adds a dark translucent "shadow" margin around the
+/// visible panel, declared with `Frame::set_insets`.
+fn pattern(size: (u32, u32), scale: Scale, n: u64, blur: bool, insets: u32) -> Frame {
     let s = scale.as_f64();
     let px = |v: u32| (f64::from(v) * s).round() as u32;
     let (w, h) = (px(size.0), px(size.1));
+    let m = px(insets);
+    let mut outer = Frame::new(w + 2 * m, h + 2 * m, scale);
     let mut f = Frame::new(w, h, scale);
     let border = px(3).max(1);
     let (rx0, rx1) = (px(size.0 / 2 - 30), px(size.0 / 2 + 30));
@@ -120,10 +127,26 @@ fn pattern(size: (u32, u32), scale: Scale, n: u64, blur: bool) -> Frame {
             pixels[(y * w + x) as usize] = p;
         }
     }
-    if blur {
-        f.set_blur_behind(Some(BlurRegion { x: 0, y: 0, width: w, height: h, radius: px(12) }));
+    if m == 0 {
+        if blur {
+            f.set_blur_behind(Some(BlurRegion { x: 0, y: 0, width: w, height: h, radius: px(12) }));
+        }
+        return f;
     }
-    f
+    let ow = w + 2 * m;
+    for (y, row) in outer.pixels_mut().chunks_exact_mut(ow as usize).enumerate() {
+        let y = y as u32;
+        for (x, p) in row.iter_mut().enumerate() {
+            let x = x as u32;
+            let inside = (m..m + w).contains(&x) && (m..m + h).contains(&y);
+            *p = if inside { f.row(y - m)[(x - m) as usize] } else { 0x6000_0000 }; // 37 % black
+        }
+    }
+    outer.set_insets([m; 4]);
+    if blur {
+        outer.set_blur_behind(Some(BlurRegion { x: m, y: m, width: w, height: h, radius: px(12) }));
+    }
+    outer
 }
 
 struct Demo {
@@ -138,11 +161,11 @@ struct Demo {
 
 impl Demo {
     fn present(&mut self) {
-        let (size, n, blur) = (self.current_size(), self.n, self.args.blur);
+        let (size, n, blur, insets) = (self.current_size(), self.n, self.args.blur, self.args.insets);
         let Some(o) = self.overlay.as_mut() else { return };
         o.present(&self.args.target, &mut |scale| {
             println!("EVENT render scale={:.3}", scale.as_f64());
-            pattern(size, scale, n, blur)
+            pattern(size, scale, n, blur, insets)
         });
         self.visible = true;
         println!("EVENT ready backend={} showing={:?}", o.backend_name(), o.showing_on());

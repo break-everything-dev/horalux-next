@@ -232,8 +232,7 @@ pub mod font {
 /// Install the bundled fonts (OFL-1.1, subset static instances): DM Sans in
 /// three weights and DM Mono for patterns and TOML. Each family falls back on
 /// the others; characters none of them has (other scripts in month names,
-/// emoji) come from the system's fonts through eframe's `system_fonts`
-/// provider.
+/// emoji) come from the system's fonts through [`LazySystemFonts`].
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::empty();
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
@@ -250,6 +249,25 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.families.insert(semibold(), family("dmsans-semibold", "dmsans-book"));
     fonts.families.insert(display(), family("dmsans-bold", "dmsans-book"));
     ctx.set_fonts(fonts);
+    ctx.add_font_provider(std::sync::Arc::new(LazySystemFonts::default()));
+}
+
+/// Finds installed fonts for characters the bundled fonts lack, enumerating
+/// the system's fonts only when the first such character shows up (most
+/// people never need it, and enumeration costs time and memory).
+#[derive(Default)]
+pub struct LazySystemFonts(std::sync::OnceLock<egui_system_font_provider::SystemFontProvider>);
+
+impl std::fmt::Debug for LazySystemFonts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazySystemFonts").field("loaded", &self.0.get().is_some()).finish()
+    }
+}
+
+impl egui::FontProvider for LazySystemFonts {
+    fn font_for(&self, request: &egui::FallbackRequest<'_>) -> Option<egui::FontInsert> {
+        self.0.get_or_init(egui_system_font_provider::SystemFontProvider::new).font_for(request)
+    }
 }
 
 /// Apply the Horalux style to both egui themes.

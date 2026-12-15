@@ -42,7 +42,8 @@ use self::window::{Ctx, Mode, OsdWindow};
 use crate::env::{EnvironmentInfo, SessionType};
 use crate::error::PlatformError;
 use crate::event::PlatformEvent;
-use crate::geometry::{opacity_factor, place_physical};
+use crate::geometry::{crop, opacity_factor};
+use crate::layout::place_frame;
 use crate::options::Target;
 use crate::select::{Selection, select};
 
@@ -358,16 +359,32 @@ impl X11Backend {
         let mut restack = self.target.as_ref().is_none_or(|t| t.over_fullscreen != target.over_fullscreen);
         for i in wanted {
             let Some(m) = self.monitors.get(i).cloned() else { continue };
-            let pos = place_physical(target.anchor, target.offset, self.scale, m.px, size);
-            let result = match self.windows.iter().position(|w| w.monitor == m.info.name) {
+            let existing = self.windows.iter().position(|w| w.monitor == m.info.name);
+            // The visible clock `offset` from the edges; the frame cropped to the monitor.
+            let area = (m.px.width, m.px.height);
+            let placed = place_frame(target.anchor, target.offset, self.scale, area, size, frame.insets());
+            let Some((x, y, src)) = placed else {
+                if let Some(j) = existing {
+                    let w = self.windows.remove(j);
+                    self.ctx().destroy(w);
+                }
+                continue;
+            };
+            let pos = (m.px.x + x, m.px.y + y);
+            let shown = if (src.x, src.y, src.w, src.h) == (0, 0, size.0, size.1) {
+                Rc::clone(&frame)
+            } else {
+                Rc::new(crop(&frame, src))
+            };
+            let result = match existing {
                 Some(j) => {
                     let mut w = self.windows.remove(j);
                     w.monitor_px = m.px;
-                    let r = self.ctx().update(&mut w, Rc::clone(&frame), pos, k, mode);
+                    let r = self.ctx().update(&mut w, shown, pos, k, mode);
                     self.windows.insert(j, w);
                     r
                 }
-                None => match self.ctx().create((&m.info.name, m.px), Rc::clone(&frame), pos, k, mode) {
+                None => match self.ctx().create((&m.info.name, m.px), shown, pos, k, mode) {
                     Ok(w) => {
                         tracing::debug!("overlay window {:#x} on {}", w.win, m.info.name);
                         self.windows.push(w);

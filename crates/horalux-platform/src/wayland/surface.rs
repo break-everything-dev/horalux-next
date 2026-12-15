@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use horalux_core::frame::{BlurRegion, Frame, Scale};
-use horalux_core::placement::{Anchor, layer_anchor_edges, layer_margins};
+use horalux_core::placement::Anchor;
 use smithay_client_toolkit::compositor::Region;
 use smithay_client_toolkit::reexports::client::protocol::wl_buffer::WlBuffer;
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
@@ -25,7 +25,8 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur::OrgKdeKwinBlur;
 
 use super::{BufferKey, Marker, SurfaceKey, WlState};
-use crate::geometry::{BufferLayout, blit, blur_rects, buffer_layout, opacity_factor};
+use crate::geometry::{blit, blur_rects, opacity_factor};
+use crate::layout::{AxisLayout, Edge, SurfaceLayout, surface_layout};
 
 /// A `wl_shm` buffer with its own memory (one memfd each, so a buffer of a
 /// new size never has to wait for the other one).
@@ -53,7 +54,7 @@ struct Layout {
 /// What the compositor shows now.
 struct Committed {
     frame: Rc<Frame>,
-    layout: BufferLayout,
+    layout: SurfaceLayout,
     k: u32,
 }
 
@@ -118,6 +119,22 @@ pub(super) struct NewSurface {
     pub(super) anchor: Anchor,
     pub(super) offset: (i32, i32),
     pub(super) area: (u32, u32),
+}
+
+/// A blur region in frame px moved to buffer px (clipped to the shown part).
+fn blur_in_buffer(b: BlurRegion, l: &SurfaceLayout) -> Option<BlurRegion> {
+    let src = l.src();
+    let (sx0, sy0) = (src.x.max(0) as u32, src.y.max(0) as u32);
+    let (x0, y0) = (b.x.max(sx0), b.y.max(sy0));
+    let (x1, y1) = ((b.x + b.width).min(sx0 + src.w), (b.y + b.height).min(sy0 + src.h));
+    let (dx, dy) = l.dst();
+    (x1 > x0 && y1 > y0).then_some(BlurRegion {
+        x: x0 - sx0 + dx,
+        y: y0 - sy0 + dy,
+        width: x1 - x0,
+        height: y1 - y0,
+        ..b
+    })
 }
 
 /// Send the layer-shell requests that differ from what was last sent.
@@ -203,12 +220,28 @@ impl WlState {
         Some(s)
     }
 
-    fn layout_for(&self, s: &LayerSurf) -> (BufferLayout, Layout) {
+    /// Where the frame goes: the visible clock `offset` from the edges (see
+    /// `layout.rs`), the frame cropped to the output.
+    fn layout_for(&self, s: &LayerSurf) -> (SurfaceLayout, Layout) {
         let f = &s.frame;
-        let bl = buffer_layout(f.width(), f.height(), f.scale(), self.viewporter.is_some(), s.anchor);
-        let edges = layer_anchor_edges(s.anchor, s.offset);
-        let margins = layer_margins(s.anchor, s.offset, s.area, bl.logical);
-        (bl, Layout { size: bl.logical, edges, margins })
+        let viewport = self.viewporter.is_some();
+        let sl = surface_layout(
+            (f.width(), f.height()),
+            f.insets(),
+            f.scale(),
+            viewport,
+            s.anchor,
+            s.offset,
+            s.area,
+        )
+        .unwrap_or_else(|| {
+            // Nothing would be on the output: a 1x1 transparent surface.
+            let n = if viewport { 1 } else { ((f.scale().0 + 60) / 120).max(1) };
+            let axis =
+                AxisLayout { edge: Edge::Start, margin: 0, logical: 1, buffer: n, src: 0, len: 0, dst: 0 };
+            SurfaceLayout { x: axis, y: axis, buffer_scale: n }
+        });
+        (sl, Layout { size: sl.logical(), edges: sl.edges(), margins: sl.margins() })
     }
 
     /// Show `s.frame` if the surface is configured and a buffer is free;
@@ -233,13 +266,13 @@ impl WlState {
         // A free buffer, preferring one that already has the right size.
         let free = |b: &Option<ShmBuffer>| b.as_ref().is_none_or(|b| !b.busy);
         let slot = (0..2)
-            .find(|&i| s.buffers[i].as_ref().is_some_and(|b| !b.busy && b.size == bl.buffer))
+            .find(|&i| s.buffers[i].as_ref().is_some_and(|b| !b.busy && b.size == bl.buffer()))
             .or_else(|| (0..2).find(|&i| free(&s.buffers[i])));
         let Some(slot) = slot else { return };
-        let needs_new = s.buffers[slot].as_ref().is_none_or(|b| b.size != bl.buffer);
+        let needs_new = s.buffers[slot].as_ref().is_none_or(|b| b.size != bl.buffer());
         let key = s.key;
         let new_buffer = if needs_new {
-            match self.new_buffer(key, slot, bl.buffer) {
+            match self.new_buffer(key, slot, bl.buffer()) {
                 Some(b) => Some(b),
                 None => return,
             }
@@ -255,8 +288,8 @@ impl WlState {
             s.buffers[slot] = Some(b);
         }
         let Some(buf) = s.buffers[slot].as_mut() else { return };
-        let (bw, bh) = bl.buffer;
-        blit(&s.frame, opacity, bl.pad, bw, bh, &mut buf.pool.mmap()[..]);
+        let (bw, bh) = bl.buffer();
+        blit(&s.frame, opacity, bl.src(), bl.dst(), bw, bh, &mut buf.pool.mmap()[..]);
         buf.busy = true;
         let wl_buffer = buf.buffer.clone();
         // Layer state, buffer, scale and blur all land in one commit.
@@ -265,7 +298,7 @@ impl WlState {
         surface.attach(Some(&wl_buffer), 0, 0);
         surface.damage_buffer(0, 0, bw as i32, bh as i32);
         match &s.viewport {
-            Some(v) => v.set_destination(bl.logical.0 as i32, bl.logical.1 as i32),
+            Some(v) => v.set_destination(bl.x.logical as i32, bl.y.logical as i32),
             None => surface.set_buffer_scale(bl.buffer_scale as i32),
         }
         let blur = s.frame.blur_behind();
@@ -280,10 +313,10 @@ impl WlState {
                                 Some(_) => s.frame.scale().as_f64(),
                                 None => f64::from(bl.buffer_scale.max(1)),
                             };
-                            let shifted =
-                                BlurRegion { x: region.x + bl.pad.0, y: region.y + bl.pad.1, ..region };
-                            for p in blur_rects(shifted, div) {
-                                r.add(p.x, p.y, p.w as i32, p.h as i32);
+                            if let Some(shifted) = blur_in_buffer(region, &bl) {
+                                for p in blur_rects(shifted, div) {
+                                    r.add(p.x, p.y, p.w as i32, p.h as i32);
+                                }
                             }
                             obj.set_region(Some(r.wl_region()));
                             obj.commit();

@@ -88,3 +88,34 @@ blend40() {
 cpu_ticks() { awk '{print $14 + $15}' "/proc/$1/stat"; }
 rss_kib() { awk '/^VmRSS/ {print $2}' "/proc/$1/status"; }
 export -f pixel near not_near 2>/dev/null
+
+# Placement by insets: with a 30 px shadow margin around a 240x80 panel
+# (overlay_demo --insets 30, declared as the frame's insets), the panel's
+# visible edge must land exactly `offset` px from the screen edges; with
+# offset 0 the shadow sticks out and is cropped. Uses the calling script's
+# demo/shot/stop_demo and SW/SH.
+insets_checks() {
+    local a o x y sx ref got
+    for a in top-right bottom-left; do
+        for o in 24 0; do
+            demo "insets-$a-$o" --anchor "$a" --offset "$o,$o" --insets 30 --seconds 4 ||
+                { ko "insets $a +$o+$o: overlay did not start"; continue; }
+            sleep 1
+            shot "insets-$a-$o"
+            read -r x y <<<"$(expected_pos "$a" "$o" "$o" 240 80 "$SW" "$SH")"
+            expect "insets 30, $a +$o+$o: visible panel exactly at the offset" \
+                "$(bbox "$OUT/insets-$a-$o.png" 00c000)" "240x80+$x+$y"
+            if [ "$o" = 24 ]; then
+                if [ "$a" = top-right ]; then sx=$((x - 12)); else sx=$((x + 240 + 12)); fi
+                ref=$(pixel "$OUT/insets-$a-$o.png" "$sx" $((SH / 2)))
+                got=$(pixel "$OUT/insets-$a-$o.png" "$sx" $((y + 40)))
+                if near "$ref" 000000 8; then
+                    skip "  ... shadow beside the panel (black background: not visible)"
+                else
+                    check "  ... its shadow is drawn beside it ($got darker than $ref)" not_near "$got" "$ref" 6
+                fi
+            fi
+            stop_demo
+        done
+    done
+}

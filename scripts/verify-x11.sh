@@ -96,6 +96,16 @@ for a in $ANCHORS; do
     stop_demo
 done
 
+# ------------------------------------------- placement by insets (shadows)
+insets_checks
+demo insets-crop --anchor top-right --offset 0,0 --insets 30 --seconds 4 || ko "overlay did not start"
+sleep 0.8
+wid=$("$EX/x11_probe" overlay | head -1)
+geom=$(xwininfo -id "$wid" 2>/dev/null | awk '/Absolute upper-left X/ {x=$NF} /Absolute upper-left Y/ {y=$NF}
+    /^ *Width/ {w=$NF} /^ *Height/ {h=$NF} END {print w "x" h "+" x "+" y}')
+expect "offset 0: window cropped to the monitor (shadow cut at the edge)" "$geom" "270x110+$((SW - 270))+0"
+stop_demo
+
 # ------------------------------------------- properties, stacking, clicks
 bg "$EX/x11_click_logger" 300 180 680 360 336699 >"$OUT/logger-a.log"
 wait_for "$OUT/logger-a.log" MAPPED 5

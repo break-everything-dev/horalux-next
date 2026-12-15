@@ -158,6 +158,18 @@ The System page can force light or dark.
 
 ![On KDE Plasma the window uses your accent colour](_static/gui/kde-accent.png)
 
+## Screen readers
+
+The window is accessible to screen readers such as Orca (through AT-SPI, by
+way of AccessKit). Every control has a name: settings are named after their
+row ("Seconds", "Time zone"), icon-only controls after what they do (for
+example "Horizontal offset: plus 10 pixels", or the preview backdrop
+buttons), and the preview reads out the time it shows. Pages are tabs in a
+"Pages" tab list, and messages at the bottom of the window are announced.
+
+Text in other scripts (for example Japanese or Arabic month names) is drawn
+with the fonts installed on your system.
+
 ## Keyboard
 
 | Keys | Action |

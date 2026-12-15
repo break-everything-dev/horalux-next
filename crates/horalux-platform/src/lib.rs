@@ -23,6 +23,7 @@ mod error;
 mod event;
 mod geometry;
 mod headless;
+mod layout;
 mod options;
 mod overlay;
 mod select;

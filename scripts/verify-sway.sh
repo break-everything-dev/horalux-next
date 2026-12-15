@@ -96,6 +96,11 @@ for a in $ANCHORS; do
     stop_demo
 done
 
+# ------------------------------------------- placement by insets (shadows)
+WDEBUG=1 insets_checks
+check "offset 0: shadow cropped at the output edge (270x110 surface, margins 0)" bash -c \
+    "grep -q 'set_size(270, 110)' '$OUT/insets-top-right-0.err' && grep -q 'set_margin(0, 0, 0, 0)' '$OUT/insets-top-right-0.err' && ! grep -q 'set_margin(.*-' '$OUT/insets-top-right-0.err'"
+
 # ---------------------------------------- click-through over a toplevel
 bg "$EX/wl_click_logger" 336699 >"$OUT/logger-a.log"
 wait_for "$OUT/logger-a.log" CONFIGURED 10
@@ -178,6 +183,11 @@ expect "placement in physical px (offset 30,20 logical = 45,30)" "$(bbox "$OUT/f
 check "crisp at 1.5: border is 5 px, red block starts at 1010 (no smearing)" bash -c "
     near \$(pixel '$OUT/frac.png' 879 90) 00c000 4 && not_near \$(pixel '$OUT/frac.png' 880 90) 00c000 40 &&
     near \$(pixel '$OUT/frac.png' 1010 90) e01010 4 && not_near \$(pixel '$OUT/frac.png' 1009 90) e01010 40"
+stop_demo
+demo frac-insets --anchor top-right --offset 30,20 --insets 23 --seconds 30 || ko "overlay did not start"
+sleep 1.5; shot frac-insets
+expect "scale 1.5 with a 23 px (35 physical px) shadow: panel still at 45,30 physical" \
+    "$(bbox "$OUT/frac-insets.png" 00c000 2%)" "360x120+$((SW - 45 - 360))+30"
 stop_demo
 swaymsg -q output HEADLESS-1 scale 1 bg "#$BG" solid_color; sleep 1
 

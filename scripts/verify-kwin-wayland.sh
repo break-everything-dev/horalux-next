@@ -115,6 +115,11 @@ for a in $ANCHORS; do
     stop_demo
 done
 
+# Placement by insets (shadows), and no negative margins.
+WDEBUG=1 insets_checks
+check "offset 0: shadow cropped at the output edge (270x110 surface, margins 0)" bash -c \
+    "grep -q 'set_size(270, 110)' '$OUT/insets-top-right-0.err' && ! grep -q 'set_margin(.*-' '$OUT/insets-top-right-0.err'"
+
 env -u DISPLAY "$EX/wl_click_logger" 336699 ${SW}x${SH} >"$OUT/logger.log" 2>&1 &
 PIDS+=($!)
 wait_for "$OUT/logger.log" CONFIGURED 10

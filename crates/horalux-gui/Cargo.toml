@@ -27,8 +27,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 # OpenGL (glow) only: a settings window needs no wgpu. `accesskit` exposes
 # the window to screen readers (AT-SPI). No `default_fonts`: the bundled DM Sans
-# and DM Mono cover the interface, and `system_fonts` finds installed fonts
-# for anything else (CJK month names, emoji ...) on demand.
+# and DM Mono cover the interface; installed fonts cover anything else (CJK
+# month names, emoji ...) through the system font provider below.
 eframe = { version = "0.38", default-features = false, features = [
     "glow",
     "wayland",
@@ -36,9 +36,12 @@ eframe = { version = "0.38", default-features = false, features = [
     "clipboard",
     "links",
     "accesskit",
-    "system_fonts",
 ] }
-# Only to switch on a feature of a dependency of `system_fonts`: load
+# Finds installed fonts for characters the bundled ones lack. Installed by
+# hand (not with eframe's `system_fonts`) so that the font enumeration only
+# happens the first time such a character shows up.
+egui_system_font_provider = { version = "0.38", default-features = false }
+# Only to switch on a feature of the provider's dependency: load
 # libfontconfig at run time instead of linking it, as horalux-render does.
 fontique = { version = "0.13", default-features = false, features = ["fontconfig-dlopen"] }
 

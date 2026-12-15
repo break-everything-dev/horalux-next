@@ -221,7 +221,11 @@ impl HoraluxApp {
                     tokens,
                     "A modern on-screen clock for Linux desktops. Free software under the MIT licence.",
                 );
-                widgets::caption(ui, tokens, "This window uses DM Sans and DM Mono (SIL Open Font License 1.1).");
+                widgets::caption(
+                    ui,
+                    tokens,
+                    "This window uses DM Sans and DM Mono (SIL Open Font License 1.1).",
+                );
                 ui.hyperlink_to(
                     RichText::new("github.com/break-everything-dev/horalux").font(font::caption()),
                     "https://github.com/break-everything-dev/horalux",

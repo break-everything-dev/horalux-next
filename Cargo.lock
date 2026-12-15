@@ -915,7 +915,6 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "egui_glow",
- "egui_system_font_provider",
  "glow",
  "glutin",
  "glutin-winit",
@@ -1607,6 +1606,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "eframe",
+ "egui_system_font_provider",
  "fontique",
  "horalux-core",
  "horalux-render",
@@ -1646,6 +1646,7 @@ dependencies = [
  "memmap2",
  "skrifa 0.50.0",
  "tiny-skia",
+ "toml",
  "tracing",
 ]
 
@@ -3411,7 +3412,7 @@ dependencies = [
  "getrandom",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

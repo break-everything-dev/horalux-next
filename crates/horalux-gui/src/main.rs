@@ -99,6 +99,8 @@ fn main() -> anyhow::Result<()> {
         depth_buffer: 0,
         stencil_buffer: 0,
         multisampling: 0,
+        // The window installs its own, lazy, system font provider (see theme.rs).
+        system_font_fallback: false,
         ..Default::default()
     };
     eframe::run_native(
