@@ -55,6 +55,7 @@ x11rb::atom_manager! {
         _NET_SUPPORTING_WM_CHECK,
         _NET_WM_NAME,
         _NET_WM_PID,
+        _NET_CLIENT_LIST,
         _NET_WM_STATE,
         _NET_WM_STATE_ABOVE,
         _NET_WM_STATE_STICKY,
@@ -440,7 +441,7 @@ impl X11Backend {
             return;
         }
         let over = target.over_fullscreen;
-        let Some(stack) = read_stack(&self.conn, self.root, !over) else { return };
+        let Some(stack) = read_stack(&self.conn, self.root, &self.atoms, !over) else { return };
         let ours: Vec<Window> = self.windows.iter().map(|w| w.win).collect();
         let mut cache: Vec<(Window, bool)> = Vec::new();
         for w in &self.windows {
@@ -501,7 +502,9 @@ impl X11Backend {
                             restack = true;
                         }
                     }
-                    Event::MapNotify(e) if e.event == self.root && !e.override_redirect => restack = true,
+                    Event::MapNotify(e) if e.event == self.root => {
+                        restack |= !self.windows.iter().any(|w| w.win == e.window);
+                    }
                     Event::UnmapNotify(e) if e.event == self.root => {
                         restack |= self.target.as_ref().is_some_and(|t| !t.over_fullscreen);
                     }

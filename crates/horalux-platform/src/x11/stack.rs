@@ -5,9 +5,12 @@
 //! window is ours to stack. Each time the root's children are restacked,
 //! mapped or (for the full-screen rule) resized, the backend re-reads the
 //! stacking order (`QueryTree`, pipelined attribute requests) and applies
-//! [`decide`]: raise when a *managed* window is above us. Other
-//! override-redirect windows (menus, tooltips, screen lockers, other OSDs)
-//! are left alone, so two always-on-top programs never fight.
+//! [`decide`]: raise when a *managed* window is above us. Other unmanaged
+//! windows (menus, tooltips, screen lockers, other OSDs) are left alone, so
+//! two always-on-top programs never fight.
+//!
+//! "Managed" means: not override-redirect, or the top-level ancestor of a
+//! client in `_NET_CLIENT_LIST` (i3 makes its frames override-redirect).
 //!
 //! [`StackFilter`] keeps the per-event cost near zero: moving a window
 //! around (ConfigureNotify without a stacking change) does nothing.
@@ -27,7 +30,8 @@ use super::Atoms;
 pub(crate) struct TopLevel {
     pub(crate) id: Window,
     pub(crate) viewable: bool,
-    pub(crate) override_redirect: bool,
+    /// A window manager's window (frame or client), see the module docs.
+    pub(crate) managed: bool,
     pub(crate) input_only: bool,
     /// Outer rectangle in root coordinates (only read when needed).
     pub(crate) rect: Rect,
@@ -67,7 +71,7 @@ pub(crate) fn decide(
 ) -> StackAction {
     let Some(pos) = stack.iter().position(|w| w.id == me) else { return StackAction::Keep };
     let managed =
-        |w: &&TopLevel| w.viewable && !w.override_redirect && !w.input_only && !ours.contains(&w.id);
+        |w: &&TopLevel| w.viewable && w.managed && !w.input_only && !ours.contains(&w.id);
     if !over_fullscreen
         && let Some(top) = stack.iter().rev().filter(managed).find(|w| covers(w.rect, monitor))
         && is_fullscreen(top.id)
@@ -110,9 +114,44 @@ impl StackFilter {
     }
 }
 
-/// Read the root's children with what [`decide`] needs, in one round trip
-/// for the tree plus one batch of pipelined requests.
-pub(crate) fn read_stack(conn: &impl Connection, root: Window, with_geometry: bool) -> Option<Vec<TopLevel>> {
+/// The root children that hold the clients listed in `_NET_CLIENT_LIST`
+/// (walking up the tree level by level, requests pipelined per level).
+fn client_tops(conn: &impl Connection, root: Window, atoms: &Atoms) -> Vec<Window> {
+    let clients: Vec<Window> = conn
+        .get_property(false, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, 0, 4096)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .and_then(|r| r.value32().map(Iterator::collect))
+        .unwrap_or_default();
+    let mut tops = Vec::with_capacity(clients.len());
+    let mut level = clients;
+    for _ in 0..4 {
+        if level.is_empty() {
+            break;
+        }
+        let cookies: Vec<_> = level.iter().map(|&w| conn.query_tree(w).ok()).collect();
+        let mut next = Vec::new();
+        for (w, c) in level.iter().zip(cookies) {
+            match c.and_then(|c| c.reply().ok()) {
+                Some(t) if t.parent == root => tops.push(*w),
+                Some(t) if t.parent != x11rb::NONE => next.push(t.parent),
+                _ => {}
+            }
+        }
+        level = next;
+    }
+    tops
+}
+
+/// Read the root's children with what [`decide`] needs, in a few round
+/// trips (requests pipelined).
+pub(crate) fn read_stack(
+    conn: &impl Connection,
+    root: Window,
+    atoms: &Atoms,
+    with_geometry: bool,
+) -> Option<Vec<TopLevel>> {
+    let tops = client_tops(conn, root, atoms);
     let tree = conn.query_tree(root).ok()?.reply().ok()?;
     let attr_cookies: Vec<_> = tree.children.iter().map(|&w| conn.get_window_attributes(w).ok()).collect();
     let geo_cookies: Vec<_> =
@@ -133,7 +172,7 @@ pub(crate) fn read_stack(conn: &impl Connection, root: Window, with_geometry: bo
         out.push(TopLevel {
             id,
             viewable: a.map_state == MapState::VIEWABLE,
-            override_redirect: a.override_redirect,
+            managed: !a.override_redirect || tops.contains(&id),
             input_only: a.class == WindowClass::INPUT_ONLY,
             rect,
         });
@@ -199,8 +238,8 @@ mod tests {
     const MON: Rect = Rect { x: 0, y: 0, width: 1920, height: 1080 };
     const ME: Window = 100;
 
-    fn w(id: Window, or: bool, rect: Rect) -> TopLevel {
-        TopLevel { id, viewable: true, override_redirect: or, input_only: false, rect }
+    fn w(id: Window, unmanaged: bool, rect: Rect) -> TopLevel {
+        TopLevel { id, viewable: true, managed: !unmanaged, input_only: false, rect }
     }
     fn small(id: Window) -> TopLevel {
         w(id, false, Rect { x: 100, y: 100, width: 300, height: 200 })

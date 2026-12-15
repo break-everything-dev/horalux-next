@@ -24,7 +24,7 @@ SW=1280 SH=720
 
 echo "== X11 verification: WM=$WM DISPLAY=$DISPLAY out=$OUT"
 [ -e "/tmp/.X$DNUM-lock" ] && { echo "display :$DNUM is taken"; exit 2; }
-bg Xvfb ":$DNUM" -screen 0 ${SW}x${SH}x24 +extension COMPOSITE -nolisten tcp 2>"$OUT/xvfb.log"
+bg Xvfb ":$DNUM" -screen 0 ${SW}x${SH}x24 +extension COMPOSITE -nolisten tcp -noreset 2>"$OUT/xvfb.log"
 for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 "$EX/x11_probe" root-bg $BG
 
@@ -140,6 +140,10 @@ check "still on top after raising the other window" near "$(pixel "$OUT/main-c.p
 "$EX/x11_probe" stack >"$OUT/stack.txt"
 check "overlay is the topmost viewable window" bash -c "grep 'viewable=yes' '$OUT/stack.txt' | head -1 | grep -q 'Horalux clock'"
 echo "   restacks so far: $(grep -c 'restack ' "$OUT/main.err")"
+# Later checks expect logger-b on top again.
+xdotool search --name '^logger-b$' windowactivate --sync 2>/dev/null || wmctrl -a logger-b 2>/dev/null
+xdotool search --name '^logger-b$' windowraise 2>/dev/null
+sleep 1
 
 # Workspaces: override-redirect windows are on every workspace.
 if [ "$(wmctrl -d 2>/dev/null | wc -l)" -gt 1 ]; then
