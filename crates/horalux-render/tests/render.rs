@@ -78,8 +78,10 @@ fn every_style_and_face_is_valid_and_stable_over_a_day() {
                     let f = r.render(&scene, *t, scale);
                     let what = format!("{} {face:?} #{c} at {t} scale {}", info.id, scale.as_f64());
                     check(&f, &what);
-                    let s = (f.width(), f.height());
-                    assert_eq!(*size.get_or_insert(s), s, "{what}: size changed during the day");
+                    let s = (f.width(), f.height(), f.insets());
+                    assert_eq!(*size.get_or_insert(s), s, "{what}: size or insets changed during the day");
+                    let [t, r, b, l] = f.insets();
+                    assert!(l + r < f.width() && t + b < f.height(), "{what}: insets {:?}", f.insets());
                 }
             }
         }
@@ -98,6 +100,43 @@ fn blur_behind_follows_the_panel() {
     c.appearance.style = "classic".into();
     let (classic, _) = Scene::new(&c, &reg);
     assert!(r.render(&classic, day(), Scale::ONE).blur_behind().is_none());
+}
+
+fn alpha(f: &Frame, x: u32, y: u32) -> u32 {
+    f.pixels()[(y * f.width() + x) as usize] >> 24
+}
+
+#[test]
+fn insets_mark_the_visible_clock() {
+    let reg = StyleRegistry::builtin();
+    let mut r = Renderer::new();
+    // Glass: the insets are the panel's edges; outside is only its soft shadow.
+    let (glass, _) = Scene::new(&Config::default(), &reg);
+    let f = r.render(&glass, day(), Scale::ONE);
+    let [t, right, b, l] = f.insets();
+    assert!(t > 10 && l > 10 && right > 10 && b > 10, "the shadow needs room: {:?}", f.insets());
+    let mid_y = t + (f.height() - t - b) / 2;
+    let mid_x = l + (f.width() - l - right) / 2;
+    assert!(alpha(&f, l + 2, mid_y) > 150, "inside the panel's left edge");
+    assert!(alpha(&f, l.saturating_sub(3), mid_y) < 100, "outside the panel's left edge");
+    assert!(alpha(&f, mid_x, t + 2) > 150 && alpha(&f, mid_x, t.saturating_sub(3)) < 100, "top edge");
+    assert!(alpha(&f, f.width() - right - 3, mid_y) > 150, "inside the right edge");
+    // At scale 2 the logical insets are the same.
+    let f2 = r.render(&glass, day(), Scale::from_f64(2.0));
+    for (a, b) in f.logical_insets().iter().zip(f2.logical_insets()) {
+        assert!((a - b).abs() <= 1, "{:?} vs {:?}", f.logical_insets(), f2.logical_insets());
+    }
+    // Classic (no panel, hard shadow down-right): the text's box, with the
+    // shadow outside it on the right and bottom only.
+    let mut c = Config::default();
+    c.appearance.style = "classic".into();
+    let (classic, _) = Scene::new(&c, &reg);
+    let f = r.render(&classic, day(), Scale::ONE);
+    let [t, right, b, l] = f.insets();
+    assert!(right >= 2 && b >= 2 && t <= 2 && l <= 2, "{:?}", f.insets());
+    let (x, y, w, h) = f.content_bounds().unwrap();
+    assert!(x + 1 >= l && y + 1 >= t, "ink starts at the box");
+    assert!(x + w > f.width() - right && y + h > f.height() - b, "the shadow lies beyond the box");
 }
 
 #[test]

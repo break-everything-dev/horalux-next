@@ -38,6 +38,9 @@ struct Geometry {
     height: u32,
     origin: (f32, f32),
     blur: Option<BlurRegion>,
+    /// Frame edge to the visible clock (panel, else the face's box):
+    /// `[top, right, bottom, left]`, physical px.
+    insets: [u32; 4],
 }
 
 /// The software renderer. Keep one for the life of the program; it caches
@@ -101,7 +104,9 @@ impl Renderer {
                         &Effects::from_style(&scene.style, c.k),
                         &mut self.scratch,
                     );
-                    return to_frame(&canvas, scale, scene.opacity, c.geometry.blur);
+                    let mut frame = to_frame(&canvas, scale, scene.opacity, c.geometry.blur);
+                    frame.set_insets(c.geometry.insets);
+                    return frame;
                 }
                 None => {
                     let Some((geometry, base)) = base_layer(&mut ctx, &c.layout, now) else { break };
@@ -175,7 +180,17 @@ fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: DateTime<Utc>) -> Opt
     let layer = layout.static_layer(ctx, origin, now);
     let mut scratch = Scratch::default();
     effects::draw_layer(&mut base, &layer, &fx, &mut scratch);
-    Some((Geometry { width, height, origin, blur }, base))
+    // The visible clock: the panel, or the face's box (shadows and glow excluded).
+    let (bx, by, bw, bh) = panel_rect.unwrap_or((0.0, 0.0, cw, ch));
+    let (bx, by) = (origin.0 + bx, origin.1 + by);
+    let inset = |v: f32| v.round().max(0.0) as u32;
+    let insets = [inset(by), inset(width as f32 - bx - bw), inset(height as f32 - by - bh), inset(bx)];
+    Some((Geometry { width, height, origin, blur, insets }, base))
+}
+
+/// A pixmap as an opaque-scale frame with no extras.
+pub(crate) fn pixmap_to_frame(pm: &Pixmap, scale: Scale) -> Frame {
+    to_frame(pm, scale, 1.0, None)
 }
 
 /// Convert a tiny-skia pixmap (premultiplied RGBA bytes) to a frame

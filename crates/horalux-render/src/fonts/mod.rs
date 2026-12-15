@@ -271,6 +271,11 @@ impl FontDb {
         self.open(std::path::Path::new(BUNDLED_KEY), 0, 500, false, false).unwrap_or(FaceId(u32::MAX))
     }
 
+    /// How many faces are open.
+    pub(crate) fn face_count(&self) -> usize {
+        self.faces.len()
+    }
+
     /// An open face.
     pub(crate) fn face(&self, id: FaceId) -> Option<&Face> {
         self.faces.get(&id)
