@@ -24,6 +24,7 @@ pub mod ipc;
 pub mod output;
 pub mod paths;
 pub mod placement;
+pub mod schedule;
 pub mod style;
 
 /// The application name used for paths, the socket and log messages.
