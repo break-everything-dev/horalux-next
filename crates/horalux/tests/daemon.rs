@@ -218,3 +218,45 @@ fn bad_requests_get_errors_not_disconnects() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_saved_change_discards_a_transient_preview() {
+    let mut env = Env::new("preview");
+    env.write_config("[appearance]\nstyle = \"nixie\"\n");
+    env.spawn_daemon(&[]);
+    let mut events = Client::connect(&env.socket()).unwrap().subscribe().unwrap();
+    // The GUI previews another style without saving it.
+    let mut c = env.client().unwrap();
+    let mut preview = match c.request(Request::GetConfig).unwrap() {
+        Response::Config { config, .. } => *config,
+        other => panic!("{other:?}"),
+    };
+    preview.appearance.style = "pill".into();
+    c.request(Request::SetConfig { config: Box::new(preview), transient: true }).unwrap();
+    assert!(matches!(events.next(Some(Duration::from_secs(5))).unwrap(), Event::ConfigChanged { .. }));
+    assert_eq!(env.run(&["get", "appearance.style"]).trim(), "pill");
+    // A saved change from another client applies on top of the saved settings.
+    env.run(&["set", "clock.seconds", "true"]);
+    match events.next(Some(Duration::from_secs(5))).unwrap() {
+        Event::ConfigChanged { config } => {
+            assert_eq!(config.appearance.style, "nixie", "the preview is discarded");
+            assert!(config.clock.seconds);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(env.run(&["get", "appearance.style"]).trim(), "nixie");
+    env.wait_until("the settings are saved", || env.read_config().contains("seconds = true"));
+    assert!(env.read_config().contains("style = \"nixie\""));
+    // Same for reset and reload.
+    preview = match c.request(Request::GetConfig).unwrap() {
+        Response::Config { config, .. } => *config,
+        other => panic!("{other:?}"),
+    };
+    preview.appearance.style = "pill".into();
+    c.request(Request::SetConfig { config: Box::new(preview.clone()), transient: true }).unwrap();
+    env.run(&["reset", "clock.seconds"]);
+    assert_eq!(env.run(&["get", "appearance.style"]).trim(), "nixie");
+    c.request(Request::SetConfig { config: Box::new(preview), transient: true }).unwrap();
+    env.run(&["reload"]);
+    assert_eq!(env.run(&["get", "appearance.style"]).trim(), "nixie");
+}

@@ -28,33 +28,28 @@ impl Daemon {
         Response::Config { config: Box::new(self.config().clone()), warnings: extra }
     }
 
+    /// `set` from any client is a saved change: it applies on top of the
+    /// **saved** configuration, and the live one becomes exactly that (a
+    /// transient preview shown at the time is discarded; subscribers get
+    /// `ConfigChanged`).
     fn handle_set(&mut self, key: &str, value: &str) -> Response {
-        let mut live = self.config().clone();
-        let warnings = match settings::set(&mut live, key, value, &self.styles) {
+        let mut next = self.configs.persistent.clone();
+        let warnings = match settings::set(&mut next, key, value, &self.styles) {
             Ok(w) => w,
             Err(e) => return config_error(&e),
         };
-        // The same edit on the configuration to save (it differs from the
-        // live one only while a preview is shown).
-        let mut persistent = self.configs.persistent.clone();
-        if settings::set(&mut persistent, key, value, &self.styles).is_err() {
-            persistent = live.clone();
-        }
-        let shown = live.get_key(key).map(|v| settings::display_value(&v)).unwrap_or_default();
-        self.apply(live, Some(persistent), &format!("{key} = {shown}"));
+        let shown = next.get_key(key).map(|v| settings::display_value(&v)).unwrap_or_default();
+        self.apply(next.clone(), Some(next), &format!("{key} = {shown}"));
         self.config_response(warnings)
     }
 
+    /// `reset`: like [`Daemon::handle_set`], on top of the saved configuration.
     fn handle_reset(&mut self, key: Option<&str>) -> Response {
-        let mut live = self.config().clone();
-        if let Err(e) = live.reset_key(key) {
+        let mut next = self.configs.persistent.clone();
+        if let Err(e) = next.reset_key(key) {
             return config_error(&e);
         }
-        let mut persistent = self.configs.persistent.clone();
-        if persistent.reset_key(key).is_err() {
-            persistent = live.clone();
-        }
-        self.apply(live, Some(persistent), &format!("reset {}", key.unwrap_or("everything")));
+        self.apply(next.clone(), Some(next), &format!("reset {}", key.unwrap_or("everything")));
         self.config_response(Vec::new())
     }
 
