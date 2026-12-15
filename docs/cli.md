@@ -67,7 +67,8 @@ with an explanation, and nothing changes.
   restart shows the clock again.
 
 `horalux show`
-: Show it again (starts the clock if it is not running).
+: Show it again (starts the clock if it is not running). In interval mode it
+  says when the clock appears next.
 
 `horalux toggle`
 : `hide` when shown, `show` when hidden. Bind it to a keyboard shortcut.
@@ -161,8 +162,15 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 : Render the clock with the current settings into a PNG file, without
   showing it.
 
-`horalux autostart enable [--xdg] [--no-start]` / `disable` / `status`
-: Start the clock with every login; see [Autostart](autostart.md).
+`horalux outputs`
+: The monitors: name (for `--output`), size and position, scale, which is
+  primary, and a description. From the running clock, or straight from the
+  display server when it is not running.
+
+`horalux autostart enable [--xdg] [--no-start] [--force]` / `disable` / `status`
+: Start the clock with every login; see [Autostart](autostart.md). Refused
+  for a program inside a build folder (`target/`) unless `--force`: install
+  it first ([Installation](installation.md)).
 
 `horalux doctor`
 : Check the session (Wayland or X11, compositor, how the overlay is shown,

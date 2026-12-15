@@ -6,6 +6,10 @@ horalux autostart status     how it is started
 horalux autostart disable    stop starting it at login
 ```
 
+Install Horalux first ([Installation](installation.md)): autostart
+remembers where the program is, so `enable` refuses a copy inside a build
+folder.
+
 `enable` picks the best way your session offers and installs exactly one of
 them (with two, two daemons would race at every login; the second would
 notice the first and quit, but it is pointless work):
