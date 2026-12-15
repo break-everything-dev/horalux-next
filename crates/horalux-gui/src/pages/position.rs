@@ -143,24 +143,31 @@ impl HoraluxApp {
             }
         }
         let dragging = response.dragged();
+        // The clock itself, drawn at the diagram's scale inside a highlight
+        // that stays big enough to see and grab.
+        let rendered = self.renders.main(config, chrono::Utc::now(), ui.ctx().pixels_per_point()).cloned();
         for c in &clock_rects {
-            let c = c.expand(1.0);
-            let fill = fade(tokens.accent, if dragging { 0.95 } else { 0.85 });
-            painter.rect_filled(c, 3.0, fill);
+            let hit = Rect::from_center_size(c.center(), c.size().max(vec2(22.0, 14.0)));
+            let glow = fade(tokens.accent, if dragging { 0.55 } else { 0.35 });
+            painter.rect_filled(hit.expand(3.0), 5.0, glow);
             painter.rect_stroke(
-                c,
-                3.0,
-                Stroke::new(1.0_f32, Color32::from_white_alpha(200)),
+                hit.expand(3.0),
+                5.0,
+                Stroke::new(1.5_f32, tokens.accent),
                 StrokeKind::Outside,
             );
-            if c.width() > 34.0 && c.height() > 10.0 {
-                painter.text(
-                    c.center(),
-                    Align2::CENTER_CENTER,
-                    "10:09",
-                    egui::FontId::new((c.height() * 0.6).min(14.0), crate::theme::display()),
-                    tokens.on_accent,
-                );
+            match &rendered {
+                Some(r) => {
+                    painter.image(
+                        r.texture.id(),
+                        *c,
+                        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                None => {
+                    painter.rect_filled(*c, 2.0, tokens.accent);
+                }
             }
         }
 
@@ -235,7 +242,7 @@ impl HoraluxApp {
             ui,
             tokens,
             "Corner or edge",
-            config.position.anchor.as_str(),
+            anchor_label(config.position.anchor),
             Some("position.anchor"),
             |ui| {
                 pickers::anchor_picker(ui, tokens, &mut config.position.anchor);
@@ -348,6 +355,21 @@ impl HoraluxApp {
                     .color(tokens.text_dim),
             );
         });
+    }
+}
+
+/// "Top right", "Centre" ...
+fn anchor_label(a: Anchor) -> &'static str {
+    match a {
+        Anchor::TopLeft => "Top left",
+        Anchor::Top => "Top, centred",
+        Anchor::TopRight => "Top right",
+        Anchor::Left => "Left, centred",
+        Anchor::Center => "Centre of the screen",
+        Anchor::Right => "Right, centred",
+        Anchor::BottomLeft => "Bottom left",
+        Anchor::Bottom => "Bottom, centred",
+        Anchor::BottomRight => "Bottom right",
     }
 }
 

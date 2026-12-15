@@ -102,7 +102,7 @@ impl HoraluxApp {
     }
 
     fn gallery(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config) {
-        let tags = top_tags(&self.daemon.styles, 7);
+        let tags = top_tags(&self.daemon.styles, 6);
         ui.horizontal_wrapped(|ui| {
             let search = widgets::search_field(ui, tokens, &mut self.ui.style.query, "Search styles", 170.0);
             if std::mem::take(&mut self.ui.style.focus_search) {
@@ -152,9 +152,13 @@ impl HoraluxApp {
                     stage::paint_backdrop(&painter, thumb_rect, self.backdrop);
                     let mut style_config = base.clone();
                     style_config.appearance.style = info.id.clone();
-                    let thumb =
+                    // Render lazily: only cards scrolled into view ask for a thumbnail.
+                    let thumb = if ui.is_rect_visible(rect) {
                         self.renders
-                            .thumb(ThumbKind::Style(info.id.clone()), ppp * 0.55, basis, || style_config);
+                            .thumb(ThumbKind::Style(info.id.clone()), ppp * 0.55, basis, || style_config)
+                    } else {
+                        None
+                    };
                     if let Some(t) = thumb {
                         let (img, _) = t.place_in(thumb_rect.shrink2(vec2(10.0, 8.0)));
                         painter.image(

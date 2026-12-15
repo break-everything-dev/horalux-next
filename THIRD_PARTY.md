@@ -10,12 +10,14 @@ in CI against the allow-list in `deny.toml`.
 | What | Where | Source | Licence |
 |---|---|---|---|
 | Platform, IPC and service code patterns | `crates/horalux-platform`, `crates/horalux-core/src/ipc`, `crates/horalux/src` | [Sonolux](https://github.com/break-everything-dev/sonolux) (same owner) | MIT |
+| Settings window: IPC worker threads, widget kit, painting helpers, theme detection, mock daemon | `crates/horalux-gui` (modules say "adapted from Sonolux") | [Sonolux](https://github.com/break-everything-dev/sonolux) `sonolux-gui` (same owner) | MIT |
 
 ## Fonts
 
 | What | Where | Source | Licence |
 |---|---|---|---|
 | Inter Medium, Latin subset (the renderer's last-resort font when fontconfig finds nothing); subset with fontTools, copied from Sonolux's bundled Inter | `crates/horalux-render/assets/fonts/Inter-Medium-Latin.otf` (licence text next to it) | [Inter](https://github.com/rsms/inter) by The Inter Project Authors | OFL-1.1 |
+| DM Sans, the settings window's UI font: static instances (450 at 14 pt, 600 at 14 pt, 700 at 28 pt optical size) made from the variable font with fontTools, subset to Latin, punctuation and arrows | `crates/horalux-gui/assets/fonts/DMSans-*.ttf` (licence text in `OFL.txt` next to them) | [DM Sans](https://github.com/googlefonts/dm-fonts) by The DM Sans Project Authors | OFL-1.1 |
 
 The 5 × 7 dot-matrix and seven-segment fonts (`builtin:dotmatrix`,
 `builtin:segment`) and the word-clock letter grid are Horalux's own designs.

@@ -1,0 +1,205 @@
+# The settings window
+
+`horalux-gui` (or `horalux gui`, or **Horalux** in your application menu)
+opens a window for every setting of the on-screen clock. It is a settings
+window like the pages of KDE System Settings: open it, change things, apply,
+close it. Nothing of it stays running afterwards; the clock itself is drawn by
+the Horalux daemon, which the window controls.
+
+![The Clock page in the dark theme](_static/gui/clock-dark.png)
+
+## How it works
+
+* **One clock.** The window never draws a second clock. It talks to the
+  daemon that owns the on-screen clock, over the same socket as the `horalux`
+  command. If the daemon is not running, the window starts it (as
+  `horalux start` would) and waits for it.
+* **Two previews.** The large preview at the top of the Clock, Style and
+  Behaviour pages is rendered by the same code as the daemon, so it looks
+  exactly like the clock will. And while you edit, the **real clock on your
+  screen follows along**, about ten times a second at most, so you can judge a
+  colour or a position against your own desktop.
+* **Apply, Revert, Defaults.** The bar at the bottom works like KDE System
+  Settings. Changes show on screen at once but are not saved until you press
+  **Apply** (Ctrl+S). **Revert** puts the saved settings back, on screen too.
+  **Defaults** loads the default settings into the window; nothing changes
+  for good until you apply them. While something is unsaved the bar says
+  *Unsaved changes · showing on screen*.
+* **Closing with unsaved changes** asks whether to apply or discard them.
+  Discarding restores the saved settings on screen before the window closes.
+* **Changes made elsewhere show up live.** If you run `horalux set …` in a
+  terminal, or edit the file and run `horalux reload`, the window updates
+  immediately. (Should that happen while the window has unsaved changes, the
+  daemon's settings win and the window tells you so.)
+
+The preview's backdrop can be switched with the buttons in its top-right
+corner: an abstract wallpaper, a dark desktop, a light desktop, or a
+checkerboard to judge transparency. The caption in the bottom-right corner
+says whether the preview is also live on screen.
+
+### When the clock is not running
+
+If the daemon cannot be started (for example because the `horalux` command
+is not installed next to the window), the window keeps working **offline**:
+a banner says so, **Apply** writes the settings file directly (keeping your
+comments, like `horalux set` does), and the clock uses the file when it
+starts. **Retry** tries to start the clock again; once it runs, the window
+connects on its own and shows your unsaved edits on screen.
+
+![Offline: editing the file while the clock is not running](_static/gui/offline.png)
+
+## Clock
+
+The **face**: digital, analog, binary or words. Each card shows a live
+miniature of your clock with that face, in your current style.
+
+For the **digital** face, choose 24-hour, 12-hour or no time, seconds, the
+date (short, long, weekday only, ISO, or a pattern of your own) and where the
+date goes. The other faces have their own options: dial size, second hand,
+numerals and tick marks (analog); a column per digit or a row per unit, and
+labels (binary); precision and sentence or letter-grid layout (words).
+
+A **custom pattern** replaces the time and date settings with a layout of your
+own, written with strftime tokens plus Horalux's extras (`%{fuzzy}`,
+`%{beat}`, `%{tz:Asia/Tokyo}` …). The field is checked as you type; the line
+under it shows what the clock would say right now, and the clock only follows
+valid patterns. **All tokens** opens a cheat-sheet: every token with its
+meaning and its value at this moment, in your time zone and language. Click a
+token to add it. See [](formats.md) for the full reference.
+
+![The pattern editor and its cheat-sheet](_static/gui/pattern-editor.png)
+
+**Time zone** (searchable, with each zone's current UTC offset) and
+**language** for month and day names complete the page.
+
+## Style
+
+![The Style page in the light theme](_static/gui/style-light.png)
+
+The gallery shows **every style**, built-in and your own (from
+`~/.local/share/horalux/styles/`), rendered with your current face and
+format. Search by name or description, or filter by tag. Click one to use it.
+
+Under **Adjust**, fine-tune the style without editing it:
+
+* **Font**: a searchable list of every font installed on your system, plus
+  Horalux's built-in seven-segment and dot-matrix fonts. Each row shows your
+  clock in that font. Typing a name that is not in the list (for example a
+  fontconfig pattern such as `monospace:bold`) offers it as is.
+* **Colour**: the main colour of the text and hands, with a colour picker and
+  a hex field; the arrow button returns to the style's colour.
+* **Size** and **Opacity**.
+
+**Advanced: override style keys** opens an editor for
+`[appearance.override]`: any key of the style file, merged over the chosen
+style, such as `text.size = 56` or `panel.radius = 4` (see
+[](custom-styles.md)). It is checked against the style schema as you type,
+and the clock follows only valid text.
+
+![Every installed font, each previewing the clock](_static/gui/font-picker.png)
+
+## Position
+
+![The Position page](_static/gui/position-dark.png)
+
+A diagram of your monitors shows the clock where the daemon will put it, at
+true scale. **Drag** it to move it, or click the diagram and use the **arrow
+keys** (with Shift for 10 px steps). Below:
+
+* **Corner or edge**: nine positions; arrow keys work here too.
+* **Horizontal and vertical offset**: the distance from the anchored edge (or
+  a shift from the centre), with −10, −1, +1 and +10 buttons and a field you
+  can drag or type into.
+* **Monitor**: automatic (the focused monitor on Wayland, the primary one on
+  X11), all monitors, the primary monitor, or a specific one.
+* **Over full-screen windows**: keep the clock above videos and games, or let
+  them cover it.
+
+The clock always lets clicks through to whatever is below it.
+
+## Behaviour
+
+![The Behaviour page in interval mode](_static/gui/behaviour-light.png)
+
+Show the clock **always**, or **at intervals**: every 1, 5, 10, 15 or 30
+minutes or every hour (or any period you type, such as `2m30s`), for a few
+seconds each time, with a quick, smooth or slow fade. Intervals are counted
+from midnight, so *every 5 minutes* means :00, :05, :10 and so on. A sentence
+under the settings says in plain words what will happen.
+
+**Flash now** shows the clock immediately for the chosen duration, whatever
+the mode. **Hide** pauses the clock (no interval flashes either) until you
+press **Show**. Both act at once; they are not settings. Tip: bind
+`horalux flash` or `horalux toggle` to a keyboard shortcut in your desktop's
+settings.
+
+## System
+
+![The System page](_static/gui/system-dark.png)
+
+* **Background clock**: whether it runs, its version, the display backend
+  (`layer-shell` on KDE Plasma and other wlroots-style compositors, `x11` or
+  `xwayland` elsewhere), whether it is on screen, and how much memory it uses.
+  **Start Horalux** appears when it is not running.
+* **Start at login** runs `horalux autostart enable` or `disable` (see
+  [](autostart.md)).
+* **Files**: open the settings file, its folder, or your styles folder; after
+  editing the file by hand, **Reload** loads it into the running clock.
+* **This window**: follow the system's light or dark appearance, or choose
+  one.
+* **About**: version, licence and links.
+
+## Looks
+
+The window follows your desktop's **light or dark** preference (the XDG
+desktop portal's `color-scheme`, KDE's colour scheme, or GNOME's setting) and,
+on KDE Plasma, your **accent colour**. Elsewhere it uses Horalux's amber.
+The System page can force light or dark.
+
+![On KDE Plasma the window uses your accent colour](_static/gui/kde-accent.png)
+
+## Keyboard
+
+| Keys | Action |
+|---|---|
+| Ctrl+1 … Ctrl+5 | Clock, Style, Position, Behaviour, System |
+| Ctrl+S | Apply |
+| Ctrl+F | Search styles |
+| Tab, Shift+Tab | Move between controls |
+| Enter, Space | Activate the focused control |
+| Arrow keys | Adjust a focused slider or anchor picker; move the clock in the focused monitor diagram |
+| Esc | Clear a search field; close a list or dialog |
+
+## Command line
+
+```text
+horalux-gui [--page PAGE] [--theme system|light|dark] [--socket PATH] [--no-start]
+```
+
+`--page` opens `clock`, `style`, `position`, `behaviour` or `system`;
+`--theme` overrides the appearance for this run; `--socket` (or
+`HORALUX_SOCKET`) talks to a daemon on another socket; `--no-start` does not
+start the daemon when it is not running (the window opens offline).
+
+The window remembers its size, the last page and the preview backdrop in
+`~/.local/state/horalux/gui.toml`. It finds the `horalux` command next to
+itself, then in `PATH` (`HORALUX_BIN` overrides both).
+
+![Closing with unsaved changes](_static/gui/unsaved-changes.png)
+
+## For developers
+
+`cargo run -p horalux-gui --example mock_daemon` starts a fake daemon that
+speaks the real protocol (two monitors, every style, a plausible status,
+events), so the window can be developed and screenshot-tested without a
+display server for the clock:
+
+```sh
+export HORALUX_SOCKET=/tmp/horalux-mock.sock
+cargo run -p horalux-gui --example mock_daemon -- --verbose &
+cargo run -p horalux-gui -- --page style
+```
+
+`--verbose` logs every request; `--set KEY=VALUE --later N` changes a setting
+after N seconds, as the command line would. The screenshots on this page were
+taken this way on Xvfb with Mesa's software OpenGL.
