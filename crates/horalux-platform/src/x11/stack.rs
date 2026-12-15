@@ -1,5 +1,6 @@
-//! Keeping the override-redirect clock above (or, with `over_fullscreen =
-//! false`, just below full-screen) windows, driven by events only.
+//! Keeping the override-redirect clock above other windows, or (with
+//! `over_fullscreen = false`) out of sight while a full-screen window covers
+//! its monitor, driven by events only.
 //!
 //! Window managers stack the windows they manage; an override-redirect
 //! window is ours to stack. Each time the root's children are restacked,
@@ -44,8 +45,12 @@ pub(crate) enum StackAction {
     Keep,
     /// Raise to the top of the stack.
     Raise,
-    /// Restack directly below this (full-screen) window.
-    Below(Window),
+    /// Unmap: a full-screen window covers the monitor. (Restacking below it
+    /// is not enough: Mutter and other compositors paint override-redirect
+    /// windows above everything, whatever the X stacking order says.)
+    Hide,
+    /// Map again and raise: no full-screen window covers the monitor now.
+    Show,
 }
 
 fn covers(r: Rect, m: Rect) -> bool {
@@ -60,7 +65,7 @@ fn covers(r: Rect, m: Rect) -> bool {
 ///
 /// * `over_fullscreen`: no visible managed window may be above us.
 /// * otherwise: if the topmost visible managed window covering our monitor
-///   is full-screen, sit directly below it; else as above.
+///   is full-screen, stay unmapped; else as above (mapped).
 pub(crate) fn decide(
     stack: &[TopLevel],
     ours: &[Window],
@@ -70,20 +75,21 @@ pub(crate) fn decide(
     mut is_fullscreen: impl FnMut(Window) -> bool,
 ) -> StackAction {
     let Some(pos) = stack.iter().position(|w| w.id == me) else { return StackAction::Keep };
-    let managed =
-        |w: &&TopLevel| w.viewable && w.managed && !w.input_only && !ours.contains(&w.id);
+    let mapped = stack[pos].viewable;
+    let managed = |w: &&TopLevel| w.viewable && w.managed && !w.input_only && !ours.contains(&w.id);
     if !over_fullscreen
         && let Some(top) = stack.iter().rev().filter(managed).find(|w| covers(w.rect, monitor))
         && is_fullscreen(top.id)
     {
-        let next = stack[pos + 1..].iter().find(|w| !ours.contains(&w.id));
-        return if next.map(|w| w.id) == Some(top.id) {
-            StackAction::Keep
-        } else {
-            StackAction::Below(top.id)
-        };
+        return if mapped { StackAction::Hide } else { StackAction::Keep };
     }
-    if stack[pos + 1..].iter().any(|w| managed(&w)) { StackAction::Raise } else { StackAction::Keep }
+    if !mapped {
+        StackAction::Show
+    } else if stack[pos + 1..].iter().any(|w| managed(&w)) {
+        StackAction::Raise
+    } else {
+        StackAction::Keep
+    }
 }
 
 /// Decides, from root `SubstructureNotify` events, whether the stacking
@@ -218,15 +224,15 @@ pub(crate) fn is_fullscreen(conn: &impl Connection, atoms: &Atoms, top: Window) 
 
 /// Apply an action.
 pub(crate) fn apply(conn: &impl Connection, win: Window, action: StackAction) {
-    let aux = match action {
-        StackAction::Keep => return,
-        StackAction::Raise => ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-        StackAction::Below(sibling) => {
-            ConfigureWindowAux::new().sibling(sibling).stack_mode(StackMode::BELOW)
-        }
-    };
     tracing::debug!("restack {win:#x}: {action:?}");
-    if let Err(e) = conn.configure_window(win, &aux) {
+    let raise = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+    let result = match action {
+        StackAction::Keep => return,
+        StackAction::Raise => conn.configure_window(win, &raise),
+        StackAction::Hide => conn.unmap_window(win),
+        StackAction::Show => conn.map_window(win).and_then(|_| conn.configure_window(win, &raise)),
+    };
+    if let Err(e) = result {
         tracing::debug!("restack failed: {e}");
     }
 }
@@ -267,23 +273,27 @@ mod tests {
     }
 
     #[test]
-    fn stays_below_full_screen_windows() {
+    fn hides_under_full_screen_windows() {
         let fs = |id| id == 6;
+        let me_hidden = TopLevel { viewable: false, ..w(ME, true, MON) };
         // Desktop window (covers, not full-screen) at the bottom: be on top.
         let stack = [full(7), small(1), w(ME, true, MON), small(2)];
         assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Raise);
         let stack = [full(7), small(1), w(ME, true, MON)];
         assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Keep);
-        // A full-screen window on our monitor: go directly below it.
+        // A full-screen window on our monitor: unmap, and stay unmapped.
         let stack = [full(7), w(ME, true, MON), small(1), full(6)];
-        assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Below(6));
+        assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Hide);
         let stack = [full(7), small(1), full(6), w(ME, true, MON)];
-        assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Below(6));
-        let stack = [full(7), small(1), w(ME, true, MON), full(6)];
-        assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Keep, "stable once placed");
-        // A window raised above the full-screen one: it covers it; we stay below.
-        let stack = [full(7), w(ME, true, MON), full(6), small(2)];
+        assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Hide);
+        let stack = [full(7), small(1), full(6), me_hidden];
+        assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Keep, "stable once hidden");
+        // A small window raised above the full-screen one changes nothing.
+        let stack = [full(7), me_hidden, full(6), small(2)];
         assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Keep);
+        // It left full-screen (or closed): show again.
+        let stack = [full(7), me_hidden, small(1)];
+        assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Show);
         // Full-screen on another monitor does not cover ours.
         let other = Rect { x: 1920, ..MON };
         let stack = [w(ME, true, MON), w(6, false, other)];

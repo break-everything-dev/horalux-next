@@ -21,7 +21,7 @@ use x11rb::properties::{WmHints, WmHintsState};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
     AtomEnum, ClipOrdering, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, ImageFormat, Pixmap,
-    PropMode, Rectangle, StackMode, Window, WindowClass,
+    PropMode, Rectangle, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -76,7 +76,7 @@ pub(crate) struct Ctx<'a> {
 type Res<T> = Result<T, x11rb::errors::ReplyOrIdError>;
 
 impl Ctx<'_> {
-    /// Create, decorate and map a window showing `frame` at `pos`.
+    /// Create and decorate an (unmapped) window showing `frame` at `pos`.
     pub(crate) fn create(
         &self,
         monitor: (&str, Rect),
@@ -159,8 +159,8 @@ impl Ctx<'_> {
             win,
             &x11rb::protocol::xproto::ChangeWindowAttributesAux::new().background_pixmap(pixmap),
         )?;
-        c.map_window(win)?;
-        c.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE))?;
+        // Mapped by the stacking rule right after (not at all while a
+        // full-screen window covers the monitor and over_fullscreen is off).
         Ok(w)
     }
 

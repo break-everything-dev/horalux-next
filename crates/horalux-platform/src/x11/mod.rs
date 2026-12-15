@@ -441,7 +441,13 @@ impl X11Backend {
             return;
         }
         let over = target.over_fullscreen;
-        let Some(stack) = read_stack(&self.conn, self.root, &self.atoms, !over) else { return };
+        let Some(stack) = read_stack(&self.conn, self.root, &self.atoms, !over) else {
+            // Cannot read the stack: at least make sure the clock is shown.
+            for w in &self.windows {
+                stack::apply(&self.conn, w.win, StackAction::Show);
+            }
+            return;
+        };
         let ours: Vec<Window> = self.windows.iter().map(|w| w.win).collect();
         let mut cache: Vec<(Window, bool)> = Vec::new();
         for w in &self.windows {

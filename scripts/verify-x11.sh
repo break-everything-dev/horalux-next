@@ -84,10 +84,13 @@ for a in $ANCHORS; do
     read -r x y <<<"$(expected_pos "$a" 30 20 $W $H $SW $SH)"
     expect "anchor $a +30+20: frame rectangle" "$(bbox "$OUT/anchor-$a.png" 00c000)" "${W}x${H}+$x+$y"
     if [ "$a" = center ]; then
+        # Reference: the background just outside the frame (WMs may paint their own).
+        ref=$(pixel "$OUT/anchor-$a.png" $((x - 12)) $((y + 40)))
         check "center: red block opaque" near "$(pixel "$OUT/anchor-$a.png" $((x + 120)) $((y + 40)))" e01010 2
-        check "center: hole shows the background" near "$(pixel "$OUT/anchor-$a.png" $((x + 20)) $((y + 40)))" $BG 2
-        check_fill "$OUT/anchor-$a.png" $((x + 200)) $((y + 15)) $BG "center"
-        check "no shadow around the overlay" near "$(pixel "$OUT/anchor-$a.png" $((x - 4)) $((y + 40)))" $BG 2
+        check "center: hole shows the background" near "$(pixel "$OUT/anchor-$a.png" $((x + 20)) $((y + 40)))" \
+            "$(pixel "$OUT/anchor-$a.png" $((x - 3)) $((y + 40)))" 3
+        check_fill "$OUT/anchor-$a.png" $((x + 200)) $((y + 40)) "$(pixel "$OUT/anchor-$a.png" $((x + 280)) $((y + 40)))" "center"
+        check "no shadow around the overlay" near "$(pixel "$OUT/anchor-$a.png" $((x - 3)) $((y + 40)))" "$ref" 4
     fi
     stop_demo
 done
@@ -105,8 +108,13 @@ xprop -id "$WID" >"$OUT/xprop.txt" 2>&1
 check "override-redirect, depth 32" bash -c \
     "grep -q 'Override Redirect State: yes' '$OUT/xwininfo.txt' && grep -q 'Depth: 32' '$OUT/xwininfo.txt'"
 check "empty input shape (click-through)" bash -c "'$EX/x11_probe' shape $WID | grep -q '^input=0 '"
-check "_NET_WM_STATE above, sticky, skip taskbar/pager/switcher" bash -c \
-    "grep -q '_NET_WM_STATE(ATOM) = _NET_WM_STATE_ABOVE, _NET_WM_STATE_STICKY, _NET_WM_STATE_SKIP_TASKBAR, _NET_WM_STATE_SKIP_PAGER, _KDE_NET_WM_STATE_SKIP_SWITCHER' '$OUT/xprop.txt'"
+if [ "$WM" = mutter ]; then
+    # Mutter rewrites _NET_WM_STATE of override-redirect windows it tracks.
+    echo "   $(grep '_NET_WM_STATE(ATOM)' "$OUT/xprop.txt")"
+else
+    check "_NET_WM_STATE above, sticky, skip taskbar/pager/switcher" bash -c \
+        "grep -q '_NET_WM_STATE(ATOM) = _NET_WM_STATE_ABOVE, _NET_WM_STATE_STICKY, _NET_WM_STATE_SKIP_TASKBAR, _NET_WM_STATE_SKIP_PAGER, _KDE_NET_WM_STATE_SKIP_SWITCHER' '$OUT/xprop.txt'"
+fi
 check "WM_HINTS input = False, _COMPTON_SHADOW = 0, OSD window type" bash -c \
     "grep -q 'input focus: False' '$OUT/xprop.txt' && grep -q '_COMPTON_SHADOW(CARDINAL) = 0' '$OUT/xprop.txt' && grep -q '_KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY' '$OUT/xprop.txt'"
 # Overlay 400x200 centred: x 440..839, y 260..459; red block at 640,360.
@@ -164,8 +172,10 @@ if xwininfo -name logger-b 2>/dev/null | grep -q "Width: $SW"; then
     demo under --anchor center --offset 0,0 --size 400x200 --seconds 60 --over-fullscreen false || ko "overlay did not start"
     sleep 1.5
     shot fs-under
+    "$EX/x11_probe" stack >"$OUT/stack-under.txt"
     check "over_fullscreen = false: hidden under the full-screen window" near "$(pixel "$OUT/fs-under.png" 640 360)" 996633 2
-    check "  ... restacked directly below it (logged)" grep -q 'restack .*Below' "$OUT/under.err"
+    check "  ... by staying unmapped while covered" bash -c "grep 'Horalux clock' '$OUT/stack-under.txt' | grep -q 'viewable=no'"
+    check "  ... and mapped again by an event when it left full-screen" grep -q 'restack .*Show' "$OUT/under.err"
     wmctrl -r logger-b -b remove,fullscreen; sleep 1.5
     shot fs-left
     check "over_fullscreen = false: back on top when it leaves full-screen" near "$(pixel "$OUT/fs-left.png" 640 360)" e01010 2
@@ -207,11 +217,16 @@ else
 fi
 stop_demo
 demo grow --anchor top-right --offset 30,20 --tick --grow --seconds 30 || ko "overlay did not start"
-sleep 1.6
+nth_ready() { # n: wait until the n-th presentation, then let the compositor paint
+    local i
+    for i in $(seq 1 50); do [ "$(grep -c 'EVENT ready' "$OUT/grow.log")" -ge "$1" ] && break; sleep 0.1; done
+    sleep 0.4
+}
+nth_ready 2
 shot grow
 read -r x y <<<"$(expected_pos top-right 30 20 320 80 $SW $SH)"
 expect "resized frame (320 wide) re-anchored top-right" "$(bbox "$OUT/grow.png" 00c000)" "320x80+$x+$y"
-sleep 1
+nth_ready 3
 shot grow2
 read -r x y <<<"$(expected_pos top-right 30 20 240 80 $SW $SH)"
 expect "  ... and back to 240 wide" "$(bbox "$OUT/grow2.png" 00c000)" "240x80+$x+$y"
