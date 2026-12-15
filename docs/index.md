@@ -12,6 +12,7 @@ successor to the classic X11 `osd_clock`.
 
 | If you want to... | Read |
 |---|---|
+| Install it | {doc}`installation` |
 | Click around instead of typing | {doc}`gui` |
 | Control everything from a terminal or a keyboard shortcut | {doc}`cli` |
 | Start the clock with every login | {doc}`autostart` |
@@ -26,6 +27,7 @@ successor to the classic X11 `osd_clock`.
 :caption: Using Horalux
 :hidden:
 
+installation
 gui
 cli
 autostart

@@ -36,8 +36,9 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
   past ten"), as a sentence or a letter grid; and fully custom strftime
   patterns with extras such as `%{unix}`, `%{hex}`, `%{beat}` and
   `%{tz:Asia/Tokyo}`.
-- **31 styles**, from the original xosd look, LCD, VFD, nixie and amber CRT
-  to glass, pill, neon, paper and palettes from Catppuccin, Nord, Dracula,
+- **33 styles**, from the original xosd look, LCD, VFD, nixie, flip clock and
+  amber CRT to glass, pill, neon, paper, a Plasma accent style that follows
+  your desktop colour and palettes from Catppuccin, Nord, Dracula,
   Gruvbox, Tokyo Night, Rosé Pine and Solarized. Any installed font. Write
   your own style in a few lines of TOML.
 - **Place it anywhere.** Nine anchors, pixel offsets, any monitor or all of
@@ -51,22 +52,22 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
 
 ## Quick start
 
-You need [Rust](https://rustup.rs). No system development packages are
-needed: everything talks to the display server in pure Rust and loads
-fontconfig at run time.
+You need [Rust](https://rustup.rs) 1.95 or newer and a C linker. No system
+development packages are needed: Horalux talks to the display server in pure
+Rust and loads fontconfig at run time.
 
 ```sh
 git clone https://github.com/break-everything-dev/horalux.git
 cd horalux
-cargo build --release
+scripts/install.sh            # builds and installs into ~/.local (no root)
 
-./target/release/horalux start            # the clock appears in the top-right corner
-./target/release/horalux-gui              # open the settings window
-./target/release/horalux autostart enable # start it with every login
+horalux start                 # the clock appears in the top-right corner
+horalux autostart enable      # start it with every login
+horalux-gui                   # open the settings window (also in your app menu)
 ```
 
-To put both programs on your `PATH`, use
-`cargo install --path crates/horalux` and `cargo install --path crates/horalux-gui`.
+`scripts/install.sh --uninstall` removes it again; `PREFIX` and `DESTDIR` work
+for packagers. See [Installation](docs/installation.md) for details.
 
 A few more things to try:
 
@@ -93,6 +94,7 @@ edits as you make them; **Apply** keeps them, **Revert** goes back.
 
 ## Documentation
 
+- [Installation](docs/installation.md)
 - [Settings window](docs/gui.md)
 - [Command line](docs/cli.md)
 - [Configuration reference](docs/configuration.md)

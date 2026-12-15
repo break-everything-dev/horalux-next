@@ -2,7 +2,7 @@
 
 A **style** decides how the clock looks: font, colours, outline, shadows,
 glow, the background panel, and the colours and shapes of the analog, binary
-and word faces. Horalux ships 31 built-in styles (see the {doc}`styles`); pick one with
+and word faces. Horalux ships 33 built-in styles (see the {doc}`styles`); pick one with
 
 ```console
 $ horalux set appearance.style nord
