@@ -260,6 +260,8 @@ impl HoraluxApp {
                 .on_hover_text("Save these settings (Ctrl+S)");
                 if apply.clicked() {
                     self.apply();
+                    // The status on the left was drawn before this click: show "Saved" now.
+                    ui.ctx().request_repaint();
                 }
                 let revert = widgets::button_enabled(ui, tokens, Kind::Secondary, None, "Revert", dirty)
                     .on_hover_text("Go back to the saved settings");

@@ -312,7 +312,11 @@ pub fn sample_time(config: &Config) -> DateTime<Utc> {
 }
 
 fn render_loop(shared: &Shared, registry: &StyleRegistry, out: &Sender<Done>, ctx: &egui::Context) {
-    let mut renderer = horalux_render::Renderer::new();
+    // The renderer caches fonts and layers per scene and drops them when the
+    // scene changes, so the main preview (re-rendered every tick) gets its
+    // own and the thumbnails share another.
+    let mut main_renderer = horalux_render::Renderer::new();
+    let mut thumb_renderer = horalux_render::Renderer::new();
     loop {
         let (slot, job) = {
             let mut q = lock(shared);
@@ -336,9 +340,9 @@ fn render_loop(shared: &Shared, registry: &StyleRegistry, out: &Sender<Done>, ct
         };
         let done = match job {
             Some(job) => {
-                let (frame, warnings) =
-                    backend::render(&mut renderer, &job.config, registry, job.now, job.scale);
-                tracing::debug!("rendered {:?}", frame.as_ref().map(|f| (f.width(), f.height())));
+                let renderer =
+                    if matches!(slot, Slot::Main(_)) { &mut main_renderer } else { &mut thumb_renderer };
+                let (frame, warnings) = backend::render(renderer, &job.config, registry, job.now, job.scale);
                 let image = frame.map(|frame| {
                     let size = Vec2::new(frame.width() as f32, frame.height() as f32) / job.scale;
                     let content = frame.content_bounds().map_or(
