@@ -3,7 +3,7 @@
 //! options, and the time zone and language.
 
 use chrono::Utc;
-use eframe::egui::{self, Align2, Color32, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2};
+use eframe::egui::{self, Align2, Color32, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 use horalux_core::config::{
     BinaryLayout, ClockConfig, Config, DateFormat, DatePosition, Face, Numerals, Ticks, TimeFormat,
     WordLayout, WordPrecision,
@@ -11,7 +11,7 @@ use horalux_core::config::{
 use horalux_core::format;
 
 use crate::app::HoraluxApp;
-use crate::paint::{self, Icon};
+use crate::paint;
 use crate::pickers::{self, PickItem};
 use crate::render::{ThumbKind, config_hash};
 use crate::stage;
@@ -37,6 +37,10 @@ pub struct ClockUi {
     pub locale_query: String,
     synced: bool,
 }
+
+/// Height of a face card and of its caption.
+const CARD_H: f32 = 150.0;
+const CAPTION_H: f32 = 44.0;
 
 /// Every face, with its card text.
 const FACES: [(Face, &str, &str); 4] = [
@@ -93,33 +97,26 @@ impl HoraluxApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for &(face, name, blurb) in row {
-                    let (rect, response) = ui.allocate_exact_size(vec2(w, 132.0), Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(vec2(w, CARD_H), Sense::click());
                     let selected = config.clock.face == face;
                     let spoken = format!("{name} face: {blurb}");
                     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, &spoken));
-                    let painter = ui.painter();
                     let r = f32::from(radius::TILE);
-                    let fill = if response.hovered() { tokens.hover() } else { tokens.raised };
-                    painter.rect_filled(rect, r, if selected { tokens.accent_soft() } else { fill });
-                    let stroke = if selected {
-                        Stroke::new(1.5_f32, tokens.accent_fg)
-                    } else {
-                        Stroke::new(1.0_f32, tokens.line)
-                    };
-                    painter.rect_stroke(rect, r, stroke, StrokeKind::Inside);
-                    // Mini preview over a mini backdrop.
-                    let thumb_rect =
-                        Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(rect.width() - 16.0, 78.0));
+                    // The face alone, as large as the card allows: no date, no custom pattern.
+                    let thumb_rect = Rect::from_min_size(rect.min, vec2(rect.width(), CARD_H - CAPTION_H));
                     let mut face_config = config.clone();
                     face_config.clock.face = face;
+                    face_config.clock.date = DateFormat::None;
+                    face_config.clock.custom.clear();
                     let basis = config_hash(&face_config);
-                    let backdrop = self.backdrop;
                     let painter = ui.painter_at(thumb_rect);
-                    stage::paint_backdrop(&painter, thumb_rect, backdrop);
-                    let thumb = self.renders.thumb(ThumbKind::Face(face), ppp * 0.7, basis, || face_config);
+                    stage::paint_backdrop(&painter, thumb_rect, self.backdrop);
+                    let area = thumb_rect.shrink2(vec2(12.0, 10.0));
+                    let thumb =
+                        self.renders.thumb(ThumbKind::Face(face), area.size(), ppp, basis, || face_config);
                     match thumb {
                         Some(t) => {
-                            let (img, _) = t.place_in(thumb_rect.shrink(6.0));
+                            let (img, _) = t.place_in(area);
                             painter.image(
                                 t.texture.id(),
                                 img,
@@ -129,29 +126,23 @@ impl HoraluxApp {
                         }
                         None => face_glyph(&painter, thumb_rect, face),
                     }
-                    let painter = ui.painter();
+                    let caption = Rect::from_min_max(egui::pos2(rect.left(), thumb_rect.bottom()), rect.max);
+                    widgets::card_frame(ui, tokens, rect, thumb_rect, caption, selected, response.hovered());
+                    let painter = ui.painter().with_clip_rect(caption.shrink2(vec2(8.0, 0.0)));
                     painter.text(
-                        rect.left_bottom() + vec2(12.0, -28.0),
+                        caption.left_center() + vec2(12.0, -8.0),
                         Align2::LEFT_CENTER,
                         name,
                         font::label(),
                         tokens.text,
                     );
                     painter.text(
-                        rect.left_bottom() + vec2(12.0, -11.0),
+                        caption.left_center() + vec2(12.0, 9.0),
                         Align2::LEFT_CENTER,
                         blurb,
                         font::caption(),
                         tokens.text_dim,
                     );
-                    if selected {
-                        let badge = Rect::from_center_size(
-                            rect.right_bottom() + vec2(-18.0, -20.0),
-                            vec2(20.0, 20.0),
-                        );
-                        painter.circle_filled(badge.center(), 10.0, tokens.accent);
-                        paint::icon(painter, badge.shrink(4.0), Icon::Check, tokens.on_accent);
-                    }
                     widgets::focus_ring(ui, &response, rect, r, tokens);
                     if response.clicked() {
                         config.clock.face = face;

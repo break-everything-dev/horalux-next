@@ -40,14 +40,16 @@ pub enum ThumbKind {
     Font(String),
 }
 
-/// Identifies a thumbnail: what it shows plus a hash of everything else
-/// that affects it (clock settings, scale, date).
+/// Identifies a thumbnail: what it shows, a hash of everything else that
+/// affects the picture (clock settings, date), and the resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ThumbKey {
     /// What it shows.
     pub kind: ThumbKind,
-    /// Hash of the inputs.
-    pub hash: u64,
+    /// Hash of the inputs other than the resolution (one picture).
+    pub group: u64,
+    /// Render scale in hundredths.
+    pub scale: u32,
 }
 
 /// A rendered clock as a texture.
@@ -137,6 +139,8 @@ pub struct Renders {
     thumbs: HashMap<ThumbKey, Option<Rendered>>,
     pending: HashSet<ThumbKey>,
     order: VecDeque<ThumbKey>,
+    /// Per picture: its visible size (logical px) and its latest rendering.
+    measured: HashMap<(ThumbKind, u64), (Rect, ThumbKey)>,
     fonts: Option<Vec<FontChoice>>,
     fonts_requested: bool,
     main_warnings: Vec<String>,
@@ -173,6 +177,7 @@ impl Renders {
             thumbs: HashMap::new(),
             pending: HashSet::new(),
             order: VecDeque::new(),
+            measured: HashMap::new(),
             fonts: None,
             fonts_requested: false,
             main_warnings: Vec::new(),
@@ -199,6 +204,9 @@ impl Renders {
                 Slot::Thumb(key) => {
                     self.pending.remove(&key);
                     self.order.push_back(key.clone());
+                    if let Some(r) = &rendered {
+                        self.measured.insert((key.kind.clone(), key.group), (r.content, key.clone()));
+                    }
                     self.thumbs.insert(key, rendered);
                     while self.order.len() > MAX_THUMBS {
                         if let Some(old) = self.order.pop_front() {
@@ -236,18 +244,34 @@ impl Renders {
         &self.main_warnings
     }
 
-    /// A thumbnail, queued if needed. `basis` is a hash of every setting
-    /// that affects it besides `kind` (see [`hash_of`]); `make` builds its
-    /// configuration and is only called when the thumbnail is not cached.
+    /// A thumbnail to be shown in `area` (points), queued if needed.
+    /// `basis` is a hash of every setting that affects it besides `kind` (see
+    /// [`hash_of`]); `make` builds its configuration and is only called when
+    /// a rendering is needed.
+    ///
+    /// The first rendering measures the picture; later ones are made at the
+    /// resolution it is shown at (sharper than letting the GPU shrink it).
+    /// Until a new rendering arrives, the previous one is returned.
     pub fn thumb(
         &mut self,
         kind: ThumbKind,
-        scale: f32,
+        area: Vec2,
+        pixels_per_point: f32,
         basis: u64,
         make: impl FnOnce() -> Config,
     ) -> Option<&Rendered> {
         let today = chrono::Local::now().date_naive();
-        let key = ThumbKey { kind, hash: hash_of(&(basis, scale.to_bits(), today)) };
+        let group = hash_of(&(basis, today));
+        let measured = self.measured.get(&(kind.clone(), group)).cloned();
+        let scale = match &measured {
+            Some((content, _)) if content.width() > 0.5 && content.height() > 0.5 => {
+                let fit = (area.x / content.width()).min(area.y / content.height()).min(1.0);
+                // Round up to a twentieth so tiny layout changes reuse the rendering.
+                ((pixels_per_point * fit * 20.0).ceil() / 20.0).max(0.1)
+            }
+            _ => pixels_per_point * 0.5,
+        };
+        let key = ThumbKey { kind: kind.clone(), group, scale: (scale * 100.0).round() as u32 };
         if !self.thumbs.contains_key(&key) && !self.pending.contains(&key) {
             let config = make();
             let now = sample_time(&config);
@@ -256,6 +280,7 @@ impl Renders {
             self.shared.1.notify_one();
             self.pending.insert(key.clone());
         }
+        let key = if self.thumbs.contains_key(&key) { key } else { measured.map(|(_, k)| k)? };
         self.thumbs.get(&key).and_then(Option::as_ref)
     }
 

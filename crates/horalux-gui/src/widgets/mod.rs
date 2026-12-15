@@ -8,6 +8,12 @@
 //! Every interactive widget has an accessible name for screen readers
 //! (AccessKit, AT-SPI on Linux). A control inside a [`setting_row`] that has
 //! no name of its own is named after the row's label (see [`a11y_name`]).
+//!
+//! [`rows`] has the page structure: sections, setting rows and cards.
+
+mod rows;
+
+pub use self::rows::*;
 
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Frame, Key, Layout, Margin, Rect, Response, RichText, Role,
@@ -39,7 +45,7 @@ pub fn info_with_value(role: Role, name: &str, value: &str) -> WidgetInfo {
 }
 
 /// Run `f` with `label` as the accessible name of unnamed controls in it.
-fn with_row_name<R>(ui: &mut Ui, label: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
+pub(crate) fn with_row_name<R>(ui: &mut Ui, label: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
     let previous = ui.data(|d| d.get_temp::<String>(row_name_id()));
     ui.data_mut(|d| d.insert_temp(row_name_id(), label.to_owned()));
     let r = f(ui);
@@ -161,10 +167,13 @@ pub fn button_enabled(
         Kind::Quiet => tokens.text_dim,
     };
     match kind {
+        Kind::Primary if !enabled => {
+            // Disabled looks the same for every kind: no colour, faint text.
+            painter.rect_filled(rect, r, fade(tokens.raised, 0.6));
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, tokens.line), StrokeKind::Inside);
+        }
         Kind::Primary => {
-            let fill = if !enabled {
-                fade(tokens.accent, 0.35)
-            } else if pressed {
+            let fill = if pressed {
                 lerp_color(tokens.accent, Color32::BLACK, 0.12)
             } else if hovered {
                 lerp_color(tokens.accent, Color32::WHITE, 0.10)
@@ -190,7 +199,7 @@ pub fn button_enabled(
             }
         }
     }
-    let fg = if enabled { fg } else { fade(fg, if kind == Kind::Primary { 0.7 } else { 0.4 }) };
+    let fg = if enabled { fg } else { tokens.text_faint };
     let mut x = rect.left() + pad;
     if let Some(icon) = icon {
         paint::icon(painter, Rect::from_min_size(pos2(x, rect.center().y - 8.0), vec2(16.0, 16.0)), icon, fg);
@@ -225,7 +234,7 @@ pub fn chip(ui: &mut Ui, tokens: &Tokens, text: &str, selected: bool) -> Respons
     let r = rect.height() / 2.0;
     let hovered = response.hovered();
     let (fill, fg, stroke) = if selected {
-        (tokens.accent_soft(), tokens.text, Stroke::new(1.0_f32, fade(tokens.accent_fg, 0.85)))
+        (tokens.accent_soft(), tokens.text, tokens.selected_stroke())
     } else if hovered {
         (tokens.raised, tokens.text, Stroke::new(1.0_f32, tokens.line))
     } else {
@@ -250,22 +259,15 @@ pub fn switch(ui: &mut Ui, tokens: &Tokens, on: &mut bool) -> Response {
     let t = ui.ctx().animate_bool_responsive(response.id, *on);
     let painter = ui.painter();
     let r = rect.height() / 2.0;
+    // Off: an outlined track (its edge meets 3:1 against the card) with a
+    // grey knob. On: an accent track with a knob in the accent's text colour.
     painter.rect_filled(rect, r, lerp_color(tokens.raised, tokens.accent, t));
-    painter.rect_stroke(rect, r, Stroke::new(1.0_f32, fade(tokens.line, 1.0 - t)), StrokeKind::Inside);
+    let edge = Stroke::new(1.5_f32, lerp_color(tokens.control_edge, tokens.accent, t));
+    painter.rect_stroke(rect, r, edge, StrokeKind::Inside);
     let x = egui::lerp(rect.left() + r..=rect.right() - r, t);
     let knob = pos2(x, rect.center().y);
-    painter.circle_filled(knob + vec2(0.0, 1.0), r - 3.0, Color32::from_black_alpha(45));
-    let knob_color = if t > 0.5 {
-        tokens.on_accent
-    } else if tokens.dark {
-        tokens.text_dim
-    } else {
-        Color32::WHITE
-    };
-    painter.circle_filled(knob, r - 3.5, knob_color);
-    if !tokens.dark && t <= 0.5 {
-        painter.circle_stroke(knob, r - 3.5, Stroke::new(1.0_f32, tokens.line));
-    }
+    let knob_color = lerp_color(tokens.text_dim, tokens.on_accent, t);
+    painter.circle_filled(knob, r - 5.0 + 1.5 * t, knob_color);
     focus_ring(ui, &response, rect, r, tokens);
     response
 }
@@ -324,7 +326,7 @@ pub fn slider(
     response.widget_info(|| WidgetInfo::slider(true, now, &name));
     let t = if hi > lo { to_t(*value) } else { 0.0 };
     let painter = ui.painter();
-    painter.rect_filled(track, 2.5, tokens.raised);
+    painter.rect_filled(track, 2.5, fade(tokens.control_edge, 0.55));
     let fill = Rect::from_min_max(track.left_top(), pos2(track.left() + track.width() * t, track.bottom()));
     if fill.width() > 0.5 {
         painter.rect_filled(fill, 2.5, tokens.accent);
@@ -368,121 +370,6 @@ pub fn slider_row(
     response.unwrap_or_else(|| ui.label(""))
 }
 
-/// A card container.
-pub fn card(tokens: &Tokens) -> Frame {
-    Frame::new()
-        .fill(tokens.surface)
-        .stroke(Stroke::new(1.0_f32, tokens.line))
-        .corner_radius(CornerRadius::same(radius::CARD))
-        .inner_margin(Margin::symmetric(20, 16))
-}
-
-/// A titled group inside a page: title, optional help, then a card.
-pub fn section<R>(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    title: &str,
-    help: &str,
-    content: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    ui.label(RichText::new(title).font(font::title()).color(tokens.text));
-    if !help.is_empty() {
-        ui.add(egui::Label::new(RichText::new(help).font(font::caption()).color(tokens.text_dim)).wrap());
-    }
-    ui.add_space(2.0);
-    let inner = card(tokens)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            content(ui)
-        })
-        .inner;
-    ui.add_space(space::XL);
-    inner
-}
-
-/// A hairline between rows inside a card.
-pub fn divider(ui: &mut Ui, tokens: &Tokens) {
-    ui.add_space(2.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, tokens.line);
-    ui.add_space(space::S + 2.0);
-}
-
-/// One setting: label and help on the left, the control on the right, both
-/// centred vertically on the row. `key` is a dotted config key whose
-/// documentation becomes the label's tooltip.
-pub fn setting_row<R>(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    label: &str,
-    help: &str,
-    key: Option<&str>,
-    control: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    let row_w = ui.available_width();
-    let control_w = (row_w * 0.58).clamp(200.0, 460.0);
-    let text_w = (row_w - control_w - space::L).max(120.0);
-    let label_g = ui.painter().layout(label.to_owned(), font::label(), tokens.text, text_w);
-    let help_g = (!help.is_empty())
-        .then(|| ui.painter().layout(help.to_owned(), font::caption(), tokens.text_dim, text_w));
-    let text_h = label_g.size().y + help_g.as_ref().map_or(0.0, |g| g.size().y + 2.0);
-    let top_left = ui.cursor().min;
-    let base_h = (text_h + 8.0).max(40.0);
-    let area = Rect::from_min_size(pos2(top_left.x + row_w - control_w, top_left.y), vec2(control_w, base_h));
-    let mut child =
-        ui.new_child(egui::UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)));
-    let inner = with_row_name(&mut child, label, control);
-    let h = base_h.max(child.min_rect().height());
-    let y = top_left.y + (h - text_h) / 2.0;
-    let label_rect = Rect::from_min_size(pos2(top_left.x, y), label_g.size());
-    let help_pos = pos2(top_left.x, label_rect.bottom() + 2.0);
-    ui.painter().galley(label_rect.min, label_g, tokens.text);
-    if let Some(g) = help_g {
-        ui.painter().galley(help_pos, g, tokens.text_dim);
-    }
-    if let Some(doc) = key.and_then(horalux_core::config::keys::find) {
-        let id = ui.scope_id().with(("setting", label));
-        ui.interact(label_rect, id, Sense::hover())
-            .on_hover_text(format!("{}\n\n{} = {}", doc.doc, doc.key, doc.values));
-    }
-    let row = Rect::from_min_size(top_left, vec2(row_w, h)).union(child.min_rect());
-    // Rows are spaced by the item spacing alone, so a card's last row
-    // leaves no extra gap above the card's padding.
-    ui.advance_cursor_after_rect(row);
-    inner
-}
-
-/// A setting whose control is too wide for the right-hand column (a row of
-/// chips): label and help, then the control below, left-aligned.
-pub fn setting_stack<R>(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    label: &str,
-    help: &str,
-    key: Option<&str>,
-    control: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    ui.add_space(4.0);
-    let r = ui.label(RichText::new(label).font(font::label()).color(tokens.text));
-    if let Some(doc) = key.and_then(horalux_core::config::keys::find) {
-        r.on_hover_text(format!("{}\n\n{} = {}", doc.doc, doc.key, doc.values));
-    }
-    if !help.is_empty() {
-        ui.add_space(-6.0);
-        ui.add(egui::Label::new(RichText::new(help).font(font::caption()).color(tokens.text_dim)).wrap());
-    }
-    ui.add_space(2.0);
-    let builder = egui::UiBuilder::new().accessibility_role(Role::RadioGroup).accessibility_label(label);
-    let inner = ui
-        .scope_builder(builder, |ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            with_row_name(ui, label, |ui| ui.horizontal_wrapped(control).inner)
-        })
-        .inner;
-    ui.add_space(6.0);
-    inner
-}
-
 /// A row of segment buttons; returns true when the value changed.
 pub fn segmented<T: PartialEq + Copy>(
     ui: &mut Ui,
@@ -521,18 +408,13 @@ pub fn segmented_enabled<T: PartialEq + Copy>(
                             WidgetInfo::selected(Role::RadioButton, enabled, selected, *label)
                         });
                         let r = f32::from(radius::CONTROL - 1);
-                        if selected {
-                            let fill = if tokens.dark { tokens.hover() } else { tokens.surface };
-                            ui.painter().rect_filled(rect, r, fill);
-                            ui.painter().rect_stroke(
-                                rect,
-                                r,
-                                Stroke::new(
-                                    1.0_f32,
-                                    if tokens.dark { fade(tokens.text, 0.08) } else { tokens.line },
-                                ),
-                                StrokeKind::Inside,
-                            );
+                        if selected && enabled {
+                            // The one selection style (as chips and cards).
+                            ui.painter().rect_filled(rect, r, tokens.surface);
+                            ui.painter().rect_filled(rect, r, tokens.accent_soft());
+                            ui.painter().rect_stroke(rect, r, tokens.selected_stroke(), StrokeKind::Inside);
+                        } else if selected {
+                            ui.painter().rect_filled(rect, r, tokens.surface);
                         } else if enabled && response.hovered() {
                             ui.painter().rect_filled(rect, r, fade(tokens.hover(), 0.6));
                         }

@@ -142,7 +142,7 @@ impl HoraluxApp {
         let now = Utc::now();
         let config = self.session.draft().clone();
         let ppp = ui.ctx().pixels_per_point();
-        let inner = rect.shrink(24.0);
+        let inner = rect.shrink2(vec2(24.0, 14.0));
         let rendered = self.renders.main(&config, now, ppp).cloned();
         match rendered {
             Some(r) => {

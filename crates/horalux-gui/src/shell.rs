@@ -72,15 +72,20 @@ impl HoraluxApp {
                 bottom: 12,
             }))
             .show(ui, |ui| self.sidebar(ui, &tokens, compact));
-        egui::Panel::bottom("actions")
-            .show_separator_line(false)
-            .frame(Frame::new().fill(tokens.bg).inner_margin(Margin {
-                left: 28,
-                right: 28,
-                top: 10,
-                bottom: 12,
-            }))
-            .show(ui, |ui| self.action_bar(ui, &tokens));
+        // The System page has nothing to apply: the bar appears there only
+        // while changes made on other pages are unsaved (or being saved).
+        let footer = self.page != Page::System || self.session.is_dirty() || self.session.is_saving();
+        if footer {
+            egui::Panel::bottom("actions")
+                .show_separator_line(false)
+                .frame(Frame::new().fill(tokens.bg).inner_margin(Margin {
+                    left: 28,
+                    right: 28,
+                    top: 10,
+                    bottom: 12,
+                }))
+                .show(ui, |ui| self.action_bar(ui, &tokens));
+        }
         let margin = if compact { 20 } else { 28 };
         egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.bg).inner_margin(Margin {
@@ -375,13 +380,15 @@ impl HoraluxApp {
 
     fn close_dialog(&mut self, ctx: &egui::Context, tokens: &Tokens) {
         let mut choice = None;
-        let modal = egui::Modal::new(Id::unique("unsaved")).frame(
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0_f32, tokens.line))
-                .corner_radius(CornerRadius::same(radius::CARD))
-                .inner_margin(Margin::same(22)),
-        );
+        let modal = egui::Modal::new(Id::unique("unsaved"))
+            .backdrop_color(Color32::from_black_alpha(if tokens.dark { 150 } else { 110 }))
+            .frame(
+                Frame::new()
+                    .fill(tokens.surface)
+                    .stroke(Stroke::new(1.0_f32, tokens.line))
+                    .corner_radius(CornerRadius::same(radius::CARD))
+                    .inner_margin(Margin::same(22)),
+            );
         let response = modal.show(ctx, |ui| {
             ui.set_width(420.0);
             // The dialog's name for screen readers.

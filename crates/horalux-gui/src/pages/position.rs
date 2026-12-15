@@ -3,9 +3,7 @@
 //! 3×3 anchor picker, offsets with nudge buttons, the monitor choice and the
 //! full-screen switch.
 
-use eframe::egui::{
-    self, Align2, Color32, DragValue, Key, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, vec2,
-};
+use eframe::egui::{self, Align2, Color32, Key, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, vec2};
 use horalux_core::config::{Config, OutputSelector, limits};
 use horalux_core::output::OutputInfo;
 use horalux_core::placement::{self, Align as Axis, Anchor};
@@ -16,6 +14,9 @@ use crate::pickers::{self, PickItem};
 use crate::stage;
 use crate::theme::{Tokens, fade, font, radius, space};
 use crate::widgets::{self, setting_row};
+
+/// Smallest size of the clock's handle on the monitor map, in points.
+const HANDLE: egui::Vec2 = egui::Vec2::new(44.0, 24.0);
 
 /// UI state of the Position page.
 #[derive(Debug, Default)]
@@ -116,6 +117,7 @@ impl HoraluxApp {
         let clock = clock.unwrap_or(vec2(150.0, 56.0));
         let size = (clock.x.round().max(1.0) as u32, clock.y.round().max(1.0) as u32);
         let mut clock_rects = Vec::new();
+        let mut monitors_with_clock = Vec::new();
         for (i, o) in outputs.iter().enumerate() {
             let r = Rect::from_min_max(
                 to_screen(o.x, o.y),
@@ -125,15 +127,13 @@ impl HoraluxApp {
             let target = targets.contains(&i);
             let screen = ui.painter_at(r);
             stage::paint_backdrop(&screen, r, self.backdrop);
-            painter.rect_stroke(
-                r,
-                6.0,
-                Stroke::new(
-                    if target { 2.0_f32 } else { 1.0 },
-                    if target { tokens.accent_fg } else { tokens.line },
-                ),
-                StrokeKind::Outside,
-            );
+            if target {
+                painter.rect_stroke(r, 4.0, Stroke::new(2.0_f32, tokens.accent_fg), StrokeKind::Outside);
+            } else {
+                // Monitors without the clock recede; no outline, so nothing
+                // looks selected that is not.
+                screen.rect_filled(r, 0.0, Color32::from_black_alpha(110));
+            }
             let label = format!("{} · {}×{}", o.name, o.width, o.height);
             let label_pos = r.left_bottom() + vec2(8.0, -8.0);
             let galley = painter.layout_no_wrap(label, font::caption(), Color32::WHITE);
@@ -144,6 +144,7 @@ impl HoraluxApp {
             painter.rect_filled(pill, 8.0, Color32::from_black_alpha(120));
             painter.galley(pill.min + vec2(6.0, 2.0), galley, Color32::WHITE);
             if target {
+                monitors_with_clock.push(r);
                 let (cx, cy) = placement::place(
                     config.position.anchor,
                     (config.position.offset[0], config.position.offset[1]),
@@ -159,16 +160,20 @@ impl HoraluxApp {
         // The clock itself, drawn at the diagram's scale inside a highlight
         // that stays big enough to see and grab.
         let rendered = self.renders.main(config, chrono::Utc::now(), ui.ctx().pixels_per_point()).cloned();
-        for c in &clock_rects {
-            let hit = Rect::from_center_size(c.center(), c.size().max(vec2(22.0, 14.0)));
-            let glow = fade(tokens.accent, if dragging { 0.55 } else { 0.35 });
-            painter.rect_filled(hit.expand(3.0), 5.0, glow);
-            painter.rect_stroke(
-                hit.expand(3.0),
-                5.0,
-                Stroke::new(1.5_f32, tokens.accent),
-                StrokeKind::Outside,
-            );
+        let hover = response.hover_pos();
+        for (c, monitor) in clock_rects.iter().zip(&monitors_with_clock) {
+            // A handle at least 44×24 around the clock (which is often only a
+            // few pixels at this scale), kept inside its monitor.
+            let size = (c.size() + vec2(10.0, 8.0)).max(vec2(HANDLE.x, HANDLE.y));
+            let mut handle = Rect::from_center_size(c.center(), size);
+            let shift_x =
+                (monitor.left() - handle.left()).max(0.0) + (monitor.right() - handle.right()).min(0.0);
+            let shift_y =
+                (monitor.top() - handle.top()).max(0.0) + (monitor.bottom() - handle.bottom()).min(0.0);
+            handle = handle.translate(vec2(shift_x, shift_y));
+            let hot = dragging || hover.is_some_and(|p| handle.contains(p));
+            painter.rect_filled(handle, 6.0, fade(tokens.accent, if hot { 0.55 } else { 0.32 }));
+            painter.rect_stroke(handle, 6.0, Stroke::new(1.5_f32, tokens.accent), StrokeKind::Inside);
             match &rendered {
                 Some(r) => {
                     painter.image(
@@ -274,30 +279,7 @@ impl HoraluxApp {
         ] {
             setting_row(ui, tokens, label, &help, Some("position.offset"), |ui| {
                 let v = &mut config.position.offset[i];
-                // Right to left: +10, +1, the value, −1, −10.
-                for (delta, text) in [(10, "+10"), (1, "+1")] {
-                    let name =
-                        format!("{label}: plus {delta} {}", if delta == 1 { "pixel" } else { "pixels" });
-                    let r = widgets::button(ui, tokens, widgets::Kind::Secondary, None, text)
-                        .accessible_name(name);
-                    if r.clicked() {
-                        *v = clamp_offset(*v + delta);
-                    }
-                }
-                ui.add_sized(
-                    vec2(72.0, 30.0),
-                    DragValue::new(v).range(limits::OFFSET).speed(1.0).suffix(" px"),
-                )
-                .accessible_name(format!("{label} in pixels"));
-                for (delta, text) in [(-1, "−1"), (-10, "−10")] {
-                    let name =
-                        format!("{label}: minus {} {}", -delta, if delta == -1 { "pixel" } else { "pixels" });
-                    let r = widgets::button(ui, tokens, widgets::Kind::Secondary, None, text)
-                        .accessible_name(name);
-                    if r.clicked() {
-                        *v = clamp_offset(*v + delta);
-                    }
-                }
+                pickers::spin_field(ui, tokens, v, limits::OFFSET, " px", label);
             });
         }
         let outputs = self.daemon.outputs.clone();

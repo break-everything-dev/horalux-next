@@ -8,7 +8,8 @@ mod position;
 mod style;
 mod system;
 
-use eframe::egui::{self, Ui};
+use eframe::egui::{self, Color32, Ui};
+use horalux_core::config::Face;
 
 pub use self::behaviour::BehaviourUi;
 pub use self::clock::ClockUi;
@@ -16,8 +17,11 @@ pub use self::position::PositionUi;
 pub use self::style::StyleUi;
 
 use crate::app::HoraluxApp;
-use crate::paint::Icon;
+use crate::paint::{self, Icon};
 use crate::theme::{Tokens, space};
+
+/// Height of the fades where content scrolls out of view.
+const FADE: f32 = 28.0;
 
 /// Widest the settings column gets; wider windows leave a margin.
 const MAX_CONTENT: f32 = 900.0;
@@ -108,11 +112,19 @@ impl HoraluxApp {
     /// scrolling settings column.
     pub(crate) fn page_body(&mut self, ui: &mut Ui, tokens: &Tokens) {
         if self.page.has_stage() {
-            let h = (ui.available_height() * 0.36).clamp(170.0, 320.0);
+            // Tall faces (a dial, a dot grid) get a taller stage. The height
+            // depends on the window and the face only, never on other
+            // settings, so dragging a slider never moves the controls.
+            let share = match self.session.draft().clock.face {
+                Face::Analog | Face::Binary => 0.47,
+                Face::Digital | Face::Word => 0.38,
+            };
+            let target = (ui.available_height() * share).clamp(190.0, 400.0);
+            let h = ui.ctx().animate_value_with_time(egui::Id::unique("stage-height"), target, 0.2);
             self.stage(ui, tokens, h);
-            ui.add_space(space::L);
+            ui.add_space(space::M);
         }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let output = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             // Leave room for the floating scroll bar on the right.
             let w = (ui.available_width() - 14.0).min(MAX_CONTENT);
             ui.set_max_width(w);
@@ -123,8 +135,22 @@ impl HoraluxApp {
                 Page::Behaviour => self.page_behaviour(ui, tokens),
                 Page::System => self.page_system(ui, tokens),
             }
-            ui.add_space(space::S);
+            ui.add_space(space::L);
         });
+        // Content scrolling under the stage or the action bar fades out
+        // instead of being cut off.
+        let view = output.inner_rect;
+        let below = output.content_size.y - output.state.clamped_offset().y - view.height();
+        let fade = |top: f32, from: Color32, to: Color32| {
+            let r = egui::Rect::from_min_size(egui::pos2(view.left(), top), egui::vec2(view.width(), FADE));
+            paint::gradient_rect(ui.painter(), r, [from, from, to, to]);
+        };
+        if below > 1.0 {
+            fade(view.bottom() - FADE, Color32::TRANSPARENT, tokens.bg);
+        }
+        if output.state.clamped_offset().y > 1.0 {
+            fade(view.top(), tokens.bg, Color32::TRANSPARENT);
+        }
     }
 }
 

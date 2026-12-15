@@ -35,6 +35,9 @@ pub struct Tokens {
     pub text_dim: Color32,
     /// Hints and disabled text.
     pub text_faint: Color32,
+    /// Edges of controls that must stand out from `surface` by 3:1 (WCAG
+    /// non-text contrast): the outline of an off switch, slider tracks.
+    pub control_edge: Color32,
     /// The accent, for fills (selected states, the primary button).
     pub accent: Color32,
     /// The accent as text or a thin stroke on `bg`/`surface` (contrast-adjusted).
@@ -67,6 +70,7 @@ pub const DARK: Tokens = Tokens {
     text: hex(0xebedf1),
     text_dim: hex(0xa7adb8),
     text_faint: hex(0x737985),
+    control_edge: hex(0x6f7581),
     accent: LUME,
     accent_fg: hex(0xf5b55c),
     on_accent: hex(0x1a1206),
@@ -86,6 +90,7 @@ pub const LIGHT: Tokens = Tokens {
     text: hex(0x1a1d23),
     text_dim: hex(0x535a66),
     text_faint: hex(0x8a909a),
+    control_edge: hex(0x7d838e),
     accent: LUME,
     accent_fg: hex(0xa65f00),
     on_accent: hex(0x1a1206),
@@ -120,6 +125,12 @@ impl Tokens {
     /// A soft tint of the accent for selected backgrounds.
     pub fn accent_soft(&self) -> Color32 {
         fade(self.accent, if self.dark { 0.20 } else { 0.16 })
+    }
+
+    /// The outline of anything selected (chips, segments, cards, list rows):
+    /// together with [`Tokens::accent_soft`] the one selection style.
+    pub fn selected_stroke(&self) -> egui::Stroke {
+        egui::Stroke::new(1.0_f32, fade(self.accent_fg, 0.85))
     }
 
     /// The background of a hovered row or control.
@@ -215,9 +226,13 @@ pub mod font {
     pub fn label_small() -> FontId {
         FontId::new(12.5, semibold())
     }
-    /// Card and section titles.
+    /// Dialog and card titles.
     pub fn title() -> FontId {
         FontId::new(16.0, semibold())
+    }
+    /// Section headings: clearly above the 14 pt row labels.
+    pub fn section() -> FontId {
+        FontId::new(18.5, display())
     }
     /// Page titles.
     pub fn heading() -> FontId {
@@ -294,8 +309,14 @@ pub fn install_style(ctx: &egui::Context, dark: &Tokens, light: &Tokens) {
             s.icon_spacing = 8.0;
             s.menu_margin = Margin::same(6);
             s.window_margin = Margin::same(20);
+            // Thin overlay scroll bars in a soft tint of the text colour; they
+            // widen when the pointer comes near.
+            s.scroll = egui::style::ScrollStyle::floating();
             s.scroll.bar_width = 8.0;
-            s.scroll.floating = true;
+            s.scroll.floating_width = 3.0;
+            s.scroll.dormant_handle_opacity = 0.22;
+            s.scroll.active_handle_opacity = 0.32;
+            s.scroll.interact_handle_opacity = 0.5;
             style.animation_time = 0.12;
             style.interaction.tooltip_delay = 0.4;
             style.interaction.selectable_labels = false;
@@ -346,7 +367,7 @@ fn visuals(t: &Tokens) -> Visuals {
 
     w.inactive.bg_fill = t.raised;
     w.inactive.weak_bg_fill = t.raised;
-    w.inactive.bg_stroke = Stroke::NONE;
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, t.line);
     w.inactive.fg_stroke = Stroke::new(1.0_f32, t.text);
     w.inactive.corner_radius = control;
     w.inactive.expansion = 0.0;

@@ -20,7 +20,8 @@ the Horalux daemon, which the window controls.
   screen follows along**, about ten times a second at most, so you can judge a
   colour or a position against your own desktop.
 * **Apply, Revert, Defaults.** The bar at the bottom works like KDE System
-  Settings. Changes show on screen at once but are not saved until you press
+  Settings (on the System page it appears only while something is unsaved).
+  Changes show on screen at once but are not saved until you press
   **Apply** (Ctrl+S). **Revert** puts the saved settings back, on screen too.
   **Defaults** loads the default settings into the window; nothing changes
   for good until you apply them. While something is unsaved the bar says
@@ -78,7 +79,9 @@ token to add it. See [](formats.md) for the full reference.
 
 The gallery shows **every style**, built-in and your own (from
 `~/.local/share/horalux/styles/`), rendered with your current face and
-format. Search by name or description, or filter by tag. Click one to use it.
+format. Styles made for light desktops are shown over a light backdrop
+(unless you pick another backdrop in the preview). Search by name or
+description, or filter by tag. Click one to use it.
 
 Under **Adjust**, fine-tune the style without editing it:
 
@@ -108,8 +111,8 @@ keys** (with Shift for 10 px steps). Below:
 
 * **Corner or edge**: nine positions; arrow keys work here too.
 * **Horizontal and vertical offset**: the distance from the anchored edge (or
-  a shift from the centre), with −10, −1, +1 and +10 buttons and a field you
-  can drag or type into.
+  a shift from the centre). Type a value, drag the field, use the arrow keys
+  in it, or press − and + (with Shift, steps of 10).
 * **Monitor**: automatic (the focused monitor on Wayland, the primary one on
   X11), all monitors, the primary monitor, or a specific one.
 * **Over full-screen windows**: keep the clock above videos and games, or let

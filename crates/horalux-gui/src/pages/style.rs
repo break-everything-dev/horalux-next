@@ -3,8 +3,8 @@
 //! an expander, the `[appearance.override]` TOML.
 
 use eframe::egui::{
-    self, Align2, Color32, Id, Key, PopupCloseBehavior, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, pos2, vec2,
+    self, Align2, Color32, Id, Key, PopupCloseBehavior, Rect, RichText, Role, Sense, Ui, WidgetInfo, pos2,
+    vec2,
 };
 use horalux_core::config::{Appearance, Config, limits};
 use horalux_core::style::{Style, StyleInfo, merge_tables};
@@ -13,8 +13,8 @@ use crate::app::HoraluxApp;
 use crate::paint::{self, Icon};
 use crate::pickers;
 use crate::render::{ThumbKind, config_hash};
-use crate::stage;
-use crate::theme::{Tokens, fade, font, radius, space};
+use crate::stage::{self, Backdrop};
+use crate::theme::{Tokens, font, radius, space};
 use crate::widgets::{self, setting_row};
 
 /// UI state of the Style page.
@@ -55,6 +55,18 @@ pub fn filter_styles<'a>(styles: &'a [StyleInfo], query: &str, tag: Option<&str>
 /// Tags that describe construction rather than look; not offered as filters.
 const STRUCTURAL_TAGS: [&str; 2] = ["panel", "no-panel"];
 
+/// The backdrop of a style's card. With the default wallpaper backdrop,
+/// styles made for light desktops (tag `light`) are shown over a light one,
+/// as they would be used; an explicit dark, light or checkerboard choice
+/// applies to every card.
+pub fn gallery_backdrop(chosen: Backdrop, info: &StyleInfo) -> Backdrop {
+    if chosen == Backdrop::Wallpaper && info.tags.iter().any(|t| t == "light") {
+        Backdrop::Light
+    } else {
+        chosen
+    }
+}
+
 /// The most common tags, most frequent first (ties alphabetically).
 pub fn top_tags(styles: &[StyleInfo], max: usize) -> Vec<String> {
     let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
@@ -89,9 +101,15 @@ impl HoraluxApp {
         let mut config = draft.clone();
         let total = self.daemon.styles.len();
         let count = if total == 1 { "1 style".to_owned() } else { format!("{total} styles") };
-        widgets::section(ui, tokens, "Style", &format!("{count}, shown with your clock settings."), |ui| {
-            self.gallery(ui, tokens, &mut config);
-        });
+        widgets::section(
+            ui,
+            tokens,
+            "Choose a style",
+            &format!("{count}, shown with your clock settings."),
+            |ui| {
+                self.gallery(ui, tokens, &mut config);
+            },
+        );
         widgets::section(ui, tokens, "Adjust", "These apply on top of the style.", |ui| {
             self.tweaks(ui, tokens, &mut config);
         });
@@ -151,50 +169,38 @@ impl HoraluxApp {
                     let r = f32::from(radius::TILE);
                     let thumb_rect = Rect::from_min_size(rect.min, vec2(w, h - 40.0));
                     let painter = ui.painter_at(thumb_rect);
-                    stage::paint_backdrop(&painter, thumb_rect, self.backdrop);
+                    stage::paint_backdrop(&painter, thumb_rect, gallery_backdrop(self.backdrop, info));
                     let mut style_config = base.clone();
                     style_config.appearance.style = info.id.clone();
                     // Render lazily: only cards scrolled into view ask for a thumbnail.
+                    let area = thumb_rect.shrink2(vec2(12.0, 9.0));
                     let thumb = if ui.is_rect_visible(rect) {
-                        self.renders
-                            .thumb(ThumbKind::Style(info.id.clone()), ppp * 0.55, basis, || style_config)
+                        self.renders.thumb(ThumbKind::Style(info.id.clone()), area.size(), ppp, basis, || {
+                            style_config
+                        })
                     } else {
                         None
                     };
                     if let Some(t) = thumb {
-                        let (img, _) = t.place_in(thumb_rect.shrink2(vec2(10.0, 8.0)));
+                        let (img, _) = t.place_in(area);
                         painter.image(
                             t.texture.id(),
                             img,
                             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                             Color32::WHITE,
                         );
-                    } else {
-                        painter.text(
-                            thumb_rect.center(),
-                            Align2::CENTER_CENTER,
-                            &info.name,
-                            font::title(),
-                            Color32::from_white_alpha(200),
-                        );
                     }
-                    let p = ui.painter();
-                    // Round the thumbnail's top corners into the card.
                     let info_rect = Rect::from_min_max(pos2(rect.left(), thumb_rect.bottom()), rect.max);
-                    p.rect_filled(
+                    widgets::card_frame(
+                        ui,
+                        tokens,
+                        rect,
+                        thumb_rect,
                         info_rect,
-                        egui::CornerRadius { nw: 0, ne: 0, sw: radius::TILE, se: radius::TILE },
-                        if selected { tokens.accent_soft() } else { tokens.raised },
+                        selected,
+                        response.hovered(),
                     );
-                    mask_top_corners(p, thumb_rect, r, tokens.surface);
-                    let stroke = if selected {
-                        Stroke::new(2.0_f32, tokens.accent_fg)
-                    } else if response.hovered() {
-                        Stroke::new(1.0_f32, fade(tokens.text, 0.35))
-                    } else {
-                        Stroke::new(1.0_f32, tokens.line)
-                    };
-                    p.rect_stroke(rect, r, stroke, StrokeKind::Inside);
+                    let p = ui.painter();
                     p.text(
                         info_rect.left_center() + vec2(12.0, -8.0),
                         Align2::LEFT_CENTER,
@@ -217,16 +223,6 @@ impl HoraluxApp {
                         font::caption(),
                         tokens.text_dim,
                     );
-                    if selected {
-                        let c = pos2(rect.right() - 16.0, rect.top() + 16.0);
-                        p.circle_filled(c, 10.0, tokens.accent);
-                        paint::icon(
-                            p,
-                            Rect::from_center_size(c, vec2(12.0, 12.0)),
-                            Icon::Check,
-                            tokens.on_accent,
-                        );
-                    }
                     widgets::focus_ring(ui, &response, rect, r, tokens);
                     let tip = if info.builtin {
                         info.description.clone()
@@ -405,7 +401,8 @@ impl HoraluxApp {
                                 rect.max - vec2(8.0, 3.0),
                             );
                             if let Some(t) =
-                                renders.thumb(kind, ppp, basis ^ u64::from(tokens.dark), || sample)
+                                renders
+                                    .thumb(kind, slot.size(), ppp, basis ^ u64::from(tokens.dark), || sample)
                             {
                                 // Right-align the visible letters, not the transparent margin.
                                 let c = t.content;
@@ -522,24 +519,6 @@ fn capitalise(s: &str) -> String {
     c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
 }
 
-/// Paint `color` outside the rounded top corners of `rect`.
-fn mask_top_corners(p: &egui::Painter, rect: Rect, r: f32, color: Color32) {
-    for (corner, sx) in [(rect.left_top(), 1.0), (rect.right_top(), -1.0)] {
-        let center = corner + vec2(sx * r, r);
-        let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(corner, color);
-        for i in 0..=10 {
-            let t = i as f32 / 10.0 * std::f32::consts::FRAC_PI_2;
-            let d = vec2(-sx * t.cos(), -t.sin());
-            mesh.colored_vertex(center + d * r, color);
-        }
-        for i in 1..11u32 {
-            mesh.add_triangle(0, i, i + 1);
-        }
-        p.add(egui::Shape::mesh(mesh));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,6 +552,15 @@ mod tests {
         let glass = horalux_core::style::StyleRegistry::builtin();
         let table = glass.get("glass").map(|e| &e.table);
         parse_override(SAMPLE_OVERRIDE, table).unwrap();
+    }
+
+    #[test]
+    fn light_styles_get_a_light_backdrop_by_default() {
+        let paper = info("paper", &["modern", "light"]);
+        let thin = info("hairline", &["light-weight"]);
+        assert_eq!(gallery_backdrop(Backdrop::Wallpaper, &paper), Backdrop::Light);
+        assert_eq!(gallery_backdrop(Backdrop::Wallpaper, &thin), Backdrop::Wallpaper);
+        assert_eq!(gallery_backdrop(Backdrop::Dark, &paper), Backdrop::Dark, "an explicit choice wins");
     }
 
     #[test]

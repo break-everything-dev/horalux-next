@@ -140,16 +140,23 @@ fn pick_row(ui: &mut Ui, tokens: &Tokens, item: &PickItem, selected: bool, revea
 
 /// The frame of drop-downs.
 pub fn popup_frame(tokens: &Tokens) -> Frame {
+    // Raised above the page: a lighter fill and edge in the dark theme (a
+    // shadow alone is invisible on a dark page), a soft wide shadow in both.
+    let (fill, edge) = if tokens.dark {
+        (crate::theme::lerp_color(tokens.surface, tokens.text, 0.04), fade(tokens.text, 0.16))
+    } else {
+        (tokens.surface, tokens.line)
+    };
     Frame::new()
-        .fill(tokens.surface)
-        .stroke(Stroke::new(1.0_f32, tokens.line))
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, edge))
         .corner_radius(CornerRadius::same(radius::CARD))
         .inner_margin(Margin::same(8))
         .shadow(egui::Shadow {
-            offset: [0, 8],
-            blur: 24,
-            spread: 0,
-            color: Color32::from_black_alpha(if tokens.dark { 120 } else { 40 }),
+            offset: [0, 10],
+            blur: 32,
+            spread: 2,
+            color: Color32::from_black_alpha(if tokens.dark { 170 } else { 60 }),
         })
 }
 
@@ -211,6 +218,63 @@ pub fn anchor_picker(ui: &mut Ui, tokens: &Tokens, anchor: &mut Anchor) -> bool 
     }
     widgets::focus_ring(ui, &response, rect, 8.0, tokens);
     changed
+}
+
+/// A compact number field: `−`, the value (drag it, type it, or use the
+/// arrow keys while it has focus), `+`. Shift+click on − or + steps by 10.
+/// `name` is the accessible name ("Horizontal offset"). Returns true when
+/// the value changed.
+pub fn spin_field(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    value: &mut i32,
+    range: std::ops::RangeInclusive<i32>,
+    suffix: &str,
+    name: &str,
+) -> bool {
+    let before = *value;
+    let size = vec2(30.0 + 80.0 + 30.0 + 6.0, 32.0);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        Frame::new()
+            .fill(tokens.raised)
+            .stroke(Stroke::new(1.0_f32, tokens.line))
+            .corner_radius(CornerRadius::same(radius::CONTROL))
+            .inner_margin(Margin::same(1))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 1.0;
+                let step = |ui: &mut Ui, sign: i32, text: &str| {
+                    let (rect, response) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                    let what = if sign > 0 { "plus" } else { "minus" };
+                    let spoken = format!("{name}: {what} 1 (Shift: 10)");
+                    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &spoken));
+                    if response.hovered() {
+                        ui.painter().rect_filled(rect.shrink(1.0), radius::CONTROL - 1, tokens.hover());
+                    }
+                    let fg = if response.hovered() { tokens.text } else { tokens.text_dim };
+                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, font::title(), fg);
+                    widgets::focus_ring(ui, &response, rect, f32::from(radius::CONTROL), tokens);
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    let tip = format!(
+                        "{} 1 · with Shift: {} 10",
+                        if sign > 0 { "+" } else { "−" },
+                        if sign > 0 { "+" } else { "−" }
+                    );
+                    response.on_hover_text(tip).clicked().then_some(sign * if shift { 10 } else { 1 })
+                };
+                if let Some(d) = step(ui, -1, "−") {
+                    *value = (*value + d).clamp(*range.start(), *range.end());
+                }
+                ui.add_sized(
+                    vec2(80.0, 30.0),
+                    egui::DragValue::new(value).range(range.clone()).speed(1.0).suffix(suffix),
+                )
+                .accessible_name(format!("{name}, in pixels"));
+                if let Some(d) = step(ui, 1, "+") {
+                    *value = (*value + d).clamp(*range.start(), *range.end());
+                }
+            });
+    });
+    *value != before
 }
 
 /// Convert a Horalux colour for egui.
