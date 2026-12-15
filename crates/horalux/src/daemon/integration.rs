@@ -146,12 +146,21 @@ pub fn font_report(config: &Config) -> Vec<String> {
     } else if family.starts_with("builtin:") {
         out.push(format!("font {family:?}: built in, needs no font file"));
     } else {
-        let wanted = family.split([':', ',']).next().unwrap_or(&family).trim().to_lowercase();
-        let installed = horalux_render::list_font_families().iter().any(|f| f.name.to_lowercase() == wanted);
-        out.push(if installed {
-            format!("font {family:?} is installed")
-        } else {
-            format!("font {family:?} is not installed; a fallback font is used (see `horalux font list`)")
+        // A family may be a fallback list: "Inter, Noto Sans, sans-serif".
+        let installed: Vec<String> =
+            horalux_render::list_font_families().into_iter().map(|f| f.name.to_lowercase()).collect();
+        let first = family
+            .split(',')
+            .map(|f| f.split(':').next().unwrap_or(f).trim())
+            .find(|f| installed.iter().any(|i| i == &f.to_lowercase()));
+        out.push(match first {
+            Some(f) if f.eq_ignore_ascii_case(family.split(',').next().unwrap_or("").trim()) => {
+                format!("font {f:?} is installed")
+            }
+            Some(f) => format!("font {family:?}: the first installed one is {f:?}"),
+            None => format!(
+                "none of the fonts {family:?} is installed; the bundled font is used (see `horalux font list`)"
+            ),
         });
     }
     let (_, warnings) = Scene::new(config, &styles);

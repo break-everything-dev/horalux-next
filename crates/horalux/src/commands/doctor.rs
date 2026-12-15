@@ -56,8 +56,15 @@ fn session_checks(out: &mut Vec<Check>) {
         ),
         (mark == Mark::Fail).then(|| "run Horalux inside a graphical session".to_owned()),
     ));
-    for line in crate::daemon::integration::environment_report() {
-        out.push(check("session", Mark::Info, line, None));
+    // What the platform layer finds (only useful when there is a display).
+    if mark == Mark::Ok {
+        let mut seen = Vec::new();
+        for line in crate::daemon::integration::environment_report() {
+            if !seen.contains(&line) {
+                out.push(check("session", Mark::Info, line.clone(), None));
+                seen.push(line);
+            }
+        }
     }
 }
 
