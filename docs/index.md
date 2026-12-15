@@ -18,6 +18,7 @@ successor to the classic X11 `osd_clock`.
 | Change a setting | {doc}`configuration` |
 | Write your own time pattern | {doc}`formats` |
 | Design your own style | {doc}`custom-styles` |
+| See what was tested, on which desktops | {doc}`compatibility` |
 
 ```{toctree}
 :maxdepth: 2
@@ -37,6 +38,7 @@ autostart
 configuration
 formats
 custom-styles
+compatibility
 ```
 
 ```{toctree}
@@ -45,4 +47,5 @@ custom-styles
 :hidden:
 
 dev/ARCHITECTURE
+dev/platform
 ```
