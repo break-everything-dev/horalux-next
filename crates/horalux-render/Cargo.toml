@@ -11,6 +11,20 @@ publish = false
 
 [dependencies]
 horalux-core.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+# Rasterising paths (anti-aliased fills, strokes, gradients). BSD-3-Clause.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
+# Shaping (kerning, tabular figures, ligatures). MIT.
+harfrust = { version = "0.16", default-features = false, features = ["std"] }
+# Glyph outlines and font metadata (same read-fonts as harfrust). MIT OR Apache-2.0.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
+# fontconfig is loaded at run time (see src/fonts/fontconfig.rs). ISC.
+libloading = "0.9"
+# Font files are memory-mapped, not read into the heap. MIT OR Apache-2.0.
+memmap2 = "0.9"
+
+[dev-dependencies]
 
 [lints]
 workspace = true

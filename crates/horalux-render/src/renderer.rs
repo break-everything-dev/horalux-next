@@ -1,0 +1,213 @@
+//! [`Renderer`]: turns a [`Scene`] and an instant into a [`Frame`].
+//!
+//! Per output scale it caches the day's layout, the frame geometry and a
+//! *base* pixmap (panel plus the face's static layer with its effects). A
+//! tick copies the base, draws the dynamic layer with its effects on top and
+//! converts the result to premultiplied ARGB. The frame size depends only on
+//! the scene, the scale and the day, so it is stable from tick to tick.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use horalux_core::frame::{BlurRegion, Frame, Scale};
+use tiny_skia::{Pixmap, Rect};
+
+use crate::effects::{self, Effects, Scratch, Sides};
+use crate::faces::{Ctx, FaceLayout};
+use crate::fonts::FontDb;
+use crate::scene::Scene;
+use crate::text::Shaper;
+
+/// Frames are never larger than this many pixels on a side; a bigger
+/// layout is scaled down to fit.
+pub const MAX_SIDE: u32 = 4096;
+/// How many output scales keep a cache at once.
+const MAX_SCALES: usize = 4;
+
+#[derive(Debug)]
+struct Cached {
+    scale: Scale,
+    day: NaiveDate,
+    k: f32,
+    layout: FaceLayout,
+    geometry: Geometry,
+    base: Pixmap,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Geometry {
+    width: u32,
+    height: u32,
+    origin: (f32, f32),
+    blur: Option<BlurRegion>,
+}
+
+/// The software renderer. Keep one for the life of the program; it caches
+/// fonts and layers between frames. Not `Sync`; use one per thread.
+#[derive(Debug, Default)]
+pub struct Renderer {
+    db: FontDb,
+    shaper: Shaper,
+    scratch: Scratch,
+    scene_id: u64,
+    caches: Vec<Cached>,
+}
+
+impl Renderer {
+    /// A renderer with empty caches. Fonts load lazily on the first frame.
+    pub fn new() -> Self {
+        Self { db: FontDb::new(), ..Self::default() }
+    }
+
+    /// Render `scene` at `now` for an output with the given scale. The
+    /// result has the same size for every `now` of a local day (it may change
+    /// at midnight, when the date's width changes).
+    pub fn render(&mut self, scene: &Scene, now: DateTime<Utc>, scale: Scale) -> Frame {
+        if scene.id() != self.scene_id {
+            self.scene_id = scene.id();
+            self.caches.clear();
+            self.shaper = Shaper::default();
+            let keep = [scene.primary().req, scene.secondary().req];
+            self.db.retain(&keep);
+        }
+        let day = scene.formatter.zone().wall_time(now).date();
+        let frame = self.render_cached(scene, now, scale, day);
+        self.db.end_batch();
+        frame
+    }
+
+    fn render_cached(&mut self, scene: &Scene, now: DateTime<Utc>, scale: Scale, day: NaiveDate) -> Frame {
+        let idx = match self.caches.iter().position(|c| c.scale == scale && c.day == day) {
+            Some(i) => i,
+            None => {
+                self.caches.retain(|c| c.scale != scale);
+                if self.caches.len() >= MAX_SCALES {
+                    self.caches.remove(0);
+                }
+                let Some(cached) = self.build(scene, now, scale, day) else { return Frame::new(0, 0, scale) };
+                self.caches.push(cached);
+                self.caches.len() - 1
+            }
+        };
+        // A digital line may outgrow its measured slot (rare: sampling missed
+        // a width). Grow once, rebuild the base, and draw again.
+        for _ in 0..3 {
+            let c = &mut self.caches[idx];
+            let mut ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k: c.k };
+            match c.layout.dynamic_layer(&mut ctx, c.geometry.origin, now) {
+                Some(layer) => {
+                    let mut canvas = c.base.clone();
+                    effects::draw_layer(
+                        &mut canvas,
+                        &layer,
+                        &Effects::from_style(&scene.style, c.k),
+                        &mut self.scratch,
+                    );
+                    return to_frame(&canvas, scale, scene.opacity, c.geometry.blur);
+                }
+                None => {
+                    let Some((geometry, base)) = base_layer(&mut ctx, &c.layout, now) else { break };
+                    c.geometry = geometry;
+                    c.base = base;
+                }
+            }
+        }
+        Frame::new(0, 0, scale)
+    }
+
+    fn build(&mut self, scene: &Scene, now: DateTime<Utc>, scale: Scale, day: NaiveDate) -> Option<Cached> {
+        let mut k = scene.scale * scale.as_f32();
+        let mut ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k };
+        let mut layout = FaceLayout::new(&mut ctx, now);
+        let (mut geometry, mut base) = base_layer(&mut ctx, &layout, now)?;
+        let side = geometry.width.max(geometry.height);
+        if side > MAX_SIDE {
+            k *= MAX_SIDE as f32 / side as f32 * 0.98;
+            let mut ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k };
+            layout = FaceLayout::new(&mut ctx, now);
+            (geometry, base) = base_layer(&mut ctx, &layout, now)?;
+        }
+        Some(Cached { scale, day, k, layout, geometry, base })
+    }
+}
+
+/// Lay out the frame around the face and draw the static parts.
+fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: DateTime<Utc>) -> Option<(Geometry, Pixmap)> {
+    let k = ctx.k;
+    let style = &ctx.scene.style;
+    let (cw, ch) = layout.size();
+    let fx = Effects::from_style(style, k);
+    let ink = fx.sides();
+    // Box edges relative to the face's top-left corner.
+    let (mut l, mut t, mut r, mut b) = (-ink.left, -ink.top, cw + ink.right, ch + ink.bottom);
+    let mut panel_rect = None;
+    if let Some(panel) = &style.panel {
+        let (px, py) = ((panel.padding[0] * k).round(), (panel.padding[1] * k).round());
+        let ps: Sides = effects::panel_sides(panel, k);
+        l = l.min(-px - ps.left);
+        t = t.min(-py - ps.top);
+        r = r.max(cw + px + ps.right);
+        b = b.max(ch + py + ps.bottom);
+        panel_rect = Some((-px, -py, cw + 2.0 * px, ch + 2.0 * py));
+    }
+    let origin = ((-l).ceil(), (-t).ceil());
+    let width = ((origin.0 + r).ceil() as u32).clamp(1, MAX_SIDE * 2);
+    let height = ((origin.1 + b).ceil() as u32).clamp(1, MAX_SIDE * 2);
+    // Only fails for zero or absurd sizes, which the clamps above exclude.
+    let mut base = Pixmap::new(width, height)?;
+    let mut blur = None;
+    if let (Some(panel), Some((x, y, w, h))) = (&style.panel, panel_rect)
+        && let Some(rect) = Rect::from_xywh(origin.0 + x, origin.1 + y, w, h)
+    {
+        effects::draw_panel(&mut base, panel, rect, k);
+        if panel.blur_behind {
+            blur = Some(BlurRegion {
+                x: rect.x().max(0.0) as u32,
+                y: rect.y().max(0.0) as u32,
+                width: rect.width() as u32,
+                height: rect.height() as u32,
+                radius: (panel.radius * k).min(w.min(h) / 2.0).round() as u32,
+            });
+        }
+    }
+    let layer = layout.static_layer(ctx, origin, now);
+    let mut scratch = Scratch::default();
+    effects::draw_layer(&mut base, &layer, &fx, &mut scratch);
+    Some((Geometry { width, height, origin, blur }, base))
+}
+
+/// Convert a tiny-skia pixmap (premultiplied RGBA bytes) to a frame
+/// (premultiplied ARGB words), applying the overall opacity.
+fn to_frame(pm: &Pixmap, scale: Scale, opacity: f32, blur: Option<BlurRegion>) -> Frame {
+    let k = (opacity.clamp(0.0, 1.0) * 256.0).round() as u32;
+    let pixels: Vec<u32> = pm
+        .pixels()
+        .iter()
+        .map(|p| {
+            let (r, g, b, a) =
+                (u32::from(p.red()), u32::from(p.green()), u32::from(p.blue()), u32::from(p.alpha()));
+            if k >= 256 {
+                (a << 24) | (r << 16) | (g << 8) | b
+            } else {
+                ((a * k >> 8) << 24) | ((r * k >> 8) << 16) | ((g * k >> 8) << 8) | (b * k >> 8)
+            }
+        })
+        .collect();
+    let mut frame =
+        Frame::from_pixels(pm.width(), pm.height(), scale, pixels).unwrap_or_else(|| Frame::new(0, 0, scale));
+    frame.set_blur_behind(blur);
+    frame
+}
+
+/// Encode a frame as a PNG (straight alpha, as PNG requires). Returns an
+/// empty vector for an empty frame or if encoding fails.
+pub fn encode_png(frame: &Frame) -> Vec<u8> {
+    let Some(size) = tiny_skia::IntSize::from_wh(frame.width(), frame.height()) else { return Vec::new() };
+    let data: Vec<u8> = frame
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let [b, g, r, a] = p.to_le_bytes();
+            [r, g, b, a]
+        })
+        .collect();
+    Pixmap::from_vec(data, size).and_then(|pm| pm.encode_png().ok()).unwrap_or_default()
+}

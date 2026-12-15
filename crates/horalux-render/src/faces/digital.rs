@@ -1,0 +1,105 @@
+//! The digital face: the lines of the formatted pattern, the primary line
+//! large and the others at the secondary size, stacked with tight
+//! (ink-based) line boxes so panels hug the text.
+
+use chrono::{DateTime, Utc};
+use horalux_core::placement::Align;
+
+use super::{Ctx, align_x, day_samples, draw_line, measure};
+use crate::paint::{self, Layer};
+use crate::scene::LineStyle;
+use crate::text::Extent;
+
+#[derive(Debug, Clone)]
+struct Slot {
+    style: LineStyle,
+    extent: Extent,
+    baseline: f32,
+}
+
+/// Layout of the digital face for a day.
+#[derive(Debug, Clone)]
+pub(crate) struct Digital {
+    slots: Vec<Slot>,
+    width: f32,
+    height: f32,
+    align: Align,
+}
+
+impl Digital {
+    /// Measure every line over the day.
+    pub fn new(ctx: &mut Ctx<'_>, now: DateTime<Utc>) -> Self {
+        let scene = ctx.scene;
+        let samples = day_samples(&scene.formatter, &scene.pattern, now);
+        let lines = samples.iter().map(|s| s.split('\n').count()).max().unwrap_or(1);
+        let mut slots = Vec::with_capacity(lines);
+        for i in 0..lines {
+            let style = if i == scene.primary_line { scene.primary() } else { scene.secondary() };
+            let texts: Vec<&str> = samples.iter().filter_map(|s| s.split('\n').nth(i)).collect();
+            let extent = measure(ctx, texts, &style);
+            slots.push(Slot { style, extent, baseline: 0.0 });
+        }
+        let mut d = Self { slots, width: 0.0, height: 0.0, align: scene.align() };
+        d.stack(ctx);
+        d
+    }
+
+    /// Place the lines vertically and compute the box.
+    fn stack(&mut self, ctx: &Ctx<'_>) {
+        let spacing = ctx.scene.style.text.line_spacing;
+        let mut y = 0.0f32;
+        let mut width = 0.0f32;
+        for i in 0..self.slots.len() {
+            if i > 0 {
+                let size = self.slots[i].style.size.min(self.slots[i - 1].style.size) * ctx.k;
+                y += (size * (spacing - 0.75)).max(size * 0.1);
+            }
+            let s = &mut self.slots[i];
+            s.baseline = (y + s.extent.top).round();
+            y = s.baseline + s.extent.bottom;
+            width = width.max(s.extent.width);
+        }
+        self.width = width.ceil();
+        self.height = y.ceil();
+    }
+
+    /// The box.
+    pub fn size(&self) -> (f32, f32) {
+        (self.width, self.height)
+    }
+
+    /// The text at `now`; `None` if a line outgrew its slot (the slot has
+    /// grown; lay the frame out again).
+    pub fn dynamic_layer(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        origin: (f32, f32),
+        now: DateTime<Utc>,
+    ) -> Option<Layer> {
+        let text = ctx.scene.formatter.format(now);
+        let mut grew = false;
+        let mut lines = Vec::with_capacity(self.slots.len());
+        for (slot, line) in self.slots.iter_mut().zip(text.split('\n')) {
+            let l = ctx.shaper.layout(ctx.db, line, &slot.style, ctx.k);
+            if l.width > slot.extent.width + 0.5
+                || l.top > slot.extent.top + 0.5
+                || l.bottom > slot.extent.bottom + 0.5
+            {
+                slot.extent.include(&l);
+                grew = true;
+            }
+            lines.push(l);
+        }
+        if grew {
+            self.stack(ctx);
+            return None;
+        }
+        let mut layer = Layer::default();
+        let Some(bbox) = paint::rect(origin.0, origin.1, self.width, self.height) else { return Some(layer) };
+        for (slot, l) in self.slots.iter().zip(&lines) {
+            let x = origin.0 + align_x(self.align, self.width, l.width);
+            draw_line(ctx, &mut layer, l, &slot.style, x, origin.1 + slot.baseline, bbox);
+        }
+        Some(layer)
+    }
+}

@@ -97,6 +97,10 @@ pub struct TextStyle {
     pub transform: TextTransform,
     /// How lines of different widths line up.
     pub align: TextAlign,
+    /// Colour of the *unlit* segments or dots of the built-in display fonts
+    /// (`builtin:segment`, `builtin:dotmatrix`), drawn behind the lit ones like
+    /// a real LCD or VFD; none when absent. Ignored by other fonts.
+    pub ghost: Option<Color>,
 }
 
 impl Default for TextStyle {
@@ -108,6 +112,7 @@ impl Default for TextStyle {
             line_spacing: 1.15,
             transform: TextTransform::None,
             align: TextAlign::Auto,
+            ghost: None,
         }
     }
 }
