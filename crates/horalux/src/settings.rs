@@ -33,19 +33,24 @@ fn check_key(config: &Config, key: &str, raw: &str, styles: &StyleRegistry) -> R
     let c = &config.clock;
     match key {
         "appearance.style" => {
-            if styles.get(&config.appearance.style).is_none() {
+            let id = &config.appearance.style;
+            if styles.get(id).is_none() {
+                let ids: Vec<String> = styles.list().into_iter().map(|s| s.id).collect();
+                let hint = suggestion(id, ids.iter().map(String::as_str));
                 return Err(invalid(
                     key,
-                    format!("no style {:?} (see `horalux style list`)", config.appearance.style),
+                    format!("no style {id:?}{hint}; `horalux style list` shows them all"),
                 ));
             }
         }
         "clock.timezone" => {
             let tz = raw.trim();
             if !tz.is_empty() && !tz.eq_ignore_ascii_case("local") && tz.parse::<chrono_tz::Tz>().is_err() {
+                let names = chrono_tz::TZ_VARIANTS.iter().map(|z| z.name());
+                let hint = suggestion(tz, names);
                 return Err(invalid(
                     key,
-                    format!("{tz:?} is not a known time zone (e.g. \"Europe/Berlin\")"),
+                    format!("{tz:?} is not a known time zone{hint} (e.g. \"Europe/Berlin\")"),
                 ));
             }
         }
@@ -68,14 +73,49 @@ fn check_key(config: &Config, key: &str, raw: &str, styles: &StyleRegistry) -> R
     Ok(())
 }
 
+/// A warning when `position.output` names a monitor that does not exist
+/// (the clock then goes to the primary monitor), `None` when it matches or
+/// the monitors are unknown.
+pub fn output_warning(config: &Config, outputs: &[horalux_core::output::OutputInfo]) -> Option<String> {
+    use horalux_core::config::OutputSelector;
+    if outputs.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = outputs.iter().map(|o| o.name.as_str()).collect();
+    let missing = match &config.position.output {
+        OutputSelector::Name(n) => !names.iter().any(|o| o.eq_ignore_ascii_case(n)),
+        OutputSelector::Index(i) => usize::try_from(*i).map_or(true, |i| i >= outputs.len()),
+        OutputSelector::Auto | OutputSelector::All | OutputSelector::Primary => false,
+    };
+    missing.then(|| {
+        let wanted = config.position.output.to_string();
+        format!(
+            "position.output {wanted:?} matches no monitor{} (monitors: {}); the clock is shown on the primary monitor",
+            suggestion(&wanted, names.iter().copied()),
+            names.join(", ")
+        )
+    })
+}
+
+/// `" (did you mean \"x\"?)"` for the candidate closest to `word`, or `""`.
+pub fn suggestion<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> String {
+    match horalux_core::config::keys::similar(word, candidates, 2).as_slice() {
+        [] => String::new(),
+        [one] => format!(" (did you mean {one:?}?)"),
+        [a, b, ..] => format!(" (did you mean {a:?} or {b:?}?)"),
+    }
+}
+
 /// Problems with a configuration that loaded fine but will not look as
 /// intended (for `config check`, `doctor` and the daemon's status).
 pub fn check(config: &Config, styles: &StyleRegistry) -> Vec<String> {
     let mut out = Vec::new();
     if styles.get(&config.appearance.style).is_none() {
+        let ids: Vec<String> = styles.list().into_iter().map(|s| s.id).collect();
         out.push(format!(
-            "appearance.style: no style {:?}; {:?} is used instead",
+            "appearance.style: no style {:?}{}; {:?} is used instead",
             config.appearance.style,
+            suggestion(&config.appearance.style, ids.iter().map(String::as_str)),
             horalux_core::config::DEFAULT_STYLE
         ));
     }
@@ -98,8 +138,25 @@ pub fn check(config: &Config, styles: &StyleRegistry) -> Vec<String> {
     out
 }
 
+/// `v` with every float printed as the `f32` it came from (`0.05`, not
+/// `0.05000000074505806`): every float in the configuration is an `f32`.
+pub fn tidy(v: toml::Value) -> toml::Value {
+    match v {
+        toml::Value::Float(f) => {
+            // Narrowing is the point: the value came from an `f32`.
+            #[allow(clippy::cast_possible_truncation)]
+            let short = (f as f32).to_string();
+            toml::Value::Float(short.parse().unwrap_or(f))
+        }
+        toml::Value::Array(a) => toml::Value::Array(a.into_iter().map(tidy).collect()),
+        toml::Value::Table(t) => toml::Value::Table(t.into_iter().map(|(k, v)| (k, tidy(v))).collect()),
+        other => other,
+    }
+}
+
 /// A value as `get` prints it: strings without quotes, everything else as TOML.
 pub fn display_value(v: &toml::Value) -> String {
+    let v = &tidy(v.clone());
     match v {
         toml::Value::String(s) => s.clone(),
         toml::Value::Table(t) if t.is_empty() => String::new(),
@@ -149,5 +206,36 @@ mod tests {
         assert_eq!(get("clock.seconds"), "false");
         assert_eq!(get("behavior.every"), "5m");
         assert_eq!(get("appearance.color"), "");
+        let mut c = Config::default();
+        c.appearance.opacity = 0.05;
+        assert_eq!(display_value(&c.get_key("appearance.opacity").unwrap()), "0.05");
+    }
+
+    #[test]
+    fn missing_monitors_are_named() {
+        let outputs: Vec<horalux_core::output::OutputInfo> = ["DP-1", "HDMI-A-1"]
+            .iter()
+            .map(|n| horalux_core::output::OutputInfo { name: (*n).into(), ..Default::default() })
+            .collect();
+        let mut c = Config::default();
+        assert_eq!(output_warning(&c, &outputs), None);
+        c.set_key_str("position.output", "DP-2").unwrap();
+        let w = output_warning(&c, &outputs).unwrap();
+        assert!(w.contains("\"DP-2\" matches no monitor (did you mean \"DP-1\"?)"), "{w}");
+        c.set_key_str("position.output", "hdmi-a-1").unwrap();
+        assert_eq!(output_warning(&c, &outputs), None, "names are case-insensitive");
+        c.set_key_str("position.output", "5").unwrap();
+        assert!(output_warning(&c, &outputs).is_some());
+        assert_eq!(output_warning(&c, &[]), None, "unknown monitors: no claim");
+    }
+
+    #[test]
+    fn mistakes_get_suggestions() {
+        let styles = StyleRegistry::builtin();
+        let mut c = Config::default();
+        let e = set(&mut c, "appearance.style", "glas", &styles).unwrap_err().to_string();
+        assert!(e.contains("did you mean \"glass\""), "{e}");
+        let e = set(&mut c, "clock.timezone", "Europe/Berln", &styles).unwrap_err().to_string();
+        assert!(e.contains("did you mean \"Europe/Berlin\""), "{e}");
     }
 }

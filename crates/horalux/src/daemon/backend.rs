@@ -18,6 +18,12 @@ pub trait Painter {
 
     /// The picture at `now`, at `scale`.
     fn render(&mut self, now: DateTime<Utc>, scale: Scale) -> Frame;
+
+    /// Whether the current picture uses the desktop's accent colour (then
+    /// the daemon watches for accent changes and calls `configure` again).
+    fn uses_accent(&self) -> bool {
+        false
+    }
 }
 
 /// Something the display wants the daemon to know.
@@ -50,6 +56,28 @@ pub trait Display {
     fn environment(&self) -> String;
 }
 
+/// The display while the connection is being re-established: shows nothing.
+#[derive(Debug, Default)]
+pub struct Detached;
+
+impl Display for Detached {
+    fn present(&mut self, _position: &Position, _render: &mut dyn FnMut(Scale) -> Frame) {}
+    fn set_opacity(&mut self, _opacity: f32) {}
+    fn hide(&mut self) {}
+    fn showing_on(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<OutputInfo> {
+        Vec::new()
+    }
+    fn backend(&self) -> String {
+        "none (reconnecting)".into()
+    }
+    fn environment(&self) -> String {
+        "the display connection was lost".into()
+    }
+}
+
 /// A display that shows nothing but records what it would show (unit tests;
 /// shared so the test can look at it while the daemon owns it).
 #[cfg(test)]
@@ -63,6 +91,10 @@ pub struct NullDisplay {
     pub presents: u64,
     /// Size of the last frame.
     pub last_size: (u32, u32),
+    /// How often the daemon tried to open the display again.
+    pub reopen_attempts: usize,
+    /// How many of those attempts fail.
+    pub reopen_failures: usize,
 }
 
 #[cfg(test)]

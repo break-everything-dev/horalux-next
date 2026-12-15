@@ -77,6 +77,7 @@ pub fn run(cli: Cli) -> Result<i32> {
         }
         Command::Preview { style, out: path, scale } => misc::preview(&out, style.as_deref(), &path, scale),
         Command::Autostart { action } => autostart::run(&out, action),
+        Command::Outputs => misc::outputs(&out),
         Command::Doctor => doctor::run(&out),
         Command::Gui => misc::gui(&out),
         Command::Completions { shell } => misc::completions(shell),

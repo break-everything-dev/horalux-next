@@ -54,6 +54,46 @@ fn preview_summary(path: &Path, frame: &horalux_core::frame::Frame) -> String {
     }
 }
 
+/// `horalux outputs`: the monitors, from the daemon when it runs (what the
+/// clock uses), else from the display server directly.
+pub fn outputs(out: &Out) -> Result<i32> {
+    use horalux_core::ipc::{Request, Response};
+    let outputs = match crate::client::connect()? {
+        Some(mut c) => match c.request(Request::ListOutputs)? {
+            Response::Outputs { outputs } => outputs,
+            other => return Err(horalux_core::ipc::transport::unexpected(&other).into()),
+        },
+        None => crate::daemon::integration::outputs_now()
+            .context("cannot reach the display server (run this inside your desktop session)")?,
+    };
+    if out.json {
+        return out.print_json(&outputs).map(|()| 0);
+    }
+    if outputs.is_empty() {
+        out.say("No monitors found.");
+        return Ok(0);
+    }
+    let width = outputs.iter().map(|o| o.name.len()).max().unwrap_or(0);
+    for (i, o) in outputs.iter().enumerate() {
+        let primary = if o.primary { out.good(" primary") } else { String::new() };
+        let desc =
+            if o.description.is_empty() { String::new() } else { format!("  {}", out.dim(&o.description)) };
+        out.say(format!(
+            "{i}  {:width$}  {}x{}+{}+{}  scale {}{primary}{desc}",
+            o.name,
+            o.width,
+            o.height,
+            o.x,
+            o.y,
+            (o.scale * 100.0).round() / 100.0
+        ));
+    }
+    out.note(
+        out.dim("Choose one with: horalux position ANCHOR --output NAME (or an index, `all`, `primary`)"),
+    );
+    Ok(0)
+}
+
 /// The `horalux-gui` binary: next to this one, else from `PATH`.
 fn gui_binary() -> PathBuf {
     std::env::current_exe()

@@ -14,28 +14,39 @@ use crate::service::{self, UNIT_NAME};
 /// Run an `autostart` action.
 pub fn run(out: &Out, action: AutostartAction) -> Result<i32> {
     match action {
-        AutostartAction::Enable { xdg, no_start } => enable(out, xdg, no_start),
+        AutostartAction::Enable { xdg, no_start, force } => {
+            refuse_dev_build(&service::binary_path()?, force)?;
+            enable(out, xdg, no_start)
+        }
         AutostartAction::Disable => disable(out),
         AutostartAction::Status => status(out),
     }
 }
 
-fn warn_dev_build(out: &Out, binary: &std::path::Path) {
-    let s = binary.display().to_string();
-    if s.contains("/target/debug/") || s.contains("/target/release/") {
-        out.note(format!(
-            "{} {} is a development build; autostart breaks if it is rebuilt elsewhere or removed.",
-            out.mark(Mark::Warn),
+/// Whether `binary` lives in a cargo `target/` directory.
+pub fn is_dev_build(binary: &std::path::Path) -> bool {
+    binary.components().any(|c| c.as_os_str() == "target")
+        && binary.parent().and_then(|p| p.file_name()).is_some_and(|d| d == "debug" || d == "release")
+}
+
+/// Autostart pointing into a build folder breaks with the next `cargo
+/// clean`, rebuild or move: refuse unless `force`.
+fn refuse_dev_build(binary: &std::path::Path, force: bool) -> Result<()> {
+    if is_dev_build(binary) && !force {
+        anyhow::bail!(
+            "{} is a development build: autostart would break when the build folder changes.\n\
+             Install Horalux first (`scripts/install.sh`, see docs/installation.md), then run \
+             `horalux autostart enable` from the installed copy. (`--force` enables it anyway.)",
             pretty_path(binary)
-        ));
+        );
     }
+    Ok(())
 }
 
 const IMPORT_HINT: &str = "systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP";
 
 fn enable(out: &Out, force_xdg: bool, no_start: bool) -> Result<i32> {
     let binary = service::binary_path()?;
-    warn_dev_build(out, &binary);
     if !force_xdg && service::systemd_available() {
         let unit = paths::systemd_user_unit();
         let changed = service::write_if_changed(&unit, &service::render_unit(&binary))?;
@@ -112,7 +123,13 @@ fn disable(out: &Out) -> Result<i32> {
         out.say(format!("Removed {}", pretty_path(&entry)));
     }
     if removed {
-        out.say("The clock will no longer start at login (it keeps running now; `horalux stop` stops it).");
+        if client::connect()?.is_some() {
+            out.say(
+                "The clock will no longer start at login (it keeps running now; `horalux stop` stops it).",
+            );
+        } else {
+            out.say("The clock will no longer start at login.");
+        }
     } else {
         out.say("Autostart was not enabled.");
     }
@@ -160,4 +177,16 @@ fn status(out: &Out) -> Result<i32> {
         if st.autostart_installed { "installed" } else { "not installed" }
     ));
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn development_builds_are_recognised() {
+        use std::path::Path;
+        assert!(super::is_dev_build(Path::new("/home/u/horalux/target/release/horalux")));
+        assert!(super::is_dev_build(Path::new("/home/u/horalux/target/debug/horalux")));
+        assert!(!super::is_dev_build(Path::new("/home/u/.local/bin/horalux")));
+        assert!(!super::is_dev_build(Path::new("/usr/bin/horalux")));
+    }
 }

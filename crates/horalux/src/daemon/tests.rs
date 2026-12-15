@@ -41,6 +41,18 @@ fn rig(name: &str, config: Config, fake_now: Option<&str>) -> Rig {
         timer: RealtimeTimer::register(&handle, |w, d: &mut Daemon| d.on_wake(w)).unwrap(),
         painter: Box::new(BoxPainter::default()),
         display: Box::new(display.clone()),
+        watcher: None,
+        reopen: {
+            let display = display.clone();
+            Box::new(move || {
+                let mut d = display.borrow_mut();
+                d.reopen_attempts += 1;
+                if d.reopen_attempts <= d.reopen_failures {
+                    anyhow::bail!("compositor not back yet");
+                }
+                Ok(Box::new(display.clone()) as Box<dyn super::backend::Display>)
+            })
+        },
         clock,
         config_path: dir.join("config.toml"),
         socket_path: dir.join("s.sock"),
@@ -120,4 +132,40 @@ fn interval_mode_follows_the_clock() {
     // Only the next appearance is armed (about five minutes away).
     let wait = r.daemon.timer.armed().unwrap() - Utc::now();
     assert!(wait > chrono::Duration::minutes(4), "{wait:?}");
+}
+
+#[test]
+fn a_lost_display_is_reopened_with_backoff() {
+    let mut r = rig("reconnect", Config::default(), None);
+    r.display.borrow_mut().reopen_failures = 2;
+    assert!(r.display.borrow().visible);
+    let started = Instant::now();
+    r.daemon.on_display_event(super::backend::DisplayEvent::Lost("compositor crashed".into()));
+    assert!(r.daemon.exit.is_none(), "no exit: reconnecting");
+    assert!(r.daemon.status().warnings.iter().any(|w| w.contains("reconnecting")));
+    // Only the next attempt is armed (no ticks while there is no display).
+    let wait = r.daemon.timer.armed().unwrap() - Utc::now();
+    assert!(wait <= chrono::Duration::milliseconds(250), "{wait:?}");
+    let presents = r.display.borrow().presents;
+    r.run_until("the display is back", |d| d.reopen_attempts == 3 && d.presents > presents);
+    // 250 + 500 + 1000 ms of backoff.
+    assert!(started.elapsed() >= Duration::from_millis(1_700), "{:?}", started.elapsed());
+    assert!(r.daemon.exit.is_none());
+    assert!(!r.daemon.status().warnings.iter().any(|w| w.contains("reconnecting")));
+}
+
+#[test]
+fn a_display_that_stays_away_ends_with_status_75() {
+    let mut r = rig("giveup", Config::default(), None);
+    r.display.borrow_mut().reopen_failures = usize::MAX;
+    r.daemon.reconnect_window = Duration::from_millis(600);
+    r.daemon.on_display_event(super::backend::DisplayEvent::Lost("gone".into()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while r.daemon.exit.is_none() {
+        assert!(Instant::now() < deadline, "never gave up");
+        r.event_loop.dispatch(Some(Duration::from_millis(50)), &mut r.daemon).unwrap();
+    }
+    assert_eq!(r.daemon.exit, Some(75));
+    let attempts = r.display.borrow().reopen_attempts;
+    assert!((2..=5).contains(&attempts), "backoff, not a busy loop: {attempts} attempts");
 }

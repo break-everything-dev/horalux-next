@@ -7,14 +7,15 @@
 //!   ticks, interval appearances, fade steps, debounced saves;
 //! * the display connection (registered by the platform layer);
 //! * a signalfd for SIGTERM/SIGINT (clean exit 0) and SIGHUP (reload);
-//! * an inotify watch on `/etc` for time-zone changes ([`tzwatch`]).
+//! * inotify watches for time-zone and accent-colour changes ([`watch`]).
 //!
 //! Start-up order: signals are blocked (before any thread could exist), the
 //! runtime directory is checked, the single-instance lock is taken
 //! ([`instance`]), the display is opened, then the socket is bound. Exit
-//! statuses: 0 (normal, or another daemon already runs), 75 (no display or
-//! display lost; systemd restarts), 78 (unsafe runtime directory, socket
-//! problem; a restart does not help), 1 (anything else).
+//! statuses: 0 (normal, or another daemon already runs), 75 (no display, or
+//! the display connection was lost and could not be opened again within
+//! 30 s; systemd restarts), 78 (unsafe runtime directory, socket problem; a
+//! restart does not help), 1 (anything else).
 
 pub mod backend;
 pub mod instance;
@@ -23,8 +24,8 @@ pub mod ipc;
 mod requests;
 pub mod state;
 pub mod timer;
-pub mod tzwatch;
 pub mod visibility;
+pub mod watch;
 
 #[cfg(test)]
 mod tests;
@@ -107,7 +108,10 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
     };
     let server = Server::listen(&handle, listener)?;
     let timer = RealtimeTimer::register(&handle, |wake, daemon: &mut Daemon| daemon.on_wake(wake))?;
-    tzwatch::watch(&handle, Daemon::on_timezone_changed);
+    let mut watcher = watch::Watcher::register(&handle, Daemon::on_watch_ready);
+    if let Some(w) = watcher.as_mut() {
+        w.watch_timezone();
+    }
 
     let config_path = paths::config_file();
     let (config, mut warnings) = Config::load(&config_path).unwrap_or_else(|e| {
@@ -124,8 +128,21 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
     warnings = warnings.into_iter().chain(style_warnings).map(|w| format!("config file: {w}")).collect();
 
     let clock = opts.fake_time.map(Clock::starting_at).unwrap_or_default();
-    let parts =
-        Parts { server, timer, painter: integration::painter(), display, clock, config_path, socket_path };
+    // After a lost display connection the daemon opens the same backend
+    // again (same WAYLAND_DISPLAY / DISPLAY) for a while before giving up.
+    let (reopen_handle, backend) = (handle.clone(), opts.backend.clone());
+    let reopen: state::Reopen = Box::new(move || integration::open_display(&reopen_handle, &backend));
+    let parts = Parts {
+        server,
+        timer,
+        painter: integration::painter(),
+        display,
+        watcher,
+        reopen,
+        clock,
+        config_path,
+        socket_path,
+    };
     let mut daemon = Daemon::new(parts, config, warnings, styles);
     tracing::info!(
         "horalux {} started (pid {}, backend {}, socket {})",

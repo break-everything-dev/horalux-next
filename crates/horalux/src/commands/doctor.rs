@@ -116,6 +116,23 @@ fn session_checks(out: &mut Vec<Check>, config: Option<&horalux_core::config::Co
             out.push(check("session", mark, message, hint));
         }
     }
+    if let Ok(outputs) = crate::daemon::integration::outputs_now()
+        && !outputs.is_empty()
+    {
+        let names: Vec<String> = outputs
+            .iter()
+            .map(|o| if o.primary { format!("{} (primary)", o.name) } else { o.name.clone() })
+            .collect();
+        out.push(check("session", Mark::Ok, format!("monitors: {}", names.join(", ")), None));
+        if let Some(w) = config.and_then(|c| crate::settings::output_warning(c, &outputs)) {
+            out.push(check(
+                "session",
+                Mark::Warn,
+                w,
+                Some("`horalux outputs` lists them; `horalux position ANCHOR --output NAME`".into()),
+            ));
+        }
+    }
     let mut seen = Vec::new();
     for note in info.notes {
         if !seen.contains(&note) {
@@ -180,8 +197,10 @@ fn daemon_checks(out: &mut Vec<Check>) {
                         None,
                     ));
                 }
-                for w in s.warnings {
-                    out.push(check("config", Mark::Warn, w, None));
+                // Config, font and monitor problems get their own checks below.
+                let own = ["config file", "font ", "position.output", "appearance.style", "clock."];
+                for w in s.warnings.into_iter().filter(|w| !own.iter().any(|p| w.starts_with(p))) {
+                    out.push(check("daemon", Mark::Warn, w, None));
                 }
             }
             Ok(_) | Err(_) => out.push(check("daemon", Mark::Warn, "the daemon answers oddly", None)),
@@ -217,9 +236,14 @@ fn config_checks(out: &mut Vec<Check>, effective: Option<&horalux_core::config::
         Ok((config, warnings)) => {
             let mut all = warnings;
             all.extend(crate::settings::check(&config, &super::settings_cmd::local_styles()));
-            let mark = if all.is_empty() { Mark::Ok } else { Mark::Warn };
-            let what = if path.exists() { "valid" } else { "absent (defaults)" };
-            out.push(check("config", mark, format!("{} is {what}", pretty_path(&path)), None));
+            let shown = pretty_path(&path);
+            let (mark, message) = match (all.len(), path.exists()) {
+                (0, true) => (Mark::Ok, format!("{shown} is fine")),
+                (0, false) => (Mark::Ok, format!("{shown} does not exist: every setting has its default")),
+                (1, _) => (Mark::Warn, format!("{shown} loads, with one problem:")),
+                (n, _) => (Mark::Warn, format!("{shown} loads, with {n} problems:")),
+            };
+            out.push(check("config", mark, message, None));
             for w in all {
                 out.push(check("config", Mark::Warn, w, Some("`horalux config edit`".into())));
             }
@@ -238,6 +262,8 @@ fn font_checks(out: &mut Vec<Check>, config: &horalux_core::config::Config) {
     use crate::daemon::integration::FontCheck;
     let (font, overridden, warnings) = crate::daemon::integration::font_check(config);
     let whose = if overridden { "your font" } else { "the style's font" };
+    // The same words (and "did you mean") as `set` and `status`.
+    let warning = || crate::daemon::integration::font_warning(config, &super::settings_cmd::local_styles());
     let hint = |f: &str| {
         Some(format!(
             "install the {f:?} font family, or pick another: `horalux font list`, then `horalux font set FAMILY`"
@@ -246,16 +272,16 @@ fn font_checks(out: &mut Vec<Check>, config: &horalux_core::config::Config) {
     out.push(match font {
         FontCheck::Builtin(f) => check("fonts", Mark::Ok, format!("{whose} is {f} (built in)"), None),
         FontCheck::Installed(f) => check("fonts", Mark::Ok, format!("{whose} {f:?} is installed"), None),
-        FontCheck::Fallback { wanted, used } => check(
+        FontCheck::Fallback { wanted, used } if !overridden => check(
             "fonts",
             Mark::Info,
             format!("{whose} {wanted:?} is not installed; {used:?} is used instead"),
             hint(&wanted),
         ),
-        FontCheck::Missing(f) => check(
+        FontCheck::Fallback { wanted: f, .. } | FontCheck::Missing(f) => check(
             "fonts",
             Mark::Warn,
-            format!("{whose} {f:?} is not installed; the bundled font is used"),
+            warning().unwrap_or_else(|| format!("{whose} {f:?} is not installed")),
             hint(&f),
         ),
     });

@@ -218,6 +218,8 @@ pub enum Command {
         #[command(subcommand)]
         action: AutostartAction,
     },
+    /// List the monitors: name, description, size, position, scale.
+    Outputs,
     /// Check the session, the daemon, the configuration and fonts.
     Doctor,
     /// Open the settings window (starts the daemon first).
@@ -328,6 +330,9 @@ pub enum AutostartAction {
         /// Do not start the daemon now.
         #[arg(long)]
         no_start: bool,
+        /// Enable it even for a development build (a binary under target/).
+        #[arg(long)]
+        force: bool,
     },
     /// Do not start at login any more (removes the unit and the entry).
     Disable,

@@ -73,11 +73,26 @@ impl Target {
             }
             Self::File { path, config: before, .. } => {
                 persist::save_changes(path, before, &config)?;
+                // What the daemon would say about these edits.
+                let keys: Vec<&str> = edits.iter().map(|(k, _)| k.as_str()).collect();
+                if keys.iter().any(|k| matches!(*k, "appearance.font" | "appearance.style")) {
+                    warnings.extend(crate::daemon::integration::font_warning(&config, styles));
+                }
+                if keys.contains(&"position.output")
+                    && let Ok(outputs) = crate::daemon::integration::outputs_now()
+                {
+                    warnings.extend(settings::output_warning(&config, &outputs));
+                }
                 **before = config;
             }
         }
-        warnings.dedup();
-        Ok(warnings)
+        let mut unique = Vec::new();
+        for w in warnings {
+            if !unique.contains(&w) {
+                unique.push(w);
+            }
+        }
+        Ok(unique)
     }
 
     /// Reset `key` (or everything).

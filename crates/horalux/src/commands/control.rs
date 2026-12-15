@@ -107,7 +107,7 @@ fn print_status(out: &Out, s: &StatusInfo, config: &Config) {
         config.position.anchor,
         out.dim("\u{b7}"),
         serde_plain(&config.clock.face),
-        config.appearance.style
+        effective_style(&config.appearance.style)
     ));
     out.say(format!("  display  {} {} {}", s.backend, out.dim("\u{b7}"), s.environment));
     out.say(format!("  config   {}", pretty_path(std::path::Path::new(&s.config_path))));
@@ -116,6 +116,16 @@ fn print_status(out: &Out, s: &StatusInfo, config: &Config) {
     }
     for w in &s.warnings {
         out.say(format!("  {} {w}", out.mark(Mark::Warn)));
+    }
+}
+
+/// The style in effect: the configured one, or the default when it does not
+/// exist (`status` shows what is on screen; the warning says why).
+fn effective_style(id: &str) -> String {
+    if crate::commands::settings_cmd::local_styles().get(id).is_some() {
+        id.to_owned()
+    } else {
+        format!("{} (no style {id:?})", horalux_core::config::DEFAULT_STYLE)
     }
 }
 
@@ -192,18 +202,57 @@ pub fn reload(out: &Out) -> Result<i32> {
     }
 }
 
+/// What `show`, `hide`, `toggle` and `flash` did, in words.
+fn describe_visibility(
+    request: &Request,
+    before: &StatusInfo,
+    after: &StatusInfo,
+    config: &Config,
+) -> String {
+    let next = after.next_show_unix_ms.map(local_time);
+    let shown_now = |s: &StatusInfo| match (s.visible, s.mode, next.as_deref()) {
+        (true, _, _) => "The clock is showing.".to_owned(),
+        (false, Mode::Interval, Some(t)) => {
+            format!("It appears next at {t} (interval mode; `horalux flash` shows it now).")
+        }
+        (false, ..) => "It is not on screen right now.".to_owned(),
+    };
+    match request {
+        Request::Flash { duration_ms } => {
+            let d = duration_ms.map_or(config.behavior.duration, horalux_core::duration::Dur::from_millis);
+            format!("Showing the clock for {d}.")
+        }
+        Request::Hide if before.paused => {
+            "The clock was already hidden; `horalux show` brings it back.".into()
+        }
+        Request::Hide | Request::Toggle if after.paused => {
+            "Hidden until `horalux show` (or `horalux toggle`).".into()
+        }
+        _ if before.paused => format!("Resumed. {}", shown_now(after)),
+        _ => format!("The clock is not hidden. {}", shown_now(after)),
+    }
+}
+
+fn status_of(c: &mut horalux_core::ipc::transport::Client) -> Result<StatusInfo> {
+    match c.request(Request::Status)? {
+        Response::Status(s) => Ok(*s),
+        other => Err(unexpected(&other).into()),
+    }
+}
+
 /// `show`, `hide`, `toggle`, `flash`: `show`, `toggle` and `flash` start the
-/// daemon when it is not running; `hide` has nothing to hide then.
+/// daemon when it is not running; `hide` has nothing to hide then. Each
+/// says what happened.
 pub fn visibility(out: &Out, request: Request) -> Result<i32> {
     let mut c = match client::connect()? {
         Some(c) => c,
         None if request == Request::Hide => {
-            out.say("The clock is not running.");
+            out.say("The clock is not running, so there is nothing to hide.");
             return Ok(0);
         }
         None => {
             let started = client::start_daemon(false)?;
-            out.note(format!("Started the clock (pid {}).", started.pid()));
+            out.say(format!("Started the clock (pid {}).", started.pid()));
             // A new daemon is not paused: `show` and `toggle` are done.
             if matches!(request, Request::Show | Request::Toggle) {
                 return Ok(0);
@@ -211,14 +260,42 @@ pub fn visibility(out: &Out, request: Request) -> Result<i32> {
             client::require()?
         }
     };
-    match c.request(request)? {
-        Response::Ok => Ok(0),
-        other => Err(unexpected(&other).into()),
+    let before = status_of(&mut c)?;
+    match c.request(request.clone())? {
+        Response::Ok => {}
+        other => return Err(unexpected(&other).into()),
     }
+    let after = status_of(&mut c)?;
+    let (_, config) = fetch_status(&mut c)?;
+    out.say(describe_visibility(&request, &before, &after, &config));
+    Ok(0)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn visibility_replies_say_what_happened() {
+        let config = Config::default();
+        let shown = StatusInfo { visible: true, ..StatusInfo::default() };
+        let paused = StatusInfo { paused: true, ..StatusInfo::default() };
+        let waiting =
+            StatusInfo { mode: Mode::Interval, next_show_unix_ms: Some(0), ..StatusInfo::default() };
+        let say = |r: Request, b: &StatusInfo, a: &StatusInfo| describe_visibility(&r, b, a, &config);
+        assert!(
+            say(Request::Show, &waiting, &waiting).starts_with("The clock is not hidden. It appears next at")
+        );
+        assert_eq!(say(Request::Show, &paused, &shown), "Resumed. The clock is showing.");
+        assert!(say(Request::Hide, &shown, &paused).starts_with("Hidden until"));
+        assert!(say(Request::Hide, &paused, &paused).starts_with("The clock was already hidden"));
+        assert!(say(Request::Toggle, &shown, &paused).starts_with("Hidden until"));
+        assert_eq!(
+            say(Request::Flash { duration_ms: Some(5000) }, &shown, &shown),
+            "Showing the clock for 5s."
+        );
+    }
+
     #[test]
     fn enum_values_print_in_config_spelling() {
         assert_eq!(super::serde_plain(&horalux_core::config::Face::Analog), "analog");

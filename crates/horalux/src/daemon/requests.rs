@@ -22,10 +22,20 @@ fn config_error(e: &horalux_core::config::ConfigError) -> Response {
 }
 
 impl Daemon {
-    fn config_response(&self, mut extra: Vec<String>) -> Response {
-        extra.extend(self.warnings.iter().cloned());
-        extra.dedup();
-        Response::Config { config: Box::new(self.config().clone()), warnings: extra }
+    /// The configuration with every current warning.
+    fn config_response(&self) -> Response {
+        Response::Config { config: Box::new(self.config().clone()), warnings: self.warnings.clone() }
+    }
+
+    /// The configuration after an edit, with the edit's own warnings and
+    /// those it caused (not every standing warning again).
+    fn edit_response(&self, mut warnings: Vec<String>, before: &[String]) -> Response {
+        for w in &self.warnings {
+            if !before.contains(w) && !warnings.contains(w) {
+                warnings.push(w.clone());
+            }
+        }
+        Response::Config { config: Box::new(self.config().clone()), warnings }
     }
 
     /// `set` from any client is a saved change: it applies on top of the
@@ -39,8 +49,9 @@ impl Daemon {
             Err(e) => return config_error(&e),
         };
         let shown = next.get_key(key).map(|v| settings::display_value(&v)).unwrap_or_default();
+        let before = self.warnings.clone();
         self.apply(next.clone(), Some(next), &format!("{key} = {shown}"));
-        self.config_response(warnings)
+        self.edit_response(warnings, &before)
     }
 
     /// `reset`: like [`Daemon::handle_set`], on top of the saved configuration.
@@ -49,15 +60,17 @@ impl Daemon {
         if let Err(e) = next.reset_key(key) {
             return config_error(&e);
         }
+        let before = self.warnings.clone();
         self.apply(next.clone(), Some(next), &format!("reset {}", key.unwrap_or("everything")));
-        self.config_response(Vec::new())
+        self.edit_response(Vec::new(), &before)
     }
 
     fn handle_set_config(&mut self, mut config: Config, transient: bool) -> Response {
         let warnings = config.normalize();
         let persistent = (!transient).then(|| config.clone());
+        let before = self.warnings.clone();
         self.apply(config, persistent, "whole configuration");
-        self.config_response(warnings)
+        self.edit_response(warnings, &before)
     }
 }
 
@@ -72,7 +85,7 @@ impl IpcHost for Daemon {
                 Response::Pong { version: horalux_core::VERSION.into(), pid: std::process::id() }
             }
             Request::Status => Response::Status(Box::new(self.status())),
-            Request::GetConfig => self.config_response(Vec::new()),
+            Request::GetConfig => self.config_response(),
             Request::SetConfig { config, transient } => self.handle_set_config(*config, transient),
             Request::Set { key, value } => self.handle_set(&key, &value),
             Request::Reset { key } => self.handle_reset(key.as_deref()),
@@ -84,7 +97,7 @@ impl IpcHost for Daemon {
                 }
             }
             Request::Reload => match self.reload() {
-                Ok(w) => self.config_response(w),
+                Ok(_) => self.config_response(),
                 Err(e) => error(ErrorKind::InvalidValue, e),
             },
             Request::Show => {

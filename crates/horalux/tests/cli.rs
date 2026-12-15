@@ -46,7 +46,10 @@ fn settings_commands_edit_the_file_without_a_daemon() {
     assert!(env.read_config().contains("seconds = false # yes"));
     // Invalid edits are refused and change nothing.
     let before = env.read_config();
-    assert!(env.fail(&["set", "position.anchor", "upstairs"]).contains("invalid value"));
+    let e = env.fail(&["set", "position.anchor", "upstairs"]);
+    assert!(e.contains("position.anchor: \"upstairs\" is not one of: top-left, top,"), "{e}");
+    let e = env.fail(&["set", "clock.secnds", "true"]);
+    assert!(e.contains("unknown setting \"clock.secnds\" (did you mean \"clock.seconds\"?)"), "{e}");
     assert!(env.fail(&["set", "no.such.key", "1"]).contains("unknown setting"));
     assert!(env.fail(&["style", "set", "no-such-style"]).contains("no style"));
     assert!(env.fail(&["set", "clock.timezone", "Mars/Base"]).contains("time zone"));
@@ -138,7 +141,10 @@ fn autostart_without_systemd_uses_an_xdg_entry() {
     let status: serde_json::Value =
         serde_json::from_str(&env.run(&["--json", "autostart", "status"])).unwrap();
     assert_eq!(status["active"], "none");
-    env.run(&["autostart", "enable", "--no-start"]);
+    // A development build is refused (autostart would point into target/).
+    let e = env.fail(&["autostart", "enable", "--no-start"]);
+    assert!(e.contains("development build") && e.contains("scripts/install.sh"), "{e}");
+    env.run(&["autostart", "enable", "--no-start", "--force"]);
     let entry = env.dir.join("config/autostart/horalux.desktop");
     let text = std::fs::read_to_string(&entry).unwrap();
     assert!(text.contains(&format!("Exec={} daemon", env!("CARGO_BIN_EXE_horalux"))), "{text}");
@@ -176,4 +182,55 @@ fn a_broken_config_is_reported_and_left_alone() {
     let s = env.status();
     assert!(s.visible);
     assert!(s.warnings.iter().any(|w| w.contains("not valid TOML")), "{:?}", s.warnings);
+}
+
+#[test]
+fn plain_answers_for_common_mistakes() {
+    let mut env = Env::new("plain");
+    // `X,Y` as documented; floats as typed; the emptied section goes.
+    env.run(&["set", "position.offset", "10,10"]);
+    assert_eq!(env.run(&["get", "position.offset"]).trim(), "[10, 10]");
+    assert_eq!(env.run(&["set", "appearance.opacity", "0.05"]).trim(), "appearance.opacity = 0.05");
+    env.run(&["reset", "position"]);
+    assert!(!env.read_config().contains("[position]"), "{}", env.read_config());
+    // A missing font is reported with close names.
+    let out = env.output(&["font", "set", "Surely Not A Real Font"]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is not installed"), "{out:?}");
+    // A mistyped style in the file: status shows what is in effect.
+    env.write_config("[appearance]\nstyle = \"glas\"\n");
+    let check = env.run(&["config", "check"]);
+    assert!(check.contains("no style \"glas\" (did you mean \"glass\"?)"), "{check}");
+    env.spawn_daemon(&[]);
+    let status = env.run(&["status"]);
+    assert!(status.contains("style glass (no style \"glas\")"), "{status}");
+    // Each warning once.
+    let reload = env.output(&["reload"]);
+    let err = String::from_utf8_lossy(&reload.stderr);
+    assert_eq!(err.matches("no style \"glas\"").count(), 1, "{err}");
+    // Replies say what happened.
+    assert!(env.run(&["show"]).contains("not hidden"));
+    assert!(env.run(&["hide"]).contains("Hidden until"));
+    assert!(env.run(&["hide"]).contains("already hidden"));
+    assert!(env.run(&["show"]).starts_with("Resumed."));
+    assert!(env.run(&["flash", "2s"]).contains("Showing the clock for 2s"));
+    // Monitors.
+    let outputs: serde_json::Value = serde_json::from_str(&env.run(&["--json", "outputs"])).unwrap();
+    assert_eq!(outputs[0]["name"], "HEADLESS-1");
+    let out = env.output(&["position", "top", "--output", "DP-7"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("\"DP-7\" matches no monitor"), "{out:?}");
+    let status: serde_json::Value = serde_json::from_str(&env.run(&["--json", "status"])).unwrap();
+    assert_eq!(status["showing_on"], serde_json::json!(["HEADLESS-1"]), "falls back to the primary monitor");
+    assert!(status["warnings"].to_string().contains("matches no monitor"));
+    // Closing the pipe early is not an error.
+    let mut child = env
+        .cmd(&["config", "keys"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"), "{out:?}");
 }

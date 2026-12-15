@@ -88,6 +88,25 @@ fn plain_daemon_args(args: &[OsString]) -> Option<daemon::DaemonOptions> {
     Some(daemon::DaemonOptions { backend: backend.unwrap_or_else(|| "auto".into()), fake_time })
 }
 
+/// `horalux font list | head` closes the pipe early; `println!` then
+/// panics with "failed printing to stdout: Broken pipe". Like other Unix
+/// tools, stop quietly instead (sockets keep their normal error handling).
+fn quiet_on_broken_pipe() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if message.starts_with("failed printing to std") && message.contains("Broken pipe") {
+            std::process::exit(0);
+        }
+        default(info);
+    }));
+}
+
 fn finish(result: anyhow::Result<i32>) -> ExitCode {
     match result {
         Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
@@ -114,6 +133,7 @@ fn main() -> ExitCode {
         return finish(daemon::run(&daemon::DaemonOptions { backend: a.backend.clone(), fake_time }));
     }
     init_logging(false);
+    quiet_on_broken_pipe();
     finish(commands::run(cli))
 }
 

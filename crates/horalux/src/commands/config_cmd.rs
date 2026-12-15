@@ -91,7 +91,9 @@ fn check_report() -> CheckReport {
     match Config::load(&path) {
         Ok((config, warnings)) => {
             report.warnings = warnings;
-            report.warnings.extend(settings::check(&config, &local_styles()));
+            let styles = local_styles();
+            report.warnings.extend(settings::check(&config, &styles));
+            report.warnings.extend(crate::daemon::integration::font_warning(&config, &styles));
         }
         Err(e) => {
             report.ok = false;

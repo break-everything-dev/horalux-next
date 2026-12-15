@@ -43,10 +43,10 @@ pub enum ConfigError {
         message: String,
     },
     /// `set`/`get`/`reset` named a key that does not exist.
-    #[error("unknown setting {0:?} (see `horalux config keys`)")]
+    #[error("unknown setting {0:?}{hint}; `horalux config keys` lists them all", hint = keys::did_you_mean(.0))]
     UnknownKey(String),
     /// `set` gave a value the key does not accept.
-    #[error("invalid value for {key}: {message}")]
+    #[error("{key}: {message}")]
     InvalidValue {
         /// The dotted key.
         key: String,
@@ -584,7 +584,15 @@ impl Config {
             let de = serde_ignored::Deserializer::new(table.clone(), &mut on_unknown);
             match serde_path_to_error::deserialize::<_, Self>(de) {
                 Ok(config) => {
-                    warnings.extend(unknown.into_iter().map(|k| format!("unknown setting {k:?} ignored")));
+                    warnings.extend(unknown.into_iter().map(|k| {
+                        let path: Vec<String> = k.split('.').map(str::to_owned).collect();
+                        let what = if lookup_path(&table, &path).is_some_and(toml::Value::is_table) {
+                            "section"
+                        } else {
+                            "setting"
+                        };
+                        format!("unknown {what} {k:?} ignored{}", keys::did_you_mean(&k))
+                    }));
                     return (config, warnings);
                 }
                 Err(err) => {
@@ -597,7 +605,16 @@ impl Config {
                         })
                         .collect();
                     let shown = keys.join(".");
-                    warnings.push(format!("{shown}: {}; using the default", err.inner()));
+                    let why = match lookup_path(&table, &keys) {
+                        Some(value) if keys::find(&shown).is_some() => keys::invalid_value(&shown, value),
+                        _ => plain_serde_message(&err.inner().to_string()),
+                    };
+                    let default = Self::default()
+                        .get_key(&shown)
+                        .ok()
+                        .filter(|v| !matches!(v, toml::Value::String(s) if s.is_empty()))
+                        .map_or_else(String::new, |v| format!(" ({v})"));
+                    warnings.push(format!("{shown}: {why}; using the default{default}"));
                     if keys.is_empty() || !remove_path(&mut table, &keys) {
                         warnings.push("could not recover from the error above; using all defaults".into());
                         return (Self::default(), warnings);
@@ -691,10 +708,22 @@ impl Config {
     /// Returns warnings if the value had to be clamped.
     pub fn set_key_str(&mut self, key: &str, raw: &str) -> Result<Vec<String>, ConfigError> {
         let parsed = parse_cli_value(raw);
-        match self.set_key(key, parsed.clone()) {
+        let result = match self.set_key(key, parsed.clone()) {
             Err(ConfigError::InvalidValue { .. }) if !matches!(parsed, toml::Value::String(_)) => {
                 // e.g. `clock.custom 12` meant the text "12".
                 self.set_key(key, toml::Value::String(raw.to_owned()))
+            }
+            other => other,
+        };
+        // `10,10` for a list such as `position.offset`, as documented.
+        match result {
+            Err(e @ ConfigError::InvalidValue { .. })
+                if raw.contains(',') && !raw.trim().starts_with('[') =>
+            {
+                match parse_cli_value(&format!("[{raw}]")) {
+                    list @ toml::Value::Array(_) => self.set_key(key, list).map_err(|_| e),
+                    _ => Err(e),
+                }
             }
             other => other,
         }
@@ -708,9 +737,16 @@ impl Config {
         }
         let mut table = self.to_table();
         let path: Vec<&str> = key.split('.').collect();
+        let value_for_message = value.clone();
         insert_path(&mut table, &path, value);
-        let mut next = Self::from_table_strict(table)
-            .map_err(|message| ConfigError::InvalidValue { key: key.into(), message })?;
+        let mut next = Self::from_table_strict(table).map_err(|message| {
+            let message = if keys::find(key).is_some() {
+                keys::invalid_value(key, &value_for_message)
+            } else {
+                message
+            };
+            ConfigError::InvalidValue { key: key.into(), message }
+        })?;
         let warnings = next.normalize();
         *self = next;
         Ok(warnings)
@@ -737,7 +773,8 @@ impl Config {
     }
 
     fn from_table_strict(table: toml::Table) -> Result<Self, String> {
-        serde_path_to_error::deserialize::<_, Self>(table).map_err(|e| e.inner().to_string())
+        serde_path_to_error::deserialize::<_, Self>(table)
+            .map_err(|e| plain_serde_message(&e.inner().to_string()))
     }
 }
 
@@ -769,6 +806,21 @@ pub fn parse_cli_value(raw: &str) -> toml::Value {
         Ok(mut t) => t.remove("v").unwrap_or_else(|| toml::Value::String(raw.to_owned())),
         Err(_) => toml::Value::String(raw.to_owned()),
     }
+}
+
+/// A serde message without its technical tail (`in \`key\``, line breaks).
+fn plain_serde_message(message: &str) -> String {
+    let first = message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or(message);
+    first.trim_end_matches(';').to_owned()
+}
+
+fn lookup_path<'a>(table: &'a toml::Table, path: &[String]) -> Option<&'a toml::Value> {
+    let (first, rest) = path.split_first()?;
+    let mut current = table.get(first)?;
+    for p in rest {
+        current = current.as_table()?.get(p)?;
+    }
+    Some(current)
 }
 
 fn lookup<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {

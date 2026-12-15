@@ -21,10 +21,11 @@ use horalux_core::ipc::{Event, StatusInfo};
 use horalux_core::schedule;
 use horalux_core::style::StyleRegistry;
 
-use super::backend::{Display, DisplayEvent, Painter};
+use super::backend::{Detached, Display, DisplayEvent, Painter};
 use super::ipc::Server;
 use super::timer::{RealtimeTimer, Wake};
 use super::visibility::{View, Visibility};
+use super::watch::{WatchKind, Watcher};
 
 /// How long settings changes wait before they are written (more changes in
 /// the meantime extend the wait, so a dragged slider is saved once).
@@ -34,6 +35,25 @@ const FADE_STEP_MS: i64 = 25;
 /// `chrono::Local` re-reads `/etc/localtime` at most once a second; repaint
 /// this long after a time-zone change was noticed.
 const TZ_RECHECK_MS: i64 = 1_100;
+/// Desktops write their settings in bursts: rebuild once, this long after
+/// the last accent-file event.
+const ACCENT_RECHECK_MS: i64 = 300;
+/// After the display connection is lost, try again after these delays (the
+/// last one repeats) ...
+const RECONNECT_DELAYS_MS: [i64; 6] = [250, 500, 1_000, 2_000, 4_000, 8_000];
+/// ... for this long, then exit with status 75.
+pub const RECONNECT_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Opens the display backend again after the connection was lost.
+pub type Reopen = Box<dyn FnMut() -> anyhow::Result<Box<dyn Display>>>;
+
+/// Reconnecting to the display.
+#[derive(Debug, Clone, Copy)]
+struct Reconnect {
+    since: Instant,
+    attempts: usize,
+    next_at: DateTime<Utc>,
+}
 
 /// The daemon's wall clock: the real one, or shifted for tests
 /// (`horalux daemon --fake-time`).
@@ -91,6 +111,10 @@ pub struct Parts {
     pub painter: Box<dyn Painter>,
     /// Shows frames.
     pub display: Box<dyn Display>,
+    /// File watches (none without inotify).
+    pub watcher: Option<Watcher>,
+    /// Opens the display again after the connection was lost.
+    pub reopen: Reopen,
     /// The clock.
     pub clock: Clock,
     /// The configuration file.
@@ -105,6 +129,14 @@ pub struct Daemon {
     pub(super) timer: RealtimeTimer,
     pub(super) painter: Box<dyn Painter>,
     pub(super) display: Box<dyn Display>,
+    pub(super) watcher: Option<Watcher>,
+    reopen: Reopen,
+    /// A display whose connection was lost, dropped at the next wake-up
+    /// (never inside its own callback).
+    dead_display: Option<Box<dyn Display>>,
+    reconnect: Option<Reconnect>,
+    /// How long to keep reconnecting ([`RECONNECT_WINDOW`]; shorter in tests).
+    pub(super) reconnect_window: std::time::Duration,
     pub(super) clock: Clock,
     pub(super) config_path: PathBuf,
     pub(super) socket_path: PathBuf,
@@ -114,8 +146,11 @@ pub struct Daemon {
     pub(super) styles: StyleRegistry,
     pub(super) vis: Visibility,
     started: Instant,
+    /// The font setting last checked, and its warning.
+    font_checked: Option<((String, bool), Option<String>)>,
     save_at: Option<DateTime<Utc>>,
     tz_recheck_at: Option<DateTime<Utc>>,
+    accent_recheck_at: Option<DateTime<Utc>>,
     shown: Shown,
     announced: Option<(bool, bool)>,
     /// Set when the loop should end, with the exit status.
@@ -143,6 +178,11 @@ impl Daemon {
             timer: parts.timer,
             painter: parts.painter,
             display: parts.display,
+            watcher: parts.watcher,
+            reopen: parts.reopen,
+            dead_display: None,
+            reconnect: None,
+            reconnect_window: RECONNECT_WINDOW,
             clock: parts.clock,
             config_path: parts.config_path,
             socket_path: parts.socket_path,
@@ -151,8 +191,10 @@ impl Daemon {
             styles,
             vis: Visibility::default(),
             started: Instant::now(),
+            font_checked: None,
             save_at: None,
             tz_recheck_at: None,
+            accent_recheck_at: None,
             shown: Shown::default(),
             announced: None,
             exit: None,
@@ -173,16 +215,66 @@ impl Daemon {
     fn configure_painter(&mut self) {
         let mut warnings = crate::settings::check(&self.configs.live, &self.styles);
         warnings.extend(self.painter.configure(&self.configs.live, &self.styles));
+        warnings.extend(self.font_warning());
+        warnings.extend(crate::settings::output_warning(&self.configs.live, &self.display.outputs()));
         for w in &warnings {
             if !self.warnings.contains(w) {
                 tracing::warn!("{w}");
             }
         }
-        // Keep load-time warnings that are not about the style or the font.
-        self.warnings.retain(|w| w.starts_with("config file") || w.contains("using the default"));
-        self.warnings.extend(warnings);
-        self.warnings.dedup();
+        // Keep load-time warnings; the others are recomputed above.
+        self.warnings.retain(|w| w.starts_with("config file") || w.starts_with("cannot save"));
+        for w in warnings {
+            if !self.warnings.contains(&w) {
+                self.warnings.push(w);
+            }
+        }
         self.shown.dirty = true;
+        self.update_accent_watch();
+    }
+
+    /// Watch the accent colour's files while the picture uses the accent.
+    fn update_accent_watch(&mut self) {
+        let want = self.painter.uses_accent();
+        let Some(w) = self.watcher.as_mut() else { return };
+        if want && !w.watching(WatchKind::Accent) {
+            let busy = horalux_core::desktop::kdeglobals_path();
+            let busy = busy.parent().unwrap_or(std::path::Path::new("/"));
+            w.watch_files(WatchKind::Accent, &horalux_core::desktop::accent_sources(), busy);
+            tracing::debug!("watching the desktop accent colour");
+        } else if !want && w.watching(WatchKind::Accent) {
+            w.unwatch(WatchKind::Accent);
+        }
+    }
+
+    /// File watches have events.
+    pub fn on_watch_ready(&mut self) {
+        let kinds = self.watcher.as_mut().map(Watcher::read).unwrap_or_default();
+        let now = self.clock.now();
+        for kind in kinds {
+            match kind {
+                WatchKind::TimeZone => {
+                    tracing::info!("the system time zone changed");
+                    self.tz_recheck_at = Some(now + chrono::Duration::milliseconds(TZ_RECHECK_MS));
+                }
+                WatchKind::Accent => {
+                    self.accent_recheck_at = Some(now + chrono::Duration::milliseconds(ACCENT_RECHECK_MS));
+                }
+            }
+        }
+        self.reconcile();
+    }
+
+    /// Whether the font asked for is installed (looked up only when the
+    /// font setting changes: listing fonts costs time and memory).
+    fn font_warning(&mut self) -> Option<String> {
+        let family = super::integration::font_family(&self.configs.live, &self.styles);
+        let key = (family, !self.configs.live.appearance.font.trim().is_empty());
+        if self.font_checked.as_ref().map(|(k, _)| k) != Some(&key) {
+            let warning = super::integration::font_warning(&self.configs.live, &self.styles);
+            self.font_checked = Some((key, warning));
+        }
+        self.font_checked.as_ref().and_then(|(_, w)| w.clone())
     }
 
     /// Apply a new live configuration and, unless this is a transient
@@ -286,13 +378,15 @@ impl Daemon {
             self.tz_recheck_at = None;
             self.shown.dirty = true;
         }
-        self.reconcile();
-    }
-
-    /// The system time zone may have changed (`/etc/localtime`).
-    pub fn on_timezone_changed(&mut self) {
-        tracing::info!("the system time zone changed");
-        self.tz_recheck_at = Some(self.clock.now() + chrono::Duration::milliseconds(TZ_RECHECK_MS));
+        if self.accent_recheck_at.is_some_and(|t| t <= now) {
+            self.accent_recheck_at = None;
+            tracing::info!("the desktop accent colour may have changed; redrawing");
+            self.configure_painter();
+        }
+        self.dead_display = None;
+        if self.reconnect.is_some_and(|r| r.next_at <= now) {
+            self.try_reconnect(now);
+        }
         self.reconcile();
     }
 
@@ -302,16 +396,53 @@ impl Daemon {
             DisplayEvent::Repaint => self.shown.dirty = true,
             DisplayEvent::OutputsChanged => {
                 tracing::info!("monitors changed");
-                self.shown.dirty = true;
+                // `position.output` may match a monitor now, or no more.
+                self.configure_painter();
                 self.server.broadcast(&Event::OutputsChanged { outputs: self.display.outputs() });
             }
             DisplayEvent::Lost(reason) => {
-                tracing::error!("display connection lost: {reason}; exiting with status 75");
-                self.exit = Some(75);
-                return;
+                if self.reconnect.is_some() {
+                    return;
+                }
+                tracing::warn!(
+                    "display connection lost: {reason}; trying to reconnect for {} s",
+                    self.reconnect_window.as_secs()
+                );
+                // Keep the dead display until the next wake-up: this runs
+                // inside its own callback.
+                self.dead_display = Some(std::mem::replace(&mut self.display, Box::new(Detached)));
+                self.shown = Shown::default();
+                let next_at = self.clock.now() + chrono::Duration::milliseconds(RECONNECT_DELAYS_MS[0]);
+                self.reconnect = Some(Reconnect { since: Instant::now(), attempts: 0, next_at });
             }
         }
         self.reconcile();
+    }
+
+    fn try_reconnect(&mut self, now: DateTime<Utc>) {
+        let Some(mut r) = self.reconnect else { return };
+        r.attempts += 1;
+        match (self.reopen)() {
+            Ok(display) => {
+                tracing::info!("display connection restored (attempt {})", r.attempts);
+                self.display = display;
+                self.reconnect = None;
+                self.shown = Shown { dirty: true, ..Shown::default() };
+                self.configure_painter();
+                self.server
+                    .broadcast(&horalux_core::ipc::Event::OutputsChanged { outputs: self.display.outputs() });
+            }
+            Err(e) if r.since.elapsed() >= self.reconnect_window => {
+                tracing::error!("cannot reconnect to the display ({e:#}); exiting with status 75");
+                self.exit = Some(super::EXIT_TEMPFAIL);
+            }
+            Err(e) => {
+                let delay = RECONNECT_DELAYS_MS[r.attempts.min(RECONNECT_DELAYS_MS.len() - 1)];
+                tracing::debug!("reconnect attempt {} failed: {e:#}; next in {delay} ms", r.attempts);
+                r.next_at = now + chrono::Duration::milliseconds(delay);
+                self.reconnect = Some(r);
+            }
+        }
     }
 
     /// A signal arrived.
@@ -348,6 +479,13 @@ impl Daemon {
         }
         let now = self.clock.now();
         self.vis.expire(now);
+        if let Some(r) = self.reconnect {
+            // Nothing to draw on: wake only to try again (or to save).
+            let pending = [self.save_at, self.tz_recheck_at, self.accent_recheck_at];
+            let next = pending.into_iter().flatten().fold(r.next_at, DateTime::min);
+            self.timer.arm(Some(self.clock.to_real(next)));
+            return;
+        }
         let view = self.view(now);
         let step = format::tick_for(&self.configs.live.clock).seconds() * 1000;
         if view.visible {
@@ -385,6 +523,7 @@ impl Daemon {
         }
         earliest(self.save_at);
         earliest(self.tz_recheck_at);
+        earliest(self.accent_recheck_at);
         let real = next.map(|t| self.clock.to_real(t));
         self.timer.arm(real);
     }
@@ -411,12 +550,24 @@ impl Daemon {
         let now = self.clock.now();
         let view = self.view(now);
         let interval = self.configs.live.behavior.mode == Mode::Interval;
-        let showing_on = self.display.showing_on();
+        let outputs = self.display.outputs();
+        // Until the compositor says where it put a surface ("auto"), the
+        // only monitor there is is the answer.
+        let showing_on: Vec<String> = self
+            .display
+            .showing_on()
+            .into_iter()
+            .map(|o| match outputs.as_slice() {
+                [only] if o == "auto" => only.name.clone(),
+                _ => o,
+            })
+            .collect();
         let mut warnings = self.warnings.clone();
-        if self.shown.visible && showing_on.is_empty() {
+        if let Some(r) = self.reconnect {
             warnings.push(format!(
-                "position.output {:?} matches no monitor, so nothing is shown (see `horalux doctor`)",
-                self.configs.live.position.output.to_string()
+                "the display connection was lost {} s ago; reconnecting (attempt {})",
+                r.since.elapsed().as_secs(),
+                r.attempts + 1
             ));
         }
         StatusInfo {
