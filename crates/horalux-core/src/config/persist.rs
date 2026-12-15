@@ -241,7 +241,67 @@ fn parent_item<'a>(root: &'a mut Table, path: &[String]) -> Option<&'a mut Item>
     resolve(root, parent, false)?.get_mut(last)
 }
 
-/// Remove tables along `path` (deepest first) that are empty and uncommented.
+/// Split a table header's prefix decor into the part that belongs to the
+/// table (comment lines directly above the header) and the part before it
+/// (separated by a blank line: a file header or a comment about what came
+/// before).
+fn split_prefix(prefix: &str) -> (&str, &str) {
+    // The attached block starts after the last blank line.
+    let mut cut = 0;
+    let mut offset = 0;
+    for line in prefix.split_inclusive('\n') {
+        offset += line.len();
+        if line.trim().is_empty() {
+            cut = offset;
+        }
+    }
+    prefix.split_at(cut)
+}
+
+/// Every table (path, document position) under `table`, recursively.
+fn table_positions(table: &dyn TableLike, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, isize)>) {
+    for (key, item) in table.iter() {
+        if let Item::Table(t) = item {
+            path.push(key.to_owned());
+            if let Some(pos) = t.position() {
+                out.push((path.clone(), pos));
+            }
+            table_positions(t, path, out);
+            path.pop();
+        }
+    }
+}
+
+/// Give `text` to the table that follows position `after` in the document
+/// (in front of its own comments), or to the end of the document.
+fn hand_on_prefix(root: &mut Table, after: Option<isize>, text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
+    let mut tables = Vec::new();
+    table_positions(root, &mut Vec::new(), &mut tables);
+    let next = tables
+        .into_iter()
+        .filter(|(_, p)| after.is_none_or(|a| *p > a))
+        .min_by_key(|(_, p)| *p)
+        .map(|(path, _)| path);
+    if let Some(path) = next
+        && let Some(Item::Table(t)) = parent_item(root, &path)
+    {
+        let own = t.decor().prefix().and_then(|r| r.as_str()).unwrap_or("").to_owned();
+        // `text` ends with its own blank line; a blank-only prefix adds nothing.
+        let own = if own.trim().is_empty() { String::new() } else { own };
+        t.decor_mut().set_prefix(format!("{text}{own}"));
+        return;
+    }
+    // Nothing follows: keep the comments where the table was, at the end.
+    let own = root.decor().suffix().and_then(|r| r.as_str()).unwrap_or("").to_owned();
+    root.decor_mut().set_suffix(format!("{own}{text}"));
+}
+
+/// Remove tables along `path` (deepest first) that are empty and hold no
+/// comments of their own. Comments in front of a removed table that belong
+/// to something else (a file header) are handed on to the next table.
 fn prune_empty_tables(root: &mut Table, path: &[String]) {
     for depth in (1..=path.len()).rev() {
         let (key, parent) = match path[..depth].split_last() {
@@ -249,15 +309,23 @@ fn prune_empty_tables(root: &mut Table, path: &[String]) {
             None => return,
         };
         let Some(table) = resolve(root, parent, false) else { return };
-        let empty = match table.get(key) {
-            Some(Item::Table(t)) => t.is_empty() && !has_comment(t.decor()),
-            Some(Item::Value(Value::InlineTable(t))) => t.is_empty() && !has_comment(t.decor()),
-            _ => false,
+        let detached = match table.get(key) {
+            Some(Item::Table(t)) if t.is_empty() => {
+                let prefix = t.decor().prefix().and_then(|r| r.as_str()).unwrap_or("");
+                let suffix = t.decor().suffix().and_then(|r| r.as_str()).unwrap_or("");
+                let (detached, attached) = split_prefix(prefix);
+                if attached.contains('#') || suffix.contains('#') {
+                    return;
+                }
+                Some((detached.to_owned(), t.position()))
+            }
+            Some(Item::Value(Value::InlineTable(t))) if t.is_empty() && !has_comment(t.decor()) => None,
+            _ => return,
         };
-        if !empty {
-            return;
-        }
         table.remove(key);
+        if let Some((text, position)) = detached {
+            hand_on_prefix(root, position, &text);
+        }
     }
 }
 
@@ -401,6 +469,29 @@ mod tests {
         assert!(out.contains("face = \"digital\" # words!"), "{out}");
         assert!(!out.contains("[behavior]"), "emptied, uncommented table removed: {out}");
         assert_eq!(Config::from_toml_str(&out).unwrap().0, Config::default());
+    }
+
+    #[test]
+    fn emptied_sections_go_but_the_file_header_stays() {
+        // The header comment is stored in front of the first table.
+        let text = "# my header\n\n[position]\nanchor = \"bottom\"\n\n[clock]\nseconds = true\n";
+        let out = merged(text, |c| c.reset_key(Some("position")).unwrap());
+        assert_eq!(out, "# my header\n\n[clock]\nseconds = true\n");
+        // The last table: the header moves to the end only when nothing follows.
+        let text = "# my header\n\n[position]\nanchor = \"bottom\"\n";
+        let out = merged(text, |c| c.reset_key(Some("position")).unwrap());
+        assert!(!out.contains("[position]") && out.contains("# my header"), "{out:?}");
+        // A comment attached to the section keeps it.
+        let text = "# my header\n\n# where it goes\n[position]\nanchor = \"bottom\"\n";
+        let out = merged(text, |c| c.reset_key(Some("position")).unwrap());
+        assert!(out.contains("# where it goes\n[position]"), "{out:?}");
+        // A fresh file written by Horalux, then reset.
+        let fresh = merged("", |c| c.position.anchor = crate::placement::Anchor::Bottom);
+        let out = merged(&fresh, |c| c.reset_key(Some("position")).unwrap());
+        assert!(!out.contains("[position]"), "{out:?}");
+        assert!(out.starts_with(HEADER), "{out:?}");
+        assert_eq!(split_prefix("# a\n\n# b\n"), ("# a\n\n", "# b\n"));
+        assert_eq!(split_prefix("# b\n"), ("", "# b\n"));
     }
 
     #[test]

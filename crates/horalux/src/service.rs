@@ -64,9 +64,13 @@ pub fn render_unit(binary: &Path) -> String {
     fill(UNIT_TEMPLATE, &systemd_quote(&binary.display().to_string()))
 }
 
-/// The autostart entry for `binary`.
+/// The autostart entry for `binary`, without the template's comments (they
+/// are notes for packagers, not for the user's autostart folder).
 pub fn render_autostart(binary: &Path) -> String {
     fill(AUTOSTART_TEMPLATE, &desktop_exec_quote(&binary.display().to_string()))
+        .split_inclusive('\n')
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect()
 }
 
 /// The absolute path of this binary.
@@ -263,6 +267,7 @@ mod tests {
         let entry = render_autostart(Path::new("/opt/my apps/horalux"));
         assert!(entry.contains("Exec=\"/opt/my apps/horalux\" daemon"), "{entry}");
         assert!(entry.starts_with("[Desktop Entry]"));
+        assert!(!entry.contains('#'), "no packaging comments in the installed entry: {entry}");
         let entry = render_autostart(Path::new("/opt/50%/horalux"));
         assert!(entry.contains("Exec=/opt/50%%/horalux daemon"), "{entry}");
         assert_eq!(systemd_quote("/opt/100%/horalux"), "/opt/100%%/horalux");
