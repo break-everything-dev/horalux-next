@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.break_everything_dev.Horalux</id>
+  <id>io.github.break_everything_dev.horalux</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Horalux</name>
@@ -25,7 +25,7 @@
       compositors, and X11 desktops such as Xfce, Openbox and i3 work too.
     </p>
   </description>
-  <launchable type="desktop-id">io.github.break_everything_dev.Horalux.desktop</launchable>
+  <launchable type="desktop-id">io.github.break_everything_dev.horalux.desktop</launchable>
   <url type="homepage">https://github.com/break-everything-dev/horalux</url>
   <url type="bugtracker">https://github.com/break-everything-dev/horalux/issues</url>
   <url type="vcs-browser">https://github.com/break-everything-dev/horalux</url>

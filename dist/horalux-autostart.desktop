@@ -6,7 +6,7 @@ Comment=Start the Horalux on-screen clock at login
 # session) writes this entry to ~/.config/autostart/horalux.desktop with the
 # absolute path of the horalux binary on the Exec line.
 Exec=@HORALUX_BIN@ daemon
-Icon=io.github.break_everything_dev.Horalux
+Icon=io.github.break_everything_dev.horalux
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
