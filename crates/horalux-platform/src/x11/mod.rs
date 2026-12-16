@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
+use horalux_core::placement::place_frame;
 use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::errors::ConnectError;
 use x11rb::protocol::randr::{self, ConnectionExt as _};
@@ -42,8 +43,7 @@ use self::window::{Ctx, Mode, OsdWindow};
 use crate::env::{EnvironmentInfo, SessionType};
 use crate::error::PlatformError;
 use crate::event::PlatformEvent;
-use crate::geometry::{crop, opacity_factor};
-use crate::layout::place_frame;
+use crate::geometry::{PxRect, crop, opacity_factor};
 use crate::options::Target;
 use crate::select::{Selection, select};
 
@@ -360,21 +360,23 @@ impl X11Backend {
         for i in wanted {
             let Some(m) = self.monitors.get(i).cloned() else { continue };
             let existing = self.windows.iter().position(|w| w.monitor == m.info.name);
-            // The visible clock `offset` from the edges; the frame cropped to the monitor.
-            let area = (m.px.width, m.px.height);
-            let placed = place_frame(target.anchor, target.offset, self.scale, area, size, frame.insets());
-            let Some((x, y, src)) = placed else {
+            // The visible clock `offset` from the edges; the frame cropped to
+            // the monitor. Physical px: the logical offset is scaled first.
+            let scaled = |v: i32| (f64::from(v) * self.scale).round() as i32; // |offset| is config-bounded
+            let offset = (scaled(target.offset.0), scaled(target.offset.1));
+            let Some(placed) = place_frame(target.anchor, offset, m.px, size, frame.insets()) else {
                 if let Some(j) = existing {
                     let w = self.windows.remove(j);
                     self.ctx().destroy(w);
                 }
                 continue;
             };
-            let pos = (m.px.x + x, m.px.y + y);
-            let shown = if (src.x, src.y, src.w, src.h) == (0, 0, size.0, size.1) {
+            let pos = (placed.x, placed.y);
+            let shown = if placed.is_whole(size) {
                 Rc::clone(&frame)
             } else {
-                Rc::new(crop(&frame, src))
+                let c = placed.crop;
+                Rc::new(crop(&frame, PxRect { x: c.x, y: c.y, w: c.width, h: c.height }))
             };
             let result = match existing {
                 Some(j) => {

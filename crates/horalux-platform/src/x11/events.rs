@@ -31,6 +31,7 @@ impl X11Backend {
                     Err(e) => return self.lost(e),
                 };
                 any = true;
+                tracing::trace!("X11 event {ev:?}");
                 match ev {
                     Event::XfixesSelectionNotify(e) if e.selection == self.cm_atom => compositor = true,
                     Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => outputs = true,

@@ -59,6 +59,8 @@ fn randr_monitors(conn: &impl Connection, root: Window, scale: f64) -> Option<Ve
 }
 
 fn info_from_px(name: &str, px: Rect, scale: f64, primary: bool) -> OutputInfo {
+    // RandR geometry is INT16/CARD16 and the scale is clamped to 0.5..=4, so
+    // the values fit; float-to-int `as` saturates in any case.
     let l = |v: f64| (v / scale).round();
     OutputInfo {
         name: name.to_string(),

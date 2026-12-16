@@ -3,8 +3,8 @@
 //!
 //! Setup (before the first commit, so the compositor never sees anything
 //! else): `get_layer_surface(surface, output, overlay|top, namespace)`,
-//! anchors and margins from `horalux_core::placement`, the frame's logical
-//! size, exclusive zone 0, keyboard interactivity none and an **empty input
+//! anchors and margins from `layout::surface_layout` (built on
+//! `horalux_core::placement`), the frame's logical size, exclusive zone 0, keyboard interactivity none and an **empty input
 //! region** (click-through). Buffers are attached only after the first
 //! configure. Afterwards every change (picture, size, margins) is a single
 //! commit, so moves and resizes are atomic: no flicker, no frame callbacks.
@@ -25,7 +25,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur::OrgKdeKwinBlur;
 
 use super::{BufferKey, Marker, SurfaceKey, WlState};
-use crate::geometry::{blit, blur_rects, opacity_factor};
+use crate::geometry::{blit, blur_rects, opacity_factor, to_i32, to_u32};
 use crate::layout::{AxisLayout, Edge, SurfaceLayout, surface_layout};
 
 /// A `wl_shm` buffer with its own memory (one memfd each, so a buffer of a
@@ -127,7 +127,7 @@ pub(super) struct NewSurface {
 /// A blur region in frame px moved to buffer px (clipped to the shown part).
 fn blur_in_buffer(b: BlurRegion, l: &SurfaceLayout) -> Option<BlurRegion> {
     let src = l.src();
-    let (sx0, sy0) = (src.x.max(0) as u32, src.y.max(0) as u32);
+    let (sx0, sy0) = (to_u32(src.x.into()), to_u32(src.y.into()));
     let (x0, y0) = (b.x.max(sx0), b.y.max(sy0));
     let (x1, y1) = ((b.x + b.width).min(sx0 + src.w), (b.y + b.height).min(sy0 + src.h));
     let (dx, dy) = l.dst();
@@ -300,10 +300,10 @@ impl WlState {
         let surface = s.layer.wl_surface().clone();
         apply_layout(&s.layer, &mut s.sent, layout.1);
         surface.attach(Some(&wl_buffer), 0, 0);
-        surface.damage_buffer(0, 0, bw as i32, bh as i32);
+        surface.damage_buffer(0, 0, to_i32(bw), to_i32(bh));
         match &s.viewport {
-            Some(v) => v.set_destination(bl.x.logical as i32, bl.y.logical as i32),
-            None => surface.set_buffer_scale(bl.buffer_scale as i32),
+            Some(v) => v.set_destination(to_i32(bl.x.logical), to_i32(bl.y.logical)),
+            None => surface.set_buffer_scale(to_i32(bl.buffer_scale)),
         }
         let blur = s.frame.blur_behind();
         if blur != s.blur_sent {
@@ -319,7 +319,7 @@ impl WlState {
                             };
                             if let Some(shifted) = blur_in_buffer(region, &bl) {
                                 for p in blur_rects(shifted, div) {
-                                    r.add(p.x, p.y, p.w as i32, p.h as i32);
+                                    r.add(p.x, p.y, to_i32(p.w), to_i32(p.h));
                                 }
                             }
                             obj.set_region(Some(r.wl_region()));
@@ -345,6 +345,13 @@ impl WlState {
     fn new_buffer(&self, key: u64, slot: usize, (w, h): (u32, u32)) -> Option<ShmBuffer> {
         let stride = w as usize * 4;
         let len = stride * h as usize;
+        // wl_shm takes sizes, stride and the pool size as i32.
+        let (Ok(wi), Ok(hi), Ok(si), Ok(_)) =
+            (i32::try_from(w), i32::try_from(h), i32::try_from(stride), i32::try_from(len))
+        else {
+            tracing::error!("a {w}x{h} buffer is too large for wl_shm");
+            return None;
+        };
         let mut pool = match RawPool::new(len.max(4), &self.shm) {
             Ok(p) => p,
             Err(e) => {
@@ -354,9 +361,9 @@ impl WlState {
         };
         let buffer = pool.create_buffer(
             0,
-            w as i32,
-            h as i32,
-            stride as i32,
+            wi,
+            hi,
+            si,
             wl_shm::Format::Argb8888,
             BufferKey { surface: key, slot },
             &self.qh,

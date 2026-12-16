@@ -82,7 +82,9 @@ pub struct Target { pub anchor: Anchor, pub offset: (i32, i32),
   `ScaleChanged` asks for a re-render (once per change).
 * **Placement by insets.** `Target::offset` measures to the **visible
   clock**, not to the frame: `Frame::insets()` (transparent margins kept for
-  shadows and glows) are excluded (`layout.rs`). On an anchored axis the
+  shadows and glows) are excluded. The maths is
+  `horalux_core::placement` (`place_frame`, `place_axis`), the single
+  placement engine shared with the GUI's preview. On an anchored axis the
   visible edge lands exactly `offset` from the output's edge; on a centred
   axis the visible box is centred, then shifted. Each frame uses its own
   insets (with `output = "all"` and mixed scales, every surface gets the
@@ -143,7 +145,8 @@ commit                                                  # no buffer yet
   restack a mapped surface on KWin 5.27 (it does on sway). The old surface
   stays until the new one has committed its first buffer (same picture, same
   place), so the switch has no gap.
-* **Anchors and margins** come from `layout::surface_layout`: the visible
+* **Anchors and margins** come from `layout::surface_layout` (on top of
+  core's `place_axis`): the visible
   clock is placed in physical px, the frame around it is cropped to the
   output, and the result becomes an anchored edge, a margin (whole logical
   px, always >= 0) and a sub-logical-pixel padding inside the buffer, so the
@@ -161,7 +164,8 @@ commit                                                  # no buffer yet
   depend on compositor behaviour.
 * **Fractional scaling.** The compositor's `preferred_scale` (1/120) is the
   render scale; the buffer is `round(logical * scale)` and a viewport maps it
-  onto the logical size, so buffer pixels land 1:1 on screen pixels (`geometry::buffer_layout`).
+  onto the logical size, so buffer pixels land 1:1 on screen pixels
+  (`layout::surface_layout`).
   Frames whose size is not an exact multiple are padded by at most a pixel or
   two, on the side away from the anchored edge. Without fractional scale the
   output's xdg-output ratio is used with the viewport; without a viewport,
@@ -275,7 +279,7 @@ override-redirect ones).
 RandR 1.5 monitors (falling back to the whole screen) in physical pixels;
 `OutputInfo` holds them divided by `Xft.dpi / 96`. Frames are rendered at
 that scale and placed in physical pixels with the offset scaled, the visible
-clock `offset` from the edges (`layout::place_frame`); a frame sticking out
+clock `offset` from the edges (`horalux_core::placement::place_frame`); a frame sticking out
 of its monitor is cropped (`geometry::crop`) so its shadow never appears on
 the next monitor. RandR screen/CRTC/output notifications and
 the root's `ConfigureNotify` (which is how `xrandr --setmonitor` changes

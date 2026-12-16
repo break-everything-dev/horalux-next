@@ -27,7 +27,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use super::{Atoms, Visual};
-use crate::geometry::{PxRect, blit_rows, blur_rects, shaped};
+use crate::geometry::{PxRect, blit_rows, blur_rects, shaped, to_u32};
 
 /// How pixels reach the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,20 +53,40 @@ pub(crate) struct OsdWindow {
     shown: Option<(Rc<Frame>, u32, Mode)>,
     /// Mode whose bounding shape was last set, and the blur region last sent.
     sent_mode: Option<Mode>,
-    sent_blur: Option<Option<horalux_core::frame::BlurRegion>>,
+    sent_blur: BlurProp,
+}
+
+/// What `_KDE_NET_WM_BLUR_BEHIND_REGION` on the window says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlurProp {
+    /// Nothing sent yet.
+    Unsent,
+    /// Deleted: no blur.
+    Absent,
+    /// This region.
+    Region(horalux_core::frame::BlurRegion),
+}
+
+// X11 coordinates are INT16 and sizes CARD16: values outside are clamped
+// (no real screen or frame gets there).
+fn c16(v: i32) -> i16 {
+    i16::try_from(v).unwrap_or(if v < 0 { i16::MIN } else { i16::MAX })
+}
+
+fn u16c(v: u32) -> u16 {
+    u16::try_from(v).unwrap_or(u16::MAX)
 }
 
 fn rects(list: &[PxRect]) -> Vec<Rectangle> {
-    let c16 = |v: i32| v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-    let u16c = |v: u32| v.min(u32::from(u16::MAX)) as u16;
     list.iter().map(|r| Rectangle { x: c16(r.x), y: c16(r.y), width: u16c(r.w), height: u16c(r.h) }).collect()
 }
 
 /// Target size of one `PutImage` request.
 const BAND_BYTES: usize = 64 * 1024;
 
+/// A window or image side: 1..=65535.
 fn clamp16(v: u32) -> u16 {
-    v.clamp(1, u32::from(u16::MAX)) as u16
+    u16c(v).max(1)
 }
 
 /// Everything about the connection a window needs.
@@ -103,8 +123,8 @@ impl Ctx<'_> {
             self.visual.depth,
             win,
             self.root,
-            pos.0 as i16,
-            pos.1 as i16,
+            c16(pos.0),
+            c16(pos.1),
             clamp16(size.0),
             clamp16(size.1),
             0,
@@ -160,7 +180,7 @@ impl Ctx<'_> {
             frame,
             shown: None,
             sent_mode: None,
-            sent_blur: None,
+            sent_blur: BlurProp::Unsent,
         };
         self.upload(&mut w, opacity, mode)?;
         c.change_window_attributes(
@@ -256,12 +276,13 @@ impl Ctx<'_> {
             }
         }
         let blur = if mode == Mode::Alpha { w.frame.blur_behind() } else { None };
-        if w.sent_blur != Some(blur) {
+        let want = blur.map_or(BlurProp::Absent, BlurProp::Region);
+        if w.sent_blur != want {
             match blur {
                 Some(b) => {
                     let v: Vec<u32> = blur_rects(b, 1.0)
                         .into_iter()
-                        .flat_map(|r| [r.x.max(0) as u32, r.y.max(0) as u32, r.w, r.h])
+                        .flat_map(|r| [to_u32(r.x.into()), to_u32(r.y.into()), r.w, r.h])
                         .collect();
                     let atom = a._KDE_NET_WM_BLUR_BEHIND_REGION;
                     c.change_property32(PropMode::REPLACE, w.win, atom, AtomEnum::CARDINAL, &v)?;
@@ -270,7 +291,7 @@ impl Ctx<'_> {
                     c.delete_property(w.win, a._KDE_NET_WM_BLUR_BEHIND_REGION)?;
                 }
             }
-            w.sent_blur = Some(blur);
+            w.sent_blur = want;
         }
         w.sent_mode = Some(mode);
         w.shown = Some((Rc::clone(&w.frame), k, mode));
@@ -294,7 +315,10 @@ impl Ctx<'_> {
         let gc = self.gc(pixmap)?;
         let mut y = 0;
         while y < fh {
-            let n = (rows as u32).min(fh - y);
+            let n = u32::try_from(rows).unwrap_or(u32::MAX).min(fh - y);
+            // PutImage addresses rows with an INT16: the window (clamped to
+            // CARD16) cannot show rows past that anyway.
+            let Ok(y16) = i16::try_from(y) else { break };
             let buf = &mut band[..n as usize * stride];
             blit_rows(frame, opacity, y, buf);
             self.conn.put_image(
@@ -302,9 +326,9 @@ impl Ctx<'_> {
                 pixmap,
                 gc,
                 clamp16(fw),
-                n as u16,
+                u16c(n),
                 0,
-                y as i16,
+                y16,
                 0,
                 self.visual.depth,
                 buf,
@@ -321,7 +345,9 @@ impl Ctx<'_> {
         let stride = width as usize * 4;
         let gc = self.gc(pixmap)?;
         for (i, band) in bytes.chunks(rows * stride).enumerate() {
-            let (y, n) = ((i * rows) as i16, (band.len() / stride) as u16);
+            // INT16 row addresses, as in `put_frame`.
+            let Ok(y) = i16::try_from(i * rows) else { break };
+            let n = u16::try_from(band.len() / stride).unwrap_or(u16::MAX);
             self.conn.put_image(
                 ImageFormat::Z_PIXMAP,
                 pixmap,

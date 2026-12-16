@@ -119,8 +119,9 @@ impl WlState {
     fn scale_from(&self, output_scale: Option<f64>, int_scale: i32) -> Scale {
         match output_scale {
             Some(s) if self.viewporter.is_some() => Scale::from_f64(s),
-            Some(s) => Scale(s.ceil().max(1.0) as u32 * 120),
-            None => Scale(int_scale.max(1) as u32 * 120),
+            // Output scales are small (<= 16); float-to-int `as` saturates.
+            Some(s) => Scale((s.ceil().max(1.0) as u32).saturating_mul(120)),
+            None => Scale(u32::try_from(int_scale).unwrap_or(1).max(1).saturating_mul(120)),
         }
     }
 

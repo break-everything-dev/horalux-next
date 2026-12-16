@@ -1,76 +1,21 @@
-//! Where a frame goes (pure maths, shared by the backends).
+//! Layer-shell geometry for a frame: anchors, margins, surface and buffer
+//! sizes, built on the placement engine in [`horalux_core::placement`]
+//! (`place_axis`), which puts the visible clock `offset` from the edges and
+//! crops the frame to its output.
 //!
-//! `position.offset` measures to the **visible clock**: the frame minus its
-//! [`Frame::insets`](horalux_core::frame::Frame::insets) (transparent margins
-//! kept for shadows and glows). On an anchored axis the visible edge lands
-//! exactly `offset` from the output's edge; on a centred axis the visible box
-//! is centred, then shifted by `offset`. The frame around it may then stick
-//! out of the output: that part is **cropped**, never shown on a neighbouring
-//! monitor. (Layer-shell would accept negative margins, but KWin 5.27 then
-//! paints the overhang on the adjacent output; sway clips it. Cropping
-//! ourselves gives the same picture everywhere, with margins >= 0.)
+//! Cropping instead of negative margins: layer-shell accepts negative
+//! margins, but KWin 5.27 then paints the overhang on the adjacent output
+//! (sway clips it). Cropping ourselves gives the same picture everywhere, with
+//! margins >= 0.
 
 use horalux_core::frame::Scale;
-use horalux_core::placement::{Align, Anchor};
+use horalux_core::placement::{Align, Anchor, place_axis};
 
-use crate::geometry::PxRect;
+use crate::geometry::{PxRect, to_i32};
 
 /// Round `a / b` half up (b > 0), for possibly negative `a`.
 fn round_div(a: i64, b: i64) -> i64 {
     (2 * a + b).div_euclid(2 * b)
-}
-
-/// The shown part of a frame along one axis, in physical px.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Span {
-    /// Position on the output (0 = the output's start edge), >= 0.
-    pub pos: i64,
-    /// First shown pixel of the frame.
-    pub src: u32,
-    /// Number of shown pixels.
-    pub len: u32,
-}
-
-/// Place a `frame` px long frame whose visible part excludes `inset_start`
-/// and `inset_end`, on an `area` px long output, `offset` px from the
-/// anchored edge (a signed shift when centred). Cropped to the output;
-/// `None` if nothing of it is on the output.
-pub(crate) fn place_axis(
-    align: Align,
-    offset: i64,
-    area: i64,
-    frame: u32,
-    inset_start: u32,
-    inset_end: u32,
-) -> Option<Span> {
-    let (frame, is, ie) = (i64::from(frame), i64::from(inset_start), i64::from(inset_end));
-    let visible = (frame - is - ie).max(0);
-    let vstart = match align {
-        Align::Start => offset,
-        Align::End => area - offset - visible,
-        Align::Center => (area - visible).div_euclid(2) + offset,
-    };
-    let fstart = vstart - is;
-    let (cs, ce) = (fstart.max(0), (fstart + frame).min(area));
-    (ce > cs).then(|| Span { pos: cs, src: (cs - fstart) as u32, len: (ce - cs) as u32 })
-}
-
-/// X11: the frame's shown part and its position (physical px, relative to
-/// the monitor), with the logical `offset` scaled by `scale`.
-pub(crate) fn place_frame(
-    anchor: Anchor,
-    offset: (i32, i32),
-    scale: f64,
-    area: (u32, u32),
-    frame: (u32, u32),
-    insets: [u32; 4],
-) -> Option<(i32, i32, PxRect)> {
-    let (ax, ay) = anchor.align();
-    let px = |v: i32| (f64::from(v) * scale).round() as i64;
-    let [t, r, b, l] = insets;
-    let x = place_axis(ax, px(offset.0), i64::from(area.0), frame.0, l, r)?;
-    let y = place_axis(ay, px(offset.1), i64::from(area.1), frame.1, t, b)?;
-    Some((x.pos as i32, y.pos as i32, PxRect { x: x.src as i32, y: y.src as i32, w: x.len, h: y.len }))
 }
 
 /// Which edge a layer surface is anchored to along one axis.
@@ -120,7 +65,7 @@ impl SurfaceLayout {
     }
     /// The shown frame region.
     pub fn src(&self) -> PxRect {
-        PxRect { x: self.x.src as i32, y: self.y.src as i32, w: self.x.len, h: self.y.len }
+        PxRect { x: to_i32(self.x.src), y: to_i32(self.y.src), w: self.x.len, h: self.y.len }
     }
     /// Where it goes in the buffer.
     pub fn dst(&self) -> (u32, u32) {
@@ -231,29 +176,6 @@ mod tests {
     use super::*;
 
     const HD: (u32, u32) = (1920, 1080);
-
-    #[test]
-    fn visible_edge_measures_the_offset() {
-        // 300x100 frame with a 20 px shadow margin all round: visible 260x60.
-        let ins = [20; 4];
-        let (x, y, src) = place_frame(Anchor::TopRight, (24, 24), 1.0, HD, (300, 100), ins).unwrap();
-        assert_eq!((x + 300 - 20, y + 20), (1920 - 24, 24), "visible right/top edges at the offset");
-        assert_eq!(src, PxRect { x: 0, y: 0, w: 300, h: 100 });
-        // Offset 0: the shadow sticks out and is cropped.
-        let (x, y, src) = place_frame(Anchor::BottomLeft, (0, 0), 1.0, HD, (300, 100), ins).unwrap();
-        assert_eq!((x, y), (0, 1080 - 80));
-        assert_eq!(src, PxRect { x: 20, y: 0, w: 280, h: 80 });
-        // Centred: the visible box is centred even with asymmetric insets.
-        let (x, _, src) = place_frame(Anchor::Center, (0, 0), 1.0, HD, (300, 100), [0, 40, 0, 0]).unwrap();
-        assert_eq!(x, (1920 - 260) / 2);
-        assert_eq!(src.w, 300);
-        // Scaled offsets.
-        let (x, y, _) =
-            place_frame(Anchor::TopLeft, (24, 24), 1.5, (2880, 1620), (450, 150), [30; 4]).unwrap();
-        assert_eq!((x + 30, y + 30), (36, 36));
-        // Entirely off screen.
-        assert!(place_frame(Anchor::TopLeft, (-5000, 0), 1.0, HD, (300, 100), ins).is_none());
-    }
 
     #[test]
     fn layer_layout_without_insets_matches_plain_anchoring() {

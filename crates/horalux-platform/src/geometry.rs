@@ -4,8 +4,20 @@
 
 use horalux_core::frame::{BlurRegion, Frame};
 
+/// `v` as an `i32`, saturating. For pixel positions and sizes, which come
+/// from frames and outputs far smaller than `i32::MAX`.
+pub(crate) fn to_i32(v: u32) -> i32 {
+    i32::try_from(v).unwrap_or(i32::MAX)
+}
+
+/// `v` as a `u32`, saturating (negative becomes 0).
+pub(crate) fn to_u32(v: i64) -> u32 {
+    u32::try_from(v.max(0)).unwrap_or(u32::MAX)
+}
+
 /// The opacity as a 0..=256 multiplier (as `Frame::write_with_opacity`).
 pub(crate) fn opacity_factor(opacity: f32) -> u32 {
+    // Clamped to 0..=256 first, so the cast is exact.
     (opacity.clamp(0.0, 1.0) * 256.0).round() as u32
 }
 
@@ -59,11 +71,12 @@ pub(crate) fn blit(
 /// The `r` region of `frame` as a new frame (same scale; the blur region is
 /// moved and clipped with it). For a frame that sticks out of its monitor.
 pub(crate) fn crop(frame: &Frame, r: PxRect) -> Frame {
-    let (x0, y0) = (r.x.max(0) as u32, r.y.max(0) as u32);
+    let (x0, y0) = (to_u32(r.x.into()), to_u32(r.y.into()));
     let w = r.w.min(frame.width().saturating_sub(x0));
     let h = r.h.min(frame.height().saturating_sub(y0));
     let mut out = Frame::new(w, h, frame.scale());
     for (y, row) in out.pixels_mut().chunks_exact_mut(w.max(1) as usize).enumerate().take(h as usize) {
+        // y < h <= frame height, a u32.
         row.copy_from_slice(&frame.row(y0 + y as u32)[x0 as usize..(x0 + w) as usize]);
     }
     let blur = frame.blur_behind().and_then(|b| {
@@ -91,6 +104,7 @@ pub(crate) fn blit_rows(frame: &Frame, opacity: f32, y0: u32, dst: &mut [u8]) {
         return;
     }
     for (i, row) in dst.chunks_exact_mut(stride).enumerate() {
+        // i counts rows of dst, which holds at most the frame's u32 rows.
         let y = y0 + i as u32;
         if y >= frame.height() {
             break;
@@ -128,6 +142,7 @@ pub(crate) fn shaped(frame: &Frame, opacity: f32) -> (Vec<u8>, Vec<PxRect>) {
         let mut start: Option<u32> = None;
         let row = frame.row(y);
         let out = &mut bytes[y as usize * w as usize * 4..][..w as usize * 4];
+        // x indexes a row of `w` (a u32) pixels, so `x as u32` is exact below.
         for (x, (&p, d)) in row.iter().zip(out.chunks_exact_mut(4)).enumerate() {
             let p = scale_pixel(p, k);
             let a = p >> 24;
@@ -161,7 +176,9 @@ pub(crate) fn shaped(frame: &Frame, opacity: f32) -> (Vec<u8>, Vec<PxRect>) {
 
 fn flush_band(rects: &mut Vec<PxRect>, runs: &[(u32, u32)], y0: usize, y1: usize) {
     if y1 > y0 {
-        rects.extend(runs.iter().map(|&(x, w)| PxRect { x: x as i32, y: y0 as i32, w, h: (y1 - y0) as u32 }));
+        // Rows come from a u32 range (the frame height).
+        let (y, h) = (to_i32(y0 as u32), (y1 - y0) as u32);
+        rects.extend(runs.iter().map(|&(x, w)| PxRect { x: to_i32(x), y, w, h }));
     }
 }
 
@@ -177,7 +194,8 @@ pub(crate) fn blur_rects(b: BlurRegion, div: f64) -> Vec<PxRect> {
         return Vec::new();
     }
     let r = f(b.radius).min(w / 2).min(h / 2);
-    let rect = |x: i64, y: i64, w: i64, h: i64| PxRect { x: x as i32, y: y as i32, w: w as u32, h: h as u32 };
+    let i = |v: i64| i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX });
+    let rect = |x: i64, y: i64, w: i64, h: i64| PxRect { x: i(x), y: i(y), w: to_u32(w), h: to_u32(h) };
     if r <= 1 {
         return vec![rect(x, y, w, h)];
     }

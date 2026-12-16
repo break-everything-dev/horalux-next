@@ -29,12 +29,15 @@ fn convert_fields(f: &Fields<'_>, primary: bool) -> OutputInfo {
     {
         std::mem::swap(&mut w, &mut h);
     }
-    let (pw, ph) = (w.max(0) as u32, h.max(0) as u32);
-    let int_scale = f.scale_factor.max(1) as u32;
+    let (pw, ph) = (u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
+    let int_scale = u32::try_from(f.scale_factor).unwrap_or(1).max(1);
     // xdg-output gives the logical size; a fractional scale shows up as a
     // logical size between physical/ceil(scale) and physical.
     let (lw, lh, scale) = match f.logical_size {
-        Some((lw, lh)) if lw > 0 && lh > 0 && pw > 0 => (lw as u32, lh as u32, f64::from(pw) / f64::from(lw)),
+        Some((lw, lh)) if lw > 0 && lh > 0 && pw > 0 => {
+            let (lw, lh) = (lw.unsigned_abs(), lh.unsigned_abs());
+            (lw, lh, f64::from(pw) / f64::from(lw))
+        }
         _ => (pw / int_scale, ph / int_scale, f64::from(int_scale)),
     };
     let (x, y) = f.logical_position.unwrap_or(f.location);
