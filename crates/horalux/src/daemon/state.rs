@@ -334,7 +334,7 @@ impl Daemon {
     pub(super) fn note_save_problem(&mut self, e: &anyhow::Error) {
         self.warnings.retain(|w| !w.starts_with("cannot save"));
         self.warnings.push(format!(
-            "cannot save the settings (changes are kept until `horalux save` works): {}",
+            "cannot save the settings, so the changes on screen are not saved yet: {}",
             crate::output::error_chain(e)
         ));
     }

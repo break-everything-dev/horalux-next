@@ -37,7 +37,8 @@ with an explanation, and nothing changes.
   background process whose log is `~/.local/state/horalux/daemon.log`.
 
 `horalux stop`
-: Stop the clock.
+: Stop the clock. If the last changes could not be saved (an unwritable
+  config file), the clock still stops, and `stop` says so with exit status 1.
 
 `horalux restart [--no-systemd]`
 : Stop and start it (through systemd when systemd runs it).
@@ -45,8 +46,12 @@ with an explanation, and nothing changes.
 `horalux status`
 : Whether the clock runs, whether it is visible (and on which monitors), the
   mode, the next appearance in interval mode, the display backend, the config
-  file, memory use and any warnings. Exit status 3 when the clock is not
-  running (like `systemctl status`), so scripts can test it.
+  file, memory use and any warnings. During a `flash` of a hidden clock it
+  says "visible for a flash, then paused again". Exit status 3 when the
+  clock is not running (like `systemctl status`), so scripts can test it.
+  If the clock runs but cannot be reached (its socket was deleted and could
+  not be made again), `status` names its pid and exits with status 1;
+  `stop` and `restart` still work then.
 
 `horalux reload`
 : Re-read the config file after editing it by hand (same as sending the
@@ -58,7 +63,10 @@ with an explanation, and nothing changes.
   rarely need it yourself. `--backend none` (or `HORALUX_BACKEND=none`) shows
   nothing, for tests. If a daemon already runs, it says so and exits with
   status 0. Exit status 75 means the display went away (systemd restarts it);
-  78 means an unsafe runtime directory or socket path.
+  78 means a configuration problem a restart cannot fix: an unknown
+  `--backend`, or an unsafe runtime directory or socket path. If the runtime
+  directory or the socket is deleted while it runs, the daemon makes them
+  again at once (or, if another daemon took over meanwhile, stops).
 
 ## Showing and hiding
 
@@ -98,6 +106,13 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
   horalux set clock.custom '%H:%M  %{beat}'
   horalux set appearance.override.text.size 64
   ```
+
+  `set` is strict: a value the key does not take (also `nan`, or a wrong
+  type or misspelt key under `appearance.override`) is refused with the
+  reason. When the clock runs, the change shows at once; if the config file
+  cannot be written, `set` says so (exit status 1), the change stays on
+  screen, and `horalux status` warns until a later save works (the next
+  change, or `horalux stop`, saves everything still pending).
 
 `horalux get [KEY]`
 : Print one setting, or all of them (`--json` for the whole configuration).
@@ -210,4 +225,4 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 | 2 | Wrong command-line usage |
 | 3 | `status`: the clock is not running |
 | 75 | `daemon`: no display, or the display went away (temporary) |
-| 78 | `daemon`: unsafe runtime directory or socket path |
+| 78 | `daemon`: unknown backend, unsafe runtime directory or socket path |
