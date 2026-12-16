@@ -7,7 +7,9 @@
 # 2. KWin nested in an Xvfb window (its windowed X11 backend): placement of
 #    all 9 anchors in screenshots, transparency, click-through with real
 #    pointer input (xdotool clicks into KWin's window become wl_pointer
-#    events) and a control, full-screen windows vs the overlay and top layers.
+#    events) and a control, full-screen windows vs the overlay and top layers,
+#    and position.layer = desktop (bottom layer: over a background-layer
+#    "desktop", under a window, live switches both ways).
 #
 # KWin's virtual backend has no input devices and ordinary clients may not use
 # fake-input, hence the nested session for clicks (method from Sonolux).
@@ -89,7 +91,10 @@ export DISPLAY=:$DNUM
 bg Xvfb ":$DNUM" -screen 0 4000x1200x24 -nolisten tcp -noreset 2>"$OUT/xvfb.log"
 for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 SOCK=wayland-hx-plat-kwinn
-dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --socket $SOCK >"$OUT/kwin-nested.log" 2>&1 &
+# The session bus address is kept so the desktop-layer section can ask
+# KWin for "Show Desktop".
+dbus-run-session -- sh -c 'echo "$DBUS_SESSION_BUS_ADDRESS" >"$0/bus"; exec "$@"' "$OUT" \
+    "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --socket $SOCK >"$OUT/kwin-nested.log" 2>&1 &
 PIDS+=("$!")
 for _ in $(seq 1 200); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
 sleep 2
@@ -161,7 +166,7 @@ sleep 0.5
 # Full-screen window: the overlay layer stays above, the top layer does not.
 pkill -f "wl_click_logger 336699" 2>/dev/null; sleep 0.5
 env -u DISPLAY "$EX/wl_click_logger" 336699 ${SW}x${SH} fullscreen >"$OUT/logger-fs.log" 2>&1 &
-PIDS+=("$!")
+LOGGER_FS=$!; PIDS+=("$!")
 wait_for "$OUT/logger-fs.log" CONFIGURED 10
 sleep 1.5
 demo fs-over --anchor center --offset 0,0 --size 400x200 --seconds 30 || ko "overlay did not start"
@@ -188,6 +193,67 @@ wait_for "$OUT/fs-flip2.log" "EVENT flipped" 5; sleep 1; shot fs-flip2-after
 check "live over_fullscreen false -> true: back above the full-screen window at once" bash -c \
     "near \$(pixel '$OUT/fs-flip2-before.png' 640 360) 336699 2 && near \$(pixel '$OUT/fs-flip2-after.png' 640 360) e01010 2"
 stop_demo
+kill "$LOGGER_FS" 2>/dev/null
+
+# ---------------------------------------------------------- desktop layer
+# A full-output surface on the layer-shell background layer stands in for
+# the wallpaper and desktop icons, and a 400x300 window (placed by KWin)
+# overlaps the clock's left half: the clock (400x200) is put so its left
+# half lies inside the window and its right half over the desktop.
+bg env -u DISPLAY "$EX/wl_click_logger" "$BG" background title=desk-logger >"$OUT/desklogger.log" 2>&1
+DESK_LOGGER=$!
+wait_for "$OUT/desklogger.log" CONFIGURED 10
+bg env -u DISPLAY "$EX/wl_click_logger" 996633 400x300 title=logger-c >"$OUT/logger-c.log" 2>&1
+LOGGER_C=$!
+wait_for "$OUT/logger-c.log" CONFIGURED 10
+sleep 1.5; shot desk-control
+read -r cx0 cy0 <<<"$(convert "$OUT/desk-control.png" -alpha off -fill '#ff00ff' -opaque '#996633' -fill black +opaque '#ff00ff' \
+    -format '%@' info: | awk -F'[x+]' '$1 == 400 && $2 == 300 {print $3, $4}')"
+if [ -z "${cx0:-}" ]; then
+    ko "desktop layer: the 400x300 test window was not found on screen"
+else
+    # The clock spans DX..DX+399 x DY..DY+199, the window ends at DX+199;
+    # the demo's opaque red block (DX+170..DX+229) straddles that edge.
+    DX=$((cx0 + 200)) DY=$((cy0 + 50))
+    IN=$((DX + 180)) OUTX=$((DX + 220)) MY=$((DY + 100))
+    deskdemo() { WDEBUG=1 demo "$@" --anchor top-left --offset "$DX,$DY" --size 400x200 --seconds 60; }
+    deskdemo desk --layer desktop --layer-after 8 || ko "overlay did not start"
+    sleep 1.5; shot desk
+    check "desktop layer: the bottom layer (1), still click-through" bash -c \
+        "grep -qE 'get_layer_surface\(.*, 1, Some\(\"horalux\"\)\)' '$OUT/desk.err' && grep -q 'set_input_region(wl_region' '$OUT/desk.err' && ! grep -q 'wl_region@[0-9]*\.add' '$OUT/desk.err'"
+    check "desktop layer: visible over the desktop" near "$(pixel "$OUT/desk.png" "$OUTX" "$MY")" e01010 2
+    check "desktop layer: an ordinary window over it covers it" near "$(pixel "$OUT/desk.png" "$IN" "$MY")" 996633 2
+    bd=$(clicks "$OUT/desklogger.log"); bc=$(clicks "$OUT/logger-c.log")
+    click "$OUTX" "$MY"; click $((DX + 390)) $((DY + 10))
+    expect "desktop layer: clicks on the clock reach the desktop beneath (desktop / window)" \
+        "$(($(clicks "$OUT/desklogger.log") - bd))/$(($(clicks "$OUT/logger-c.log") - bc))" 2/0
+    bc=$(clicks "$OUT/logger-c.log"); click "$IN" "$MY"
+    expect "  ... sanity: a click on the window over it reaches the window" $(($(clicks "$OUT/logger-c.log") - bc)) 1
+    # For information: KWin's "Show Desktop" (scripted through D-Bus).
+    if [ -s "$OUT/bus" ] && DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus") dbus-send --session --print-reply \
+        --dest=org.kde.KWin /KWin org.kde.KWin.showDesktop boolean:true >/dev/null 2>&1; then
+        sleep 1.5; shot desk-showdesktop
+        echo "   KWin \"Show Desktop\": clock pixel $(pixel "$OUT/desk-showdesktop.png" "$OUTX" "$MY"), window pixel $(pixel "$OUT/desk-showdesktop.png" $((cx0 + 20)) $((cy0 + 20))) (e01010 = clock shown, 996633 = window shown)"
+        DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus") dbus-send --session --dest=org.kde.KWin /KWin org.kde.KWin.showDesktop boolean:false 2>/dev/null
+        sleep 1
+    fi
+    if wait_for "$OUT/desk.log" "EVENT switched" 15; then
+        sleep 1; shot desk-above
+        check "live desktop -> above: on top of the window at once" bash -c \
+            "near \$(pixel '$OUT/desk-above.png' $IN $MY) e01010 2 && near \$(pixel '$OUT/desk-above.png' $OUTX $MY) e01010 2"
+    else
+        ko "live desktop -> above: the demo did not switch"
+    fi
+    stop_demo
+    deskdemo desk2 --layer-after 3 || ko "overlay did not start"
+    sleep 1.5; shot desk2-before
+    wait_for "$OUT/desk2.log" "EVENT switched" 10; sleep 1.5; shot desk2-after
+    check "live above -> desktop: under the window at once, still on the desktop" bash -c \
+        "near \$(pixel '$OUT/desk2-before.png' $IN $MY) e01010 2 && near \$(pixel '$OUT/desk2-after.png' $IN $MY) 996633 2 && near \$(pixel '$OUT/desk2-after.png' $OUTX $MY) e01010 2"
+    check "  ... by a new surface on the bottom layer (1)" grep -qE 'get_layer_surface\(.*, 1, Some\("horalux"\)\)' "$OUT/desk2.err"
+    stop_demo
+fi
+kill "$LOGGER_C" "$DESK_LOGGER" 2>/dev/null
 
 # --------------------------- 3. nested KWin, two outputs at 150 % (KDE tester)
 kill_kwin $SOCK
