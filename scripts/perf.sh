@@ -42,6 +42,8 @@ cleanup() {
     for ((i = ${#PIDS[@]} - 1; i >= 0; i--)); do kill "${PIDS[i]}" 2>/dev/null; done
     sleep 0.5
     for i in "${PIDS[@]}"; do kill -9 "$i" 2>/dev/null; done
+    # dbus-run-session does not always take KWin down with it.
+    [ "$BACKEND" = kwin ] && pkill -f -- "--socket wayland-hx-perf-kwin-[0-9]" 2>/dev/null
     return 0
 }
 trap cleanup EXIT
