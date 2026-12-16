@@ -4,7 +4,8 @@
 //! `HORALUX_CONFIG` (config file), `HORALUX_SOCKET` (IPC socket path),
 //! `HORALUX_RUNTIME_DIR` (runtime directory: socket and lock).
 
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
 
 use crate::APP_NAME as APP;
 
@@ -55,9 +56,9 @@ pub fn current_uid() -> u32 {
 }
 
 /// Per-user runtime directory: `HORALUX_RUNTIME_DIR`, else
-/// `$XDG_RUNTIME_DIR/horalux`, else `/tmp/horalux-$UID`. The daemon must
-/// refuse the `/tmp` fallback unless it is a 0700 directory owned by this
-/// user, so another user cannot squat it.
+/// `$XDG_RUNTIME_DIR/horalux`, else `/tmp/horalux-$UID`. Use it through
+/// [`ensure_private_runtime_dir`], which refuses a directory another user
+/// could have planted.
 pub fn runtime_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("HORALUX_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
@@ -92,4 +93,144 @@ pub fn systemd_user_unit() -> PathBuf {
 /// Where the XDG autostart entry is installed (for sessions without systemd).
 pub fn autostart_entry() -> PathBuf {
     xdg_config_home().join("autostart/horalux.desktop")
+}
+
+/// Why a private directory cannot be used.
+#[derive(Debug, thiserror::Error)]
+pub enum PrivateDirError {
+    /// It could not be created.
+    #[error("cannot create {}: {source}", path.display())]
+    Create {
+        /// The directory.
+        path: PathBuf,
+        /// What went wrong.
+        source: std::io::Error,
+    },
+    /// Something other than a directory (or a symbolic link) is there.
+    #[error("{} is not a directory (or is a symbolic link); refusing to use it", path.display())]
+    NotADirectory {
+        /// The path.
+        path: PathBuf,
+    },
+    /// Another user owns it.
+    #[error(
+        "{} belongs to uid {owner}, not to you (uid {uid}); refusing to use it. Set XDG_RUNTIME_DIR \
+         (your session normally does) or remove that directory", path.display()
+    )]
+    NotOurs {
+        /// The directory.
+        path: PathBuf,
+        /// Its owner.
+        owner: u32,
+        /// Our uid.
+        uid: u32,
+    },
+    /// Group or others have access.
+    #[error(
+        "{} is accessible by other users (mode {mode:o}); refusing to use it. Run `chmod 700 {}` \
+         or remove it", path.display(), path.display()
+    )]
+    TooOpen {
+        /// The directory.
+        path: PathBuf,
+        /// Its permission bits.
+        mode: u32,
+    },
+}
+
+impl From<PrivateDirError> for std::io::Error {
+    fn from(e: PrivateDirError) -> Self {
+        match e {
+            PrivateDirError::Create { source, .. } => source,
+            other => Self::new(std::io::ErrorKind::PermissionDenied, other.to_string()),
+        }
+    }
+}
+
+/// Make sure `dir` is a private directory of ours: create it with mode 0700
+/// when missing (with its parents; `/tmp` itself is never created), and refuse
+/// a symbolic link, something that is not a directory, a directory of
+/// another user, or one that group or others can enter. An existing
+/// directory's mode is never changed (it may be a directory the user
+/// pointed `HORALUX_RUNTIME_DIR` at); the error says how to fix it.
+pub fn ensure_private_dir(dir: &Path) -> Result<(), PrivateDirError> {
+    let create = |source| PrivateDirError::Create { path: dir.to_owned(), source };
+    if let Some(parent) = dir.parent().filter(|p| *p != Path::new("/tmp")) {
+        std::fs::create_dir_all(parent).map_err(create)?;
+    }
+    match rustix::fs::mkdir(dir, rustix::fs::Mode::from_raw_mode(0o700)) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(e) => return Err(create(e.into())),
+    }
+    let meta = std::fs::symlink_metadata(dir).map_err(create)?;
+    if !meta.file_type().is_dir() {
+        return Err(PrivateDirError::NotADirectory { path: dir.to_owned() });
+    }
+    let uid = current_uid();
+    if meta.uid() != uid {
+        return Err(PrivateDirError::NotOurs { path: dir.to_owned(), owner: meta.uid(), uid });
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(PrivateDirError::TooOpen { path: dir.to_owned(), mode: meta.mode() & 0o777 });
+    }
+    Ok(())
+}
+
+/// [`ensure_private_dir`] for [`runtime_dir`]; returns the directory. Used
+/// by the daemon and the GUI before they put a lock or a socket there.
+pub fn ensure_private_runtime_dir() -> Result<PathBuf, PrivateDirError> {
+    let dir = runtime_dir();
+    ensure_private_dir(&dir)?;
+    Ok(dir)
+}
+
+/// A Horalux program next to this one: `$ENV_VAR` when set (tests,
+/// unusual installs), else `NAME` in the directory of the running program,
+/// else `NAME` to be found on `PATH`.
+pub fn sibling_binary(name: &str, env_var: &str) -> PathBuf {
+    if let Some(p) = std::env::var_os(env_var).filter(|v| !v.is_empty()) {
+        return PathBuf::from(p);
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|d| d.join(name)))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    #[test]
+    fn private_dirs_are_created_and_checked_never_chmod_ed() {
+        let base = std::env::temp_dir().join(format!("horalux-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("a/b/horalux");
+        ensure_private_dir(&dir).unwrap();
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        ensure_private_dir(&dir).unwrap();
+        // Too open: refused and left as it is.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(ensure_private_dir(&dir), Err(PrivateDirError::TooOpen { mode: 0o755, .. })));
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o755);
+        // A symbolic link, or a file, is refused.
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(matches!(ensure_private_dir(&link), Err(PrivateDirError::NotADirectory { .. })));
+        let file = base.join("file");
+        std::fs::write(&file, "").unwrap();
+        assert!(matches!(ensure_private_dir(&file), Err(PrivateDirError::NotADirectory { .. })));
+        let io: std::io::Error = ensure_private_dir(&file).unwrap_err().into();
+        assert_eq!(io.kind(), std::io::ErrorKind::PermissionDenied);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn sibling_binaries_honour_the_override() {
+        let p = sibling_binary("horalux-nonexistent", "HORALUX_TEST_NO_SUCH_VARIABLE");
+        assert_eq!(p, PathBuf::from("horalux-nonexistent"));
+    }
 }

@@ -15,7 +15,7 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -148,41 +148,11 @@ fn serve(listener: &UnixListener, tx: &Sender<Activation>, waker: &Waker) {
     }
 }
 
-/// Make sure `dir` exists and is private to us: a real directory (not a
-/// link), owned by this user, with no access for group or others. A missing
-/// directory is created with mode 0700, with its parents only under
-/// `XDG_RUNTIME_DIR` or `HORALUX_RUNTIME_DIR` (never in `/tmp`). Unlike the
-/// daemon, the window never changes the mode of an existing directory: it
-/// refuses it, and opens without the single-instance hand-over.
-///
-/// The same rules as the daemon's runtime directory (`horalux::daemon::
-/// instance::prepare_runtime_dir`); to be replaced by the shared core helper.
+/// Make sure `dir` exists and is private to us (the shared core rules:
+/// [`horalux_core::paths::ensure_private_dir`]). A directory that fails them
+/// is refused, and the window opens without the single-instance hand-over.
 fn private_dir(dir: &Path) -> std::io::Result<()> {
-    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-    if (set("XDG_RUNTIME_DIR") || set("HORALUX_RUNTIME_DIR"))
-        && let Some(parent) = dir.parent()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    match rustix::fs::mkdir(dir, rustix::fs::Mode::from_raw_mode(0o700)) {
-        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-        Err(e) => return Err(e.into()),
-    }
-    let meta = std::fs::symlink_metadata(dir)?;
-    let refuse = |why: String| {
-        Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {why}", dir.display())))
-    };
-    if !meta.file_type().is_dir() {
-        return refuse("not a directory".into());
-    }
-    let uid = horalux_core::paths::current_uid();
-    if meta.uid() != uid {
-        return refuse(format!("owned by uid {}, not by you (uid {uid})", meta.uid()));
-    }
-    if meta.mode() & 0o077 != 0 {
-        return refuse(format!("accessible by other users (mode {:o})", meta.mode() & 0o777));
-    }
-    Ok(())
+    Ok(horalux_core::paths::ensure_private_dir(dir)?)
 }
 
 /// `activate <token>` or `activate -`.
