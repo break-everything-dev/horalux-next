@@ -161,6 +161,28 @@ The System page can force light or dark.
 
 ![On KDE Plasma the window uses your accent colour](_static/gui/kde-accent.png)
 
+## Graphics: GPU or software
+
+The settings window draws with OpenGL: on your GPU when there is a working
+driver, otherwise with Mesa's software renderer (llvmpipe) on the CPU, which
+Mesa picks by itself. Nothing about this is remembered between launches, so
+every time the window opens it uses the best renderer available *then*.
+
+* **Not using the GPU on purpose.** Start it with
+  `horalux-gui --software-rendering`, or set `HORALUX_GUI_SOFTWARE=1` (in
+  your environment, or in a copy of the desktop entry), to draw the window on
+  the CPU even when a GPU is available.
+* **A GPU that has gone away.** If the GPU driver your system is set up for is
+  missing or broken (an external GPU was unplugged, a driver was half removed,
+  the system now runs in a virtual machine), OpenGL cannot start. The window
+  then tries once more in software instead of failing, and says so in its log.
+* **A GPU that is new or back.** Nothing to do: the next time the window opens,
+  it uses the GPU again.
+
+If the GPU disappears *while* the window is open, the window may close; open
+it again and it comes back in software. The clock itself is not affected: it
+never uses the GPU (see {doc}`performance`).
+
 ## Screen readers
 
 The window is accessible to screen readers such as Orca (through AT-SPI, by

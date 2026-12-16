@@ -49,6 +49,20 @@ them.
 Nothing else changes the cost: colours, fonts, faces and formats are all
 about the same.
 
+## The GPU
+
+The clock never uses the GPU. The daemon draws every frame on the CPU into
+shared memory (about 0.1 to 1.3 ms per frame) and hands it to your display
+server, which composites it the way it composites every other window: on the
+GPU if it has one, in software if not. So the clock works the same with a GPU,
+without one, and when one comes or goes while it runs. The only GPU-dependent
+extra is KDE's blur behind glass styles, which KWin provides only while its
+Blur effect (and therefore OpenGL compositing) runs; Horalux follows it
+live, and without it the glass panel is simply drawn without the blur.
+
+The settings window uses OpenGL; see the "Graphics" section of {doc}`gui`
+for running it without the GPU.
+
 ## The settings window
 
 `horalux-gui` is an ordinary windowed application (egui on OpenGL): it uses

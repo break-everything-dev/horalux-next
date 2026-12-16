@@ -94,7 +94,7 @@ processes you started, by pid.
 | Daemon behaviour | `horalux/src/daemon/{state.rs,visibility.rs,requests.rs}` |
 | IPC protocol | `horalux-core/src/ipc/protocol.rs` (additive changes only), `horalux/src/daemon/requests.rs`, and `horalux-gui/examples/mock_daemon.rs` |
 | CLI | `horalux/src/{cli.rs,commands/}`, `docs/cli.md` |
-| Settings window | `horalux-gui/src/{app.rs,session.rs,pages/}` (keep the UI thread free of I/O: use `worker.rs` / `render.rs` threads) |
+| Settings window | `horalux-gui/src/{app.rs,session.rs,pages/}` (keep the UI thread free of I/O: use `worker.rs` / `render.rs` threads); GPU or software rendering in `graphics.rs` |
 | Packaging | `dist/`, `scripts/install.sh` |
 
 ## Testing expectations

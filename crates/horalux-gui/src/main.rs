@@ -13,12 +13,15 @@
 //! * [`render`]: off-thread rendering and the texture cache;
 //! * [`pages`]: Clock, Style, Position, Behaviour and System;
 //! * [`theme`], [`widgets`], [`paint`], [`pickers`], [`stage`], [`shell`]:
-//!   the look and the building blocks.
+//!   the look and the building blocks;
+//! * [`graphics`]: GPU or software rendering, and the retry in software when
+//!   OpenGL cannot start.
 
 mod activate;
 mod app;
 mod desktop;
 mod format_help;
+mod graphics;
 mod instance;
 mod pages;
 mod paint;
@@ -60,6 +63,11 @@ struct Cli {
     /// Do not start the daemon when it is not running.
     #[arg(long)]
     no_start: bool,
+    /// Draw this window on the CPU (Mesa's software renderer) instead of the
+    /// GPU. Also `HORALUX_GUI_SOFTWARE=1`. The on-screen clock never uses
+    /// the GPU either way.
+    #[arg(long)]
+    software_rendering: bool,
 }
 
 fn parse_page(s: &str) -> Result<Page, String> {
@@ -82,6 +90,13 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
+    if graphics::software_requested(cli.software_rendering) && !graphics::software_active() {
+        let err = graphics::rerun_in_software();
+        tracing::warn!("cannot switch to software rendering ({err}); using the default renderer");
+    }
+    if graphics::software_active() {
+        tracing::info!("drawing the window in software (Mesa llvmpipe), not on the GPU");
+    }
     // One window per user: a second launch brings the first one forward.
     let socket = cli.socket.clone().unwrap_or_else(horalux_core::paths::socket_path);
     let primary = match instance::claim(&socket) {
@@ -126,11 +141,23 @@ fn main() -> anyhow::Result<()> {
         system_font_fallback: false,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Horalux",
         native,
         Box::new(move |cc| Ok(Box::new(HoraluxApp::new(cc, options)?) as Box<dyn eframe::App>)),
-    )
-    .map_err(|e| anyhow::anyhow!("{e}"))
-    .context("cannot open the Horalux settings window")
+    );
+    match result {
+        Ok(()) => Ok(()),
+        // The GPU driver the system is set up for is missing or broken (an
+        // unplugged external GPU, a half-removed driver): try once more on
+        // the CPU before giving up. The single-instance lock is released by
+        // the exec, and the new image takes it again.
+        Err(e) if graphics::is_graphics_error(&e) && !graphics::software_active() => {
+            tracing::warn!("OpenGL could not start ({e}); retrying with software rendering");
+            let err = graphics::rerun_in_software();
+            Err(anyhow::anyhow!("{e}; software rendering could not start either: {err}"))
+                .context("cannot open the Horalux settings window")
+        }
+        Err(e) => Err(anyhow::anyhow!("{e}")).context("cannot open the Horalux settings window"),
+    }
 }
