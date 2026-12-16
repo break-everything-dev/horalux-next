@@ -16,6 +16,9 @@ impl X11Backend {
     /// Handle everything the server sent (and everything x11rb buffered
     /// while waiting for replies). Never blocks.
     pub(crate) fn dispatch(&mut self) {
+        self.only_moves = false;
+        let mut moves = 0u32;
+        let mut relevant = false;
         // Acting on events (restacking) can buffer more; restacking is
         // idempotent, so this settles after a round or two.
         for _ in 0..16 {
@@ -58,6 +61,8 @@ impl X11Backend {
                             && self.filter.configure(e.window, e.above_sibling, rect, &mons)
                         {
                             restack = true;
+                        } else {
+                            moves += 1;
                         }
                     }
                     Event::MapNotify(e) if e.event == self.root => {
@@ -75,6 +80,7 @@ impl X11Backend {
             if !any {
                 break;
             }
+            relevant |= restack || outputs || resources || compositor;
             if compositor {
                 self.compositor_changed();
             }
@@ -89,6 +95,15 @@ impl X11Backend {
                 return;
             }
         }
+        self.only_moves = moves > 0 && !relevant;
+    }
+
+    /// Whether the last batch of events was nothing but windows moving
+    /// (someone drags a window: about 60 events a second). The overlay then
+    /// stops reading the connection for a moment and takes the rest in one
+    /// go ([`crate::overlay`]), instead of waking up for each event.
+    pub(crate) fn take_only_moves(&mut self) -> bool {
+        std::mem::take(&mut self.only_moves)
     }
 
     fn compositor_changed(&mut self) {

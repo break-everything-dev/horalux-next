@@ -138,6 +138,8 @@ pub(crate) struct X11Backend {
     filter: StackFilter,
     /// Root events are selected (only while shown).
     watching: bool,
+    /// The last batch of events only moved windows around.
+    only_moves: bool,
     env: EnvironmentInfo,
     events: Vec<PlatformEvent>,
     lost: bool,
@@ -242,6 +244,7 @@ impl X11Backend {
             opacity: 1.0,
             filter: StackFilter::default(),
             watching: false,
+            only_moves: false,
             env,
             events: Vec::new(),
             lost: false,

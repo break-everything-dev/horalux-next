@@ -7,14 +7,25 @@
 //! so `on_event` may call any `Overlay` method. Events queued by `Overlay`
 //! methods themselves (rare: a lost connection noticed while presenting) are
 //! delivered from the loop through a calloop `Ping`, never re-entrantly.
+//!
+//! While someone drags a window on X11, the server reports every step of
+//! the move (about 60 a second), and none of them matters to the clock. After
+//! a batch with nothing but moves, the connection is not read for
+//! [`MOVE_PAUSE`]; a calloop timer turns it back on and everything that
+//! arrived meanwhile (a window raised above the clock, say) is handled in one
+//! go. That caps the wake-ups during a drag at about 10 a second, at the cost
+//! of reacting up to 100 ms late to what happens right after a move.
 
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt;
 use std::rc::Rc;
+use std::time::Duration;
 
 use calloop::generic::Generic;
 use calloop::ping::{Ping, make_ping};
+use calloop::timer::{TimeoutAction, Timer};
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
@@ -26,6 +37,10 @@ use crate::headless::Headless;
 use crate::options::{BackendChoice, OverlayOptions, Target};
 use crate::wayland::WlBackend;
 use crate::x11::X11Backend;
+
+/// How long the display connection is left unread after a batch of events
+/// that only moved windows (see the module docs).
+pub(crate) const MOVE_PAUSE: Duration = Duration::from_millis(100);
 
 /// The running backend.
 pub(crate) enum Backend {
@@ -66,17 +81,28 @@ impl Shared {
     }
 
     /// The display fd is readable: process input. `Remove` once the
-    /// connection is lost (a dead socket would otherwise wake us forever).
+    /// connection is lost (a dead socket would otherwise wake us forever),
+    /// `Disable` to pause after a batch of window moves (X11).
     fn readable(&mut self) -> PostAction {
+        let mut pause = false;
         if !self.lost {
             match &mut self.backend {
                 Backend::Headless(_) => {}
                 Backend::Wayland(b) => b.dispatch(),
-                Backend::X11(b) => b.dispatch(),
+                Backend::X11(b) => {
+                    b.dispatch();
+                    pause = b.take_only_moves();
+                }
             }
             self.collect();
         }
-        if self.lost { PostAction::Remove } else { PostAction::Continue }
+        if self.lost {
+            PostAction::Remove
+        } else if pause && self.events.is_empty() {
+            PostAction::Disable
+        } else {
+            PostAction::Continue
+        }
     }
 }
 
@@ -192,16 +218,33 @@ impl Overlay {
         if let Some(fd) = fd_source {
             let (sh, cb) = (Rc::clone(&shared), Rc::clone(&on_event));
             let source = Generic::new(fd, Interest::READ, Mode::Level);
+            // The source's own token, to turn it back on after a pause.
+            let own: Rc<Cell<Option<RegistrationToken>>> = Rc::new(Cell::new(None));
+            let (own_cb, h) = (Rc::clone(&own), handle.clone());
             let token = handle.insert_source(source, move |_, _, data| {
                 let action = match sh.try_borrow_mut() {
                     Ok(mut s) => s.readable(),
                     Err(_) => PostAction::Continue,
                 };
                 deliver(&sh, &cb, data);
+                if let (PostAction::Disable, Some(t)) = (&action, own_cb.get()) {
+                    let h2 = h.clone();
+                    let resumed = h.insert_source(Timer::from_duration(MOVE_PAUSE), move |_, (), _| {
+                        // Fails only if the overlay is gone: nothing to resume.
+                        let _ = h2.enable(&t);
+                        TimeoutAction::Drop
+                    });
+                    if resumed.is_err() {
+                        return Ok(PostAction::Continue);
+                    }
+                }
                 Ok(action)
             });
             match token {
-                Ok(t) => tokens.push(t),
+                Ok(t) => {
+                    own.set(Some(t));
+                    tokens.push(t);
+                }
                 Err(e) => {
                     for t in tokens {
                         handle.remove(t);
