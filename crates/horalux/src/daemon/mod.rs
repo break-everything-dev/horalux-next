@@ -21,6 +21,7 @@ pub mod backend;
 pub mod instance;
 pub mod integration;
 pub mod ipc;
+pub mod memory;
 mod requests;
 pub mod state;
 pub mod timer;

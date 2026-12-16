@@ -24,6 +24,10 @@ pub trait Painter {
     fn uses_accent(&self) -> bool {
         false
     }
+
+    /// Drop caches (fonts, layers, buffers) while nothing is shown; the next
+    /// render builds them again.
+    fn trim(&mut self) {}
 }
 
 /// Something the display wants the daemon to know.

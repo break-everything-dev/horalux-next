@@ -38,6 +38,10 @@ impl Painter for RenderPainter {
     fn uses_accent(&self) -> bool {
         self.scene.as_ref().is_some_and(Scene::uses_accent)
     }
+
+    fn trim(&mut self) {
+        self.renderer.trim();
+    }
 }
 
 /// The painter the daemon (and `preview`) renders with.

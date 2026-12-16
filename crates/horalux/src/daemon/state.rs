@@ -154,6 +154,8 @@ pub struct Daemon {
     accent_recheck_at: Option<Timestamp>,
     shown: Shown,
     announced: Option<(bool, bool)>,
+    /// A new configuration was applied: return freed memory once it is drawn.
+    release_after_present: bool,
     /// `clock.timezone`, read from tzdata when the configuration is applied
     /// (not on every tick).
     zone: Zone,
@@ -202,6 +204,7 @@ impl Daemon {
             shown: Shown::default(),
             announced: None,
             zone: Zone::Local,
+            release_after_present: false,
             exit: None,
         }
     }
@@ -236,6 +239,7 @@ impl Daemon {
             }
         }
         self.shown.dirty = true;
+        self.release_after_present = true;
         self.update_accent_watch();
     }
 
@@ -504,10 +508,25 @@ impl Daemon {
                 display.present(&self.configs.live.position, &mut |scale| painter.render(now, scale));
                 self.shown.tick = Some(tick);
                 self.shown.dirty = false;
+                if std::mem::take(&mut self.release_after_present) {
+                    // The old scene's buffers (and, at start-up, the font
+                    // listing) are freed now.
+                    super::memory::release();
+                }
             }
         } else if self.shown.visible {
+            // Hidden until the next appearance or `show`: nothing of the
+            // picture is kept (re-rendering costs about 10 ms).
             self.display.hide();
+            self.painter.trim();
+            super::memory::release();
             self.shown.tick = None;
+            self.release_after_present = false;
+        } else if std::mem::take(&mut self.release_after_present) {
+            // Configured while hidden (start-up while paused, between
+            // appearances): nothing to draw, release now.
+            self.painter.trim();
+            super::memory::release();
         }
         self.shown.visible = view.visible;
         self.announce(&view);
