@@ -58,13 +58,15 @@ impl TextSampler {
             ghost: None,
             tiles: None,
         };
-        let line = self.shaper.layout(&mut self.db, text, &style, scale.as_f32());
+        // Samples are small: cap the size in pixels (and so the frame).
+        let k = scale.as_f32().min(512.0 / style.size);
+        let line = self.shaper.layout(&mut self.db, text, &style, k);
         let frame = (|| {
             let (w, h) = ((line.width.ceil() + 2.0) as u32, (line.top + line.bottom).ceil() as u32 + 2);
             if line.glyphs.is_empty() || line.width <= 0.0 {
                 return None;
             }
-            let mut pm = Pixmap::new(w.min(8192), h.min(8192))?;
+            let mut pm = Pixmap::new(w.min(crate::MAX_SIDE), h.min(crate::MAX_SIDE))?;
             let baseline = (line.top + 1.0).round();
             for (bitmap, rect) in self.shaper.images(&mut self.db, &line, 1.0, baseline) {
                 paint::draw_item(&mut pm, &Item::image(bitmap, rect), None, Transform::identity());

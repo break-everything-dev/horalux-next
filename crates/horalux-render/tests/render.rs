@@ -279,6 +279,47 @@ fn hostile_configurations_never_panic() {
     }
 }
 
+/// Whether nothing is drawn on the outermost pixels (a clipped clock would be).
+fn edges_clear(f: &Frame) -> bool {
+    let (w, h) = (f.width(), f.height());
+    let a = |x: u32, y: u32| f.pixels()[(y * w + x) as usize] >> 24;
+    (0..w).all(|x| a(x, 0) == 0 && a(x, h - 1) == 0) && (0..h).all(|y| a(0, y) == 0 && a(w - 1, y) == 0)
+}
+
+#[test]
+fn huge_clocks_are_scaled_down_never_clipped() {
+    let reg = StyleRegistry::builtin();
+    let mut r = Renderer::new();
+    let mut dial = Config::default();
+    dial.appearance.scale = 8.0;
+    dial.clock.face = Face::Analog;
+    dial.clock.analog.size = 2048;
+    let mut long = Config::default();
+    long.appearance.scale = 8.0;
+    long.clock.custom = "%A %d %B %Y %H:%M:%S %Z %{beat} %{fuzzy}".into();
+    let mut text = Config::default();
+    text.appearance.scale = 8.0;
+    text.appearance.style_override = "text.size = 4000".parse().unwrap();
+    for (name, cfg) in [("dial", dial), ("long line", long), ("huge text", text)] {
+        let (scene, _) = Scene::new(&cfg, &reg);
+        for scale in [Scale::ONE, Scale::from_f64(2.0)] {
+            let f = r.render(&scene, day(), scale);
+            let what = format!("{name} at {}: {}x{}", scale.as_f64(), f.width(), f.height());
+            assert!(
+                f.width() <= horalux_render::MAX_SIDE && f.height() <= horalux_render::MAX_SIDE,
+                "{what}"
+            );
+            assert!(
+                f.width() > horalux_render::MAX_SIDE / 2 || f.height() > horalux_render::MAX_SIDE / 2,
+                "{what}: fills the cap"
+            );
+            assert!(edges_clear(&f), "{what}: clipped");
+            let [t, right, b, l] = f.insets();
+            assert!(l + right < f.width() && t + b < f.height(), "{what}");
+        }
+    }
+}
+
 #[test]
 fn fonts_are_listed() {
     let families = list_font_families();

@@ -44,6 +44,14 @@ struct Geometry {
     /// Frame edge to the visible clock (panel, else the face's box):
     /// `[top, right, bottom, left]`, physical px.
     insets: [u32; 4],
+    /// The panel `(x, y, w, h)` relative to the face's box, and its radius.
+    panel: Option<((f32, f32, f32, f32), f32)>,
+}
+
+impl Geometry {
+    fn side(&self) -> u32 {
+        self.width.max(self.height)
+    }
 }
 
 /// The software renderer. Keep one for the life of the program; it caches
@@ -55,6 +63,8 @@ pub struct Renderer {
     scratch: Scratch,
     scene_id: u64,
     caches: Vec<Cached>,
+    /// The scene last warned about being too large.
+    warned: u64,
 }
 
 impl Renderer {
@@ -101,7 +111,9 @@ impl Renderer {
                 if self.caches.len() >= MAX_SCALES {
                     self.caches.remove(0);
                 }
-                let Some(cached) = self.build(scene, now, scale, day) else { return Frame::new(0, 0, scale) };
+                let Some(cached) = self.build(scene, now, scale, day, None) else {
+                    return Frame::new(0, 0, scale);
+                };
                 self.caches.push(cached);
                 self.caches.len() - 1
             }
@@ -132,33 +144,71 @@ impl Renderer {
                     return frame;
                 }
                 None => {
-                    let Some((geometry, base)) = base_layer(&mut ctx, &c.layout, now) else { break };
+                    // Re-plan around the grown slot; if that no longer fits
+                    // the cap, lay everything out again a little smaller.
+                    let geometry = plan(&ctx, &c.layout);
+                    if geometry.side() > MAX_SIDE {
+                        let k = c.k * MAX_SIDE as f32 / geometry.side() as f32 * 0.95;
+                        let Some(rebuilt) = self.build(scene, now, scale, day, Some(k)) else { break };
+                        self.caches[idx] = rebuilt;
+                        continue;
+                    }
+                    let Some(base) = draw_base(&mut ctx, &c.layout, &geometry, now) else { break };
                     c.geometry = geometry;
                     c.base = base;
+                    c.canvas = None;
                 }
             }
         }
         Frame::new(0, 0, scale)
     }
 
-    fn build(&mut self, scene: &Scene, now: Timestamp, scale: Scale, day: Date) -> Option<Cached> {
-        let mut k = scene.scale * scale.as_f32();
-        let mut ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k };
-        let mut layout = FaceLayout::new(&mut ctx, now);
-        let (mut geometry, mut base) = base_layer(&mut ctx, &layout, now)?;
-        let side = geometry.width.max(geometry.height);
-        if side > MAX_SIDE {
-            k *= MAX_SIDE as f32 / side as f32 * 0.98;
-            let mut ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k };
+    /// Lay out and draw the static parts at the largest scale (at most
+    /// `max_k`) whose frame fits within [`MAX_SIDE`]: the clock is scaled
+    /// down rather than clipped.
+    fn build(
+        &mut self,
+        scene: &Scene,
+        now: Timestamp,
+        scale: Scale,
+        day: Date,
+        max_k: Option<f32>,
+    ) -> Option<Cached> {
+        let wanted = scene.scale * scale.as_f32();
+        let mut k = max_k.map_or(wanted, |m| m.min(wanted));
+        let (mut layout, mut geometry);
+        let mut tries = 0;
+        loop {
+            let ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k };
+            let mut ctx = ctx;
             layout = FaceLayout::new(&mut ctx, now);
-            (geometry, base) = base_layer(&mut ctx, &layout, now)?;
+            geometry = plan(&ctx, &layout);
+            tries += 1;
+            if geometry.side() <= MAX_SIDE || tries >= 8 || k < 0.01 {
+                break;
+            }
+            // Sizes are nearly proportional to k; aim a little under the cap.
+            k *= MAX_SIDE as f32 / geometry.side() as f32 * 0.99;
         }
+        if geometry.side() > MAX_SIDE {
+            return None;
+        }
+        if k < wanted * 0.999 && self.warned != scene.id() {
+            self.warned = scene.id();
+            tracing::warn!(
+                "the clock would be larger than {MAX_SIDE} px at scale {:.2}; drawing it at {:.2} instead",
+                wanted,
+                k
+            );
+        }
+        let mut ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k };
+        let base = draw_base(&mut ctx, &layout, &geometry, now)?;
         Some(Cached { scale, day, k, layout, geometry, base, canvas: None })
     }
 }
 
-/// Lay out the frame around the face and draw the static parts.
-fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: Timestamp) -> Option<(Geometry, Pixmap)> {
+/// Where everything goes in the frame (no drawing, no allocation).
+fn plan(ctx: &Ctx<'_>, layout: &FaceLayout) -> Geometry {
     let k = ctx.k;
     let style = &ctx.scene.style;
     let (cw, ch) = layout.size();
@@ -166,8 +216,7 @@ fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: Timestamp) -> Option<
     let ink = fx.sides();
     // Box edges relative to the face's top-left corner.
     let (mut l, mut t, mut r, mut b) = (-ink.left, -ink.top, cw + ink.right, ch + ink.bottom);
-    let mut panel_rect = None;
-    let mut panel_radius = 0.0f32;
+    let mut panel_geo = None;
     if let Some(panel) = &style.panel {
         let (mut px, mut py) = ((panel.padding[0] * k).round(), (panel.padding[1] * k).round());
         if layout.uniform_padding() {
@@ -179,48 +228,57 @@ fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: Timestamp) -> Option<
         t = t.min(-py - ps.top);
         r = r.max(cw + px + ps.right);
         b = b.max(ch + py + ps.bottom);
-        panel_rect = Some((-px, -py, cw + 2.0 * px, ch + 2.0 * py));
         // Corners must not cut into the content: a corner circle of radius r
         // clears the content's corner while r <= px + py + sqrt(2 px py).
         // A dial alone may sit in a full circle.
-        panel_radius = panel.radius * k;
+        let mut radius = panel.radius * k;
         if !layout.round_content() {
-            panel_radius = panel_radius.min(px + py + (2.0 * px * py).sqrt());
+            radius = radius.min(px + py + (2.0 * px * py).sqrt());
         }
+        panel_geo = Some(((-px, -py, cw + 2.0 * px, ch + 2.0 * py), radius));
     }
     let origin = ((-l).ceil(), (-t).ceil());
-    let width = ((origin.0 + r).ceil() as u32).clamp(1, MAX_SIDE * 2);
-    let height = ((origin.1 + b).ceil() as u32).clamp(1, MAX_SIDE * 2);
-    // Only fails for zero or absurd sizes, which the clamps above exclude.
-    let mut base = Pixmap::new(width, height)?;
-    let mut blur = None;
-    if let (Some(panel), Some((x, y, w, h))) = (&style.panel, panel_rect)
-        && let Some(rect) = Rect::from_xywh(origin.0 + x, origin.1 + y, w, h)
-    {
-        effects::draw_panel(&mut base, panel, rect, k, panel_radius);
-        if panel.blur_behind {
-            blur = Some(BlurRegion {
-                x: rect.x().max(0.0) as u32,
-                y: rect.y().max(0.0) as u32,
-                width: rect.width() as u32,
-                height: rect.height() as u32,
-                radius: panel_radius.min(w.min(h) / 2.0).round() as u32,
-            });
-        }
-    }
-    let layer = layout.static_layer(ctx, origin, now);
-    let mut scratch = Scratch::default();
-    effects::draw_layer(&mut base, &layer, &fx, &mut scratch);
+    // Saturating casts: absurd sizes become huge, and the caller scales down.
+    let width = ((origin.0 + r).ceil() as u32).max(1);
+    let height = ((origin.1 + b).ceil() as u32).max(1);
+    let blur = match (&style.panel, panel_geo) {
+        (Some(panel), Some(((x, y, w, h), radius))) if panel.blur_behind => Some(BlurRegion {
+            x: (origin.0 + x).max(0.0) as u32,
+            y: (origin.1 + y).max(0.0) as u32,
+            width: w as u32,
+            height: h as u32,
+            radius: radius.min(w.min(h) / 2.0).round() as u32,
+        }),
+        _ => None,
+    };
     // The visible clock: the panel, or the face's box grown by the outline
     // (an outline is part of the letters); shadows and glow are excluded.
-    let (bx, by, bw, bh) = panel_rect.unwrap_or_else(|| {
-        let o = fx.outline.map_or(0.0, |(_, w)| w.ceil());
-        (-o, -o, cw + 2.0 * o, ch + 2.0 * o)
-    });
+    let (bx, by, bw, bh) = panel_geo.map_or_else(
+        || {
+            let o = fx.outline.map_or(0.0, |(_, w)| w.ceil());
+            (-o, -o, cw + 2.0 * o, ch + 2.0 * o)
+        },
+        |(rect, _)| rect,
+    );
     let (bx, by) = (origin.0 + bx, origin.1 + by);
     let inset = |v: f32| v.round().max(0.0) as u32;
     let insets = [inset(by), inset(width as f32 - bx - bw), inset(height as f32 - by - bh), inset(bx)];
-    Some((Geometry { width, height, origin, blur, insets }, base))
+    Geometry { width, height, origin, blur, insets, panel: panel_geo }
+}
+
+/// Draw the panel and the face's static layer for a planned frame.
+fn draw_base(ctx: &mut Ctx<'_>, layout: &FaceLayout, g: &Geometry, now: Timestamp) -> Option<Pixmap> {
+    let mut base = Pixmap::new(g.width, g.height)?;
+    let style = &ctx.scene.style;
+    if let (Some(panel), Some(((x, y, w, h), radius))) = (&style.panel, g.panel)
+        && let Some(rect) = Rect::from_xywh(g.origin.0 + x, g.origin.1 + y, w, h)
+    {
+        effects::draw_panel(&mut base, panel, rect, ctx.k, radius);
+    }
+    let fx = Effects::from_style(style, ctx.k);
+    let layer = layout.static_layer(ctx, g.origin, now);
+    effects::draw_layer(&mut base, &layer, &fx, &mut Scratch::default());
+    Some(base)
 }
 
 /// A pixmap as an opaque-scale frame with no extras.
