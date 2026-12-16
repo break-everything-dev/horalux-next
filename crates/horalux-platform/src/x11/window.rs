@@ -17,15 +17,16 @@ use std::rc::Rc;
 use horalux_core::frame::Frame;
 use horalux_core::placement::Rect;
 use x11rb::connection::{Connection, RequestConnection as _};
-use x11rb::properties::{WmHints, WmHintsState};
+use x11rb::properties::{WmHints, WmHintsState, WmSizeHints, WmSizeHintsSpecification};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    AtomEnum, ClipOrdering, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, ImageFormat, Pixmap,
-    PropMode, Rectangle, Window, WindowClass,
+    AtomEnum, ClientMessageEvent, ClipOrdering, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
+    EventMask, ImageFormat, Pixmap, PropMode, Rectangle, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+use super::policy::WinKind;
 use super::{Atoms, Visual};
 use crate::geometry::{PxRect, blit_rows, blur_rects, shaped, to_u32};
 
@@ -42,6 +43,8 @@ pub(crate) enum Mode {
 #[derive(Debug)]
 pub(crate) struct OsdWindow {
     pub(crate) win: Window,
+    /// How it is managed and stacked.
+    pub(crate) kind: WinKind,
     pub(crate) monitor: String,
     /// The monitor's pixel rectangle (for the full-screen stacking rule).
     pub(crate) monitor_px: Rect,
@@ -102,9 +105,11 @@ pub(crate) struct Ctx<'a> {
 type Res<T> = Result<T, x11rb::errors::ReplyOrIdError>;
 
 impl Ctx<'_> {
-    /// Create and decorate an (unmapped) window showing `frame` at `pos`.
+    /// Create and decorate an (unmapped) window of `kind` showing `frame` at
+    /// `pos`.
     pub(crate) fn create(
         &self,
+        kind: WinKind,
         monitor: (&str, Rect),
         frame: Rc<Frame>,
         pos: (i32, i32),
@@ -114,11 +119,16 @@ impl Ctx<'_> {
         let (c, a) = (self.conn, self.atoms);
         let size = (frame.width().max(1), frame.height().max(1));
         let win = c.generate_id()?;
-        let aux = CreateWindowAux::new()
+        let mut aux = CreateWindowAux::new()
             .background_pixel(0)
             .border_pixel(0)
             .colormap(self.visual.colormap)
-            .override_redirect(1);
+            .override_redirect(u32::from(!kind.managed()));
+        if kind.managed() {
+            // Reparenting or (re)mapping by a window manager: re-apply the
+            // shapes (some WMs copy them to their frame only on ShapeNotify).
+            aux = aux.event_mask(EventMask::STRUCTURE_NOTIFY);
+        }
         c.create_window(
             self.visual.depth,
             win,
@@ -136,18 +146,48 @@ impl Ctx<'_> {
         c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, class.as_bytes())?;
         c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, b"Horalux clock")?;
         c.change_property8(PropMode::REPLACE, win, a._NET_WM_NAME, a.UTF8_STRING, b"Horalux clock")?;
-        // Override-redirect windows are not managed; these hints describe the
-        // window to compositors, pagers and anything that inspects it.
-        let types = [a._KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY, a._NET_WM_WINDOW_TYPE_NOTIFICATION];
-        c.change_property32(PropMode::REPLACE, win, a._NET_WM_WINDOW_TYPE, AtomEnum::ATOM, &types)?;
+        // Managed windows: these hints tell the window manager where to stack
+        // it and to keep it out of taskbars, pagers and Alt+Tab. Override-
+        // redirect windows: they describe it to compositors and tools.
+        let types: &[u32] = match kind {
+            WinKind::Overlay => {
+                &[a._KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY, a._NET_WM_WINDOW_TYPE_NOTIFICATION]
+            }
+            WinKind::Below => &[a._NET_WM_WINDOW_TYPE_NORMAL],
+            WinKind::DesktopType | WinKind::Lowered => &[a._NET_WM_WINDOW_TYPE_DESKTOP],
+        };
+        c.change_property32(PropMode::REPLACE, win, a._NET_WM_WINDOW_TYPE, AtomEnum::ATOM, types)?;
+        let layer = if kind == WinKind::Overlay { a._NET_WM_STATE_ABOVE } else { a._NET_WM_STATE_BELOW };
         let states = [
-            a._NET_WM_STATE_ABOVE,
+            layer,
             a._NET_WM_STATE_STICKY,
             a._NET_WM_STATE_SKIP_TASKBAR,
             a._NET_WM_STATE_SKIP_PAGER,
             a._KDE_NET_WM_STATE_SKIP_SWITCHER,
         ];
         c.change_property32(PropMode::REPLACE, win, a._NET_WM_STATE, AtomEnum::ATOM, &states)?;
+        if kind.managed() {
+            // No decorations (Motif hints: flags = decorations, value 0), our
+            // own position and size, and no activation when mapped.
+            c.change_property32(
+                PropMode::REPLACE,
+                win,
+                a._MOTIF_WM_HINTS,
+                a._MOTIF_WM_HINTS,
+                &[2, 0, 0, 0, 0],
+            )?;
+            let hints = WmSizeHints {
+                position: Some((WmSizeHintsSpecification::UserSpecified, pos.0, pos.1)),
+                size: Some((
+                    WmSizeHintsSpecification::UserSpecified,
+                    i32::from(clamp16(size.0)),
+                    i32::from(clamp16(size.1)),
+                )),
+                ..WmSizeHints::default()
+            };
+            hints.set_normal_hints(c, win)?;
+            c.change_property32(PropMode::REPLACE, win, a._NET_WM_USER_TIME, AtomEnum::CARDINAL, &[0])?;
+        }
         c.change_property32(PropMode::REPLACE, win, a._NET_WM_DESKTOP, AtomEnum::CARDINAL, &[0xFFFF_FFFF])?;
         c.change_property32(
             PropMode::REPLACE,
@@ -172,6 +212,7 @@ impl Ctx<'_> {
         c.create_pixmap(self.visual.depth, pixmap, win, clamp16(size.0), clamp16(size.1))?;
         let mut w = OsdWindow {
             win,
+            kind,
             monitor: monitor.0.to_string(),
             monitor_px: monitor.1,
             pixmap,
@@ -187,9 +228,41 @@ impl Ctx<'_> {
             win,
             &x11rb::protocol::xproto::ChangeWindowAttributesAux::new().background_pixmap(pixmap),
         )?;
-        // Mapped by the stacking rule right after (not at all while a
-        // full-screen window covers the monitor and over_fullscreen is off).
+        // Mapped right after: managed windows at once, override-redirect ones
+        // by the stacking rule (not at all while a full-screen window covers
+        // the monitor and over_fullscreen is off).
         Ok(w)
+    }
+
+    /// A window manager (re)parented or mapped a managed window: send the
+    /// empty input region (and the bounding shape) again, and clear the
+    /// "demands attention" state that focus-stealing prevention sets on a
+    /// window that never wants focus (as Sonolux does).
+    pub(crate) fn reshape(&self, w: &mut OsdWindow, opacity: u32, mode: Mode) -> Res<()> {
+        if w.kind.managed() {
+            let a = self.atoms;
+            // _NET_WM_STATE: remove (0) DEMANDS_ATTENTION, source = application (1).
+            let data = [0, a._NET_WM_STATE_DEMANDS_ATTENTION, 0, 1, 0];
+            let ev = ClientMessageEvent::new(32, w.win, a._NET_WM_STATE, data);
+            let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+            self.conn.send_event(false, self.root, mask, ev)?;
+        }
+        if self.input_shape {
+            self.conn.shape_rectangles(
+                shape::SO::SET,
+                shape::SK::INPUT,
+                ClipOrdering::UNSORTED,
+                w.win,
+                0,
+                0,
+                &[],
+            )?;
+        }
+        if mode == Mode::Shaped {
+            w.shown = None;
+            self.upload(w, opacity, mode)?;
+        }
+        Ok(())
     }
 
     /// Show `frame` at `pos`, resizing if needed. Uploads only what changed.

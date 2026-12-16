@@ -27,6 +27,7 @@ focus_follows_mouse no
 xwayland disable
 for_window [app_id="click-logger"] floating enable, resize set 680 360, move position 300 180
 for_window [app_id="logger-b"] floating enable, resize set 300 200, move position 880 450
+for_window [app_id="logger-c"] floating enable, resize set 360 320, move position 640 200
 EOF
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c "$OUT/sway.conf" >"$OUT/sway.log" 2>&1 &
 PIDS+=("$!")
@@ -109,6 +110,7 @@ check "offset 0: shadow cropped at the output edge (270x110 surface, margins 0)"
 
 # ---------------------------------------- click-through over a toplevel
 bg "$EX/wl_click_logger" 336699 >"$OUT/logger-a.log"
+LOGGER_A=$!
 wait_for "$OUT/logger-a.log" CONFIGURED 10
 sleep 1
 demo main --anchor center --offset 0,0 --size 400x200 --seconds 120 || ko "overlay did not start"
@@ -122,6 +124,7 @@ click 640 360; click 441 300; click 800 300; click 460 360
 expect "click-through: clicks on the overlay reach the toplevel underneath" $(($(clicks "$OUT/logger-a.log") - b)) 4
 # Control: a toplevel above takes the click; the one below gets nothing.
 bg "$EX/wl_click_logger" 996633 title=logger-b >"$OUT/logger-b.log"
+LOGGER_B=$!
 wait_for "$OUT/logger-b.log" CONFIGURED 10
 sleep 1
 ba=$(clicks "$OUT/logger-a.log"); bb=$(clicks "$OUT/logger-b.log")
@@ -217,6 +220,40 @@ check "  ... and covered (output = all)" grep -q 'showing=\["HEADLESS-1", "HEADL
 swaymsg -q output HEADLESS-2 unplug; sleep 2
 check "surface on the removed output closed" grep -q 'EVENT surface-closed' "$OUT/hotplug.log"
 check "  ... back to one output" bash -c "grep 'EVENT ready' '$OUT/hotplug.log' | tail -1 | grep -q 'showing=\[\"HEADLESS-1\"\]'"
+stop_demo
+
+# ---------------------------------------------------------- desktop layer
+# The clock 400x200 at the centre (440..839 x 260..459), a window over its
+# right half (640..999), and a full-output layer surface on the background
+# layer standing in for a desktop shell's wallpaper and icons.
+kill "$LOGGER_A" "$LOGGER_B" 2>/dev/null
+sleep 0.5
+bg "$EX/wl_click_logger" "$BG" background title=desk-logger >"$OUT/desklogger.log"
+wait_for "$OUT/desklogger.log" CONFIGURED 10
+bg "$EX/wl_click_logger" 996633 title=logger-c >"$OUT/logger-c.log"
+wait_for "$OUT/logger-c.log" CONFIGURED 10
+sleep 1
+WDEBUG=1 demo desk --layer desktop --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 6 ||
+    ko "overlay did not start"
+sleep 1.5; shot desk
+check "desktop layer: the bottom layer (1)" grep -qE 'get_layer_surface\(.*, 1, Some\("horalux"\)\)' "$OUT/desk.err"
+check "desktop layer: visible over the desktop" near "$(pixel "$OUT/desk.png" 620 360)" e01010 2
+check "desktop layer: an ordinary window over it covers it" near "$(pixel "$OUT/desk.png" 660 360)" 996633 2
+bd=$(clicks "$OUT/desklogger.log"); bc=$(clicks "$OUT/logger-c.log")
+click 620 360; click 460 360
+expect "desktop layer: clicks on the clock reach the desktop beneath (desktop / window)" \
+    "$(($(clicks "$OUT/desklogger.log") - bd))/$(($(clicks "$OUT/logger-c.log") - bc))" 2/0
+bc=$(clicks "$OUT/logger-c.log"); click 700 360
+expect "  ... sanity: a click on the window over it reaches the window" $(($(clicks "$OUT/logger-c.log") - bc)) 1
+wait_for "$OUT/desk.log" "EVENT switched" 10; sleep 1; shot desk-above
+check "live desktop -> above: on top of the window at once" bash -c \
+    "near \$(pixel '$OUT/desk-above.png' 660 360) e01010 2 && near \$(pixel '$OUT/desk-above.png' 620 360) e01010 2"
+stop_demo
+demo desk2 --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 3 || ko "overlay did not start"
+sleep 1.5; shot desk2-before
+wait_for "$OUT/desk2.log" "EVENT switched" 10; sleep 1; shot desk2-after
+check "live above -> desktop: under the window at once, still on the desktop" bash -c \
+    "near \$(pixel '$OUT/desk2-before.png' 660 360) e01010 2 && near \$(pixel '$OUT/desk2-after.png' 660 360) 996633 2 && near \$(pixel '$OUT/desk2-after.png' 620 360) e01010 2"
 stop_demo
 
 summary "sway"

@@ -3,7 +3,8 @@
 //! without GL: frames go straight into `wl_shm` buffers.
 //!
 //! * One layer surface per shown output on the `overlay` layer (`top` when
-//!   full-screen windows should cover the clock), anchors and margins from
+//!   full-screen windows should cover the clock, `bottom` for the desktop
+//!   layer), anchors and margins from
 //!   `horalux_core::placement`, exclusive zone 0, no keyboard, **empty input
 //!   region**.
 //! * Fractional scaling: `wp_fractional_scale_v1` tells us the scale,
@@ -44,8 +45,11 @@ use self::surface::{LayerSurf, NewSurface};
 use crate::env::{EnvironmentInfo, SessionType, peer_process_name};
 use crate::error::PlatformError;
 use crate::event::PlatformEvent;
-use crate::options::Target;
+use crate::options::{Stacking, Target};
 use crate::select::{Selection, select};
+
+/// How the desktop layer is shown with layer-shell (for `horalux doctor`).
+pub(crate) const DESKTOP_LAYER: &str = "layer-shell bottom layer (above the wallpaper, below windows)";
 
 /// User data for protocol objects without events of interest.
 #[derive(Debug, Clone, Copy)]
@@ -212,6 +216,7 @@ impl WlBackend {
         env.kde_blur = state.blur_manager.is_some();
         env.kde_output_order = state._output_order.is_some();
         env.backend = env.layer_shell.then_some("layer-shell");
+        env.desktop_layer = env.layer_shell.then_some(DESKTOP_LAYER);
         if !env.fractional_scale {
             env.notes.push(
                 "no fractional-scale protocol: on fractionally scaled outputs the clock is rendered at \
@@ -292,7 +297,13 @@ impl WlBackend {
                 .map(|(o, i)| Some((o.clone(), i.name.clone())))
                 .collect(),
         };
-        let level = if target.over_fullscreen { Layer::Overlay } else { Layer::Top };
+        let level = match target.stacking {
+            Stacking::AboveAll => Layer::Overlay,
+            Stacking::AboveWindows => Layer::Top,
+            // Not `background`: on KWin that is the layer of Plasma's own
+            // desktop window, which paints the wallpaper over it (Sonolux).
+            Stacking::Desktop => Layer::Bottom,
+        };
         st.surfaces.retain(|s| wanted.iter().any(|w| w.as_ref().map(|(o, _)| o) == s.output.as_ref()));
         let mut frames: Vec<(Scale, Rc<Frame>)> = Vec::new();
         let mut get_frame = |scale: Scale| -> Rc<Frame> {

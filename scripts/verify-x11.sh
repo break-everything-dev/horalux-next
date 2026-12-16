@@ -108,6 +108,7 @@ stop_demo
 
 # ------------------------------------------- properties, stacking, clicks
 bg "$EX/x11_click_logger" 300 180 680 360 336699 >"$OUT/logger-a.log"
+LOGGER_A=$!
 wait_for "$OUT/logger-a.log" MAPPED 5
 sleep 0.8
 demo main --anchor center --offset 0,0 --size 400x200 --seconds 120 || ko "overlay did not start"
@@ -135,6 +136,7 @@ check_fill "$OUT/main-a.png" 800 300 336699 "over a window"
 
 # A new window mapped on top of the overlay: we must come back on top.
 bg "$EX/x11_click_logger" 380 220 520 280 996633 logger-b >"$OUT/logger-b.log"
+LOGGER_B=$!
 wait_for "$OUT/logger-b.log" MAPPED 5
 sleep 1.2
 shot main-b
@@ -255,6 +257,81 @@ check "hide destroys the window" bash -c "[ -z \"\$('$EX/x11_probe' overlay)\" ]
 sleep 2.2
 check "present after hide shows it again" bash -c "[ -n \"\$('$EX/x11_probe' overlay)\" ]"
 stop_demo
+
+# ---------------------------------------------------------- desktop layer
+# The clock 400x200 at the centre (440..839 x 260..459) and a window over its
+# right half (640..999). With a stacking WM, a desktop-type window (like a
+# file manager's desktop icons) lies under everything and takes the clicks
+# that pass through the clock; tiling WMs and no WM have only the root.
+kill "$LOGGER_A" "$LOGGER_B" 2>/dev/null
+sleep 0.5
+DESK_LOG=
+case $WM in
+    i3 | none) ;;
+    *)
+        bg "$EX/x11_click_logger" 0 0 "$SW" "$SH" "$BG" desktop desk-logger >"$OUT/desklogger.log"
+        DESK_LOG=$OUT/desklogger.log
+        wait_for "$DESK_LOG" MAPPED 5
+        ;;
+esac
+bg "$EX/x11_click_logger" 640 200 360 320 996633 logger-c >"$OUT/logger-c.log"
+LOGGER_C=$!
+wait_for "$OUT/logger-c.log" MAPPED 5
+sleep 1
+demo desk --layer desktop --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 6 ||
+    ko "overlay did not start"
+sleep 1.5; shot desk
+check "desktop layer: visible over the desktop" near "$(pixel "$OUT/desk.png" 620 360)" e01010 2
+check "desktop layer: an ordinary window over it covers it" near "$(pixel "$OUT/desk.png" 660 360)" 996633 2
+WID=$("$EX/x11_probe" overlay | head -1)
+xprop -id "$WID" >"$OUT/desk-xprop.txt" 2>&1
+xwininfo -id "$WID" >"$OUT/desk-xwininfo.txt" 2>&1
+case $WM in
+    i3 | none) check "desktop layer: override-redirect, kept at the bottom" grep -q 'Override Redirect State: yes' "$OUT/desk-xwininfo.txt" ;;
+    mutter) check "desktop layer: managed desktop-type window (GNOME)" bash -c \
+        "grep -q 'Override Redirect State: no' '$OUT/desk-xwininfo.txt' && grep -q '_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_DESKTOP' '$OUT/desk-xprop.txt'" ;;
+    # Window managers rewrite _NET_WM_STATE with the states they track
+    # (Openbox keeps "sticky" as _NET_WM_DESKTOP = all instead).
+    *) check "desktop layer: managed window, BELOW, sticky, skip taskbar and pager" bash -c \
+        "grep -q 'Override Redirect State: no' '$OUT/desk-xwininfo.txt' && grep '_NET_WM_STATE(ATOM)' '$OUT/desk-xprop.txt' | grep -q _NET_WM_STATE_BELOW &&
+         grep '_NET_WM_STATE(ATOM)' '$OUT/desk-xprop.txt' | grep -q SKIP_TASKBAR && grep '_NET_WM_STATE(ATOM)' '$OUT/desk-xprop.txt' | grep -q SKIP_PAGER &&
+         { grep '_NET_WM_STATE(ATOM)' '$OUT/desk-xprop.txt' | grep -q STICKY || grep -q '_NET_WM_DESKTOP(CARDINAL) = 4294967295' '$OUT/desk-xprop.txt'; }" ;;
+esac
+check "desktop layer: never focused, empty input shape" bash -c \
+    "grep -q 'input focus: False' '$OUT/desk-xprop.txt' && '$EX/x11_probe' shape $WID | grep -q '^input=0 '"
+if [ -n "$DESK_LOG" ]; then
+    bd=$(clicks "$DESK_LOG"); bc=$(clicks "$OUT/logger-c.log")
+    xdotool mousemove 620 360 click 1; sleep 0.3; xdotool mousemove 460 360 click 1; sleep 0.5
+    expect "desktop layer: clicks on the clock reach the desktop beneath (desktop / window)" \
+        "$(($(clicks "$DESK_LOG") - bd))/$(($(clicks "$OUT/logger-c.log") - bc))" 2/0
+fi
+# Raising and lowering other windows does not bring the clock up.
+xdotool search --name '^logger-c$' windowactivate --sync 2>/dev/null
+xdotool search --name '^logger-c$' windowlower 2>/dev/null
+sleep 1; shot desk-lowered
+check "desktop layer: stays under a window that is lowered or activated" near "$(pixel "$OUT/desk-lowered.png" 660 360)" 996633 2
+if [ "$WM" = kwin ]; then
+    wmctrl -k on 2>/dev/null; sleep 1.5; shot desk-showdesktop
+    echo "   KWin \"Show Desktop\": clock pixel $(pixel "$OUT/desk-showdesktop.png" 620 360) (e01010 = still shown)"
+    wmctrl -k off 2>/dev/null; sleep 1
+fi
+wait_for "$OUT/desk.log" "EVENT switched" 10; sleep 1; shot desk-above
+check "live desktop -> above: on top of the window at once" bash -c \
+    "near \$(pixel '$OUT/desk-above.png' 660 360) e01010 2 && near \$(pixel '$OUT/desk-above.png' 620 360) e01010 2"
+stop_demo
+demo desk2 --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 3 || ko "overlay did not start"
+sleep 1.5; shot desk2-before
+wait_for "$OUT/desk2.log" "EVENT switched" 10; sleep 1.5; shot desk2-after
+check "live above -> desktop: under the window at once, still on the desktop" bash -c \
+    "near \$(pixel '$OUT/desk2-before.png' 660 360) e01010 2 && near \$(pixel '$OUT/desk2-after.png' 660 360) 996633 2 && near \$(pixel '$OUT/desk2-after.png' 620 360) e01010 2"
+if [ -n "$COMPOSITOR" ]; then
+    kill "$COMPOSITOR"; sleep 1.5; shot desk-shaped
+    check "desktop layer without a compositor: shaped, still under the window" bash -c \
+        "near \$(pixel '$OUT/desk-shaped.png' 620 360) e01010 2 && near \$(pixel '$OUT/desk-shaped.png' 660 360) 996633 2 && near \$(pixel '$OUT/desk-shaped.png' 460 360) $BG 2"
+    start_picom; sleep 1.5
+fi
+stop_demo
+kill "$LOGGER_C" 2>/dev/null
 
 # ------------------------------------------------ RandR monitors, Xft.dpi
 geoms() { # "WxH+X+Y" of every overlay window, sorted

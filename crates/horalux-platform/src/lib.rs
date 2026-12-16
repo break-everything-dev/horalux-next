@@ -36,5 +36,5 @@ pub use calloop;
 pub use env::{EnvironmentInfo, SessionType, detect_environment};
 pub use error::PlatformError;
 pub use event::PlatformEvent;
-pub use options::{BackendChoice, OverlayOptions, Target};
+pub use options::{BackendChoice, OverlayOptions, Stacking, Target};
 pub use overlay::Overlay;

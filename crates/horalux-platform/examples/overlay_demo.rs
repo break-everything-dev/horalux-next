@@ -14,7 +14,9 @@
 //! `set_opacity`), `--opacity O`, `--blur` (ask for blur behind the panel),
 //! `--hide-after N` (hide after N s, present again 2 s later), `--env` (print
 //! the environment and exit), `--flip-after N` (after N s, flip
-//! `over_fullscreen` and present again, like a live settings change).
+//! `over_fullscreen` and present again, like a live settings change),
+//! `--layer above|desktop` (default above), `--layer-after N` (after N s,
+//! switch to the other layer and present again).
 //!
 //! The pattern, in logical px: a 3 px opaque green (`#00c000`) border, a 40 %
 //! white translucent fill, an opaque red (`#e01010`) 60x30 block in the
@@ -23,16 +25,21 @@
 
 use std::time::{Duration, Instant};
 
-use horalux_core::config::OutputSelector;
+use horalux_core::config::{Layer, OutputSelector};
 use horalux_core::frame::{BlurRegion, Frame, Scale};
 use horalux_core::placement::Anchor;
 use horalux_platform::calloop::timer::{TimeoutAction, Timer};
 use horalux_platform::calloop::{EventLoop, LoopSignal};
-use horalux_platform::{BackendChoice, Overlay, OverlayOptions, PlatformEvent, Target, detect_environment};
+use horalux_platform::{
+    BackendChoice, Overlay, OverlayOptions, PlatformEvent, Stacking, Target, detect_environment,
+};
 
 struct Args {
     backend: BackendChoice,
     target: Target,
+    layer: Layer,
+    over_fullscreen: bool,
+    layer_after: Option<u64>,
     seconds: u64,
     size: (u32, u32),
     tick: bool,
@@ -50,6 +57,9 @@ fn parse() -> Result<Args, String> {
     let mut a = Args {
         backend: BackendChoice::Auto,
         target: Target::default(),
+        layer: Layer::Above,
+        over_fullscreen: true,
+        layer_after: None,
         seconds: 0,
         size: (240, 80),
         tick: false,
@@ -75,7 +85,15 @@ fn parse() -> Result<Args, String> {
                     (x.trim().parse().map_err(|_| "bad x")?, y.trim().parse().map_err(|_| "bad y")?);
             }
             "--output" => a.target.output = val()?.parse::<OutputSelector>().map_err(|e| e.to_string())?,
-            "--over-fullscreen" => a.target.over_fullscreen = val()?.parse().map_err(|_| "true|false")?,
+            "--over-fullscreen" => a.over_fullscreen = val()?.parse().map_err(|_| "true|false")?,
+            "--layer" => {
+                a.layer = match val()?.as_str() {
+                    "above" => Layer::Above,
+                    "desktop" => Layer::Desktop,
+                    _ => return Err("--layer above|desktop".into()),
+                }
+            }
+            "--layer-after" => a.layer_after = Some(val()?.parse().map_err(|_| "bad seconds")?),
             "--seconds" => a.seconds = val()?.parse().map_err(|_| "bad seconds")?,
             "--size" => {
                 let v = val()?;
@@ -167,6 +185,7 @@ impl Demo {
     fn present(&mut self) {
         let (size, n, blur, insets) = (self.current_size(), self.n, self.args.blur, self.args.insets);
         let Some(o) = self.overlay.as_mut() else { return };
+        self.args.target.stacking = Stacking::new(self.args.layer, self.args.over_fullscreen);
         o.present(&self.args.target, &mut |scale| {
             println!("EVENT render scale={:.3}", scale.as_f64());
             pattern(size, scale, n, blur, insets)
@@ -301,11 +320,23 @@ fn main() {
                 }
             });
     }
+    if let Some(after) = demo.args.layer_after {
+        let _ =
+            handle.insert_source(Timer::from_duration(Duration::from_secs(after)), |_, _, d: &mut Demo| {
+                d.args.layer = match d.args.layer {
+                    Layer::Above => Layer::Desktop,
+                    Layer::Desktop => Layer::Above,
+                };
+                println!("EVENT switched layer={}", d.args.layer.as_str());
+                d.present();
+                TimeoutAction::Drop
+            });
+    }
     if let Some(after) = demo.args.flip_after {
         let _ =
             handle.insert_source(Timer::from_duration(Duration::from_secs(after)), |_, _, d: &mut Demo| {
-                d.args.target.over_fullscreen = !d.args.target.over_fullscreen;
-                println!("EVENT flipped over_fullscreen={}", d.args.target.over_fullscreen);
+                d.args.over_fullscreen = !d.args.over_fullscreen;
+                println!("EVENT flipped over_fullscreen={}", d.args.over_fullscreen);
                 d.present();
                 TimeoutAction::Drop
             });

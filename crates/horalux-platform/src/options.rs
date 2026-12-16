@@ -4,7 +4,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use horalux_core::config::{OutputSelector, Position};
+use horalux_core::config::{Layer, OutputSelector, Position};
 use horalux_core::output::OutputInfo;
 use horalux_core::placement::Anchor;
 
@@ -97,9 +97,40 @@ pub struct Target {
     pub offset: (i32, i32),
     /// Which monitor(s).
     pub output: OutputSelector,
-    /// `true`: stay above full-screen windows; `false`: full-screen windows
-    /// cover the clock.
-    pub over_fullscreen: bool,
+    /// How the clock stacks with windows.
+    pub stacking: Stacking,
+}
+
+/// How the clock stacks with other windows: `position.layer` combined with
+/// `position.over_fullscreen` (which only matters above windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Stacking {
+    /// Above every window, full-screen ones included (`layer = "above"`,
+    /// `over_fullscreen = true`). Wayland: the `overlay` layer.
+    #[default]
+    AboveAll,
+    /// Above ordinary windows; a full-screen window covers it (`layer =
+    /// "above"`, `over_fullscreen = false`). Wayland: the `top` layer.
+    AboveWindows,
+    /// On the desktop: above the wallpaper and desktop icons, below every
+    /// window (`layer = "desktop"`). Wayland: the `bottom` layer.
+    Desktop,
+}
+
+impl Stacking {
+    /// From the two settings.
+    pub const fn new(layer: Layer, over_fullscreen: bool) -> Self {
+        match (layer, over_fullscreen) {
+            (Layer::Desktop, _) => Self::Desktop,
+            (Layer::Above, true) => Self::AboveAll,
+            (Layer::Above, false) => Self::AboveWindows,
+        }
+    }
+
+    /// Whether the clock is above windows (an on-screen display).
+    pub const fn is_above(self) -> bool {
+        !matches!(self, Self::Desktop)
+    }
 }
 
 impl Default for Target {
@@ -114,7 +145,7 @@ impl From<&Position> for Target {
             anchor: p.anchor,
             offset: (p.offset[0], p.offset[1]),
             output: p.output.clone(),
-            over_fullscreen: p.over_fullscreen,
+            stacking: Stacking::new(p.layer, p.over_fullscreen),
         }
     }
 }
@@ -139,6 +170,10 @@ mod tests {
         assert_eq!(t.anchor, Anchor::TopRight);
         assert_eq!(t.offset, (24, 24));
         assert_eq!(t.output, OutputSelector::Auto);
-        assert!(t.over_fullscreen);
+        assert_eq!(t.stacking, Stacking::AboveAll);
+        let mut p = Position { over_fullscreen: false, ..Position::default() };
+        assert_eq!(Target::from(&p).stacking, Stacking::AboveWindows);
+        p.layer = Layer::Desktop;
+        assert_eq!(Target::from(&p).stacking, Stacking::Desktop, "over_fullscreen is ignored on the desktop");
     }
 }

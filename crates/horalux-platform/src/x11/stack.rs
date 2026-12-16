@@ -1,6 +1,7 @@
 //! Keeping the override-redirect clock above other windows, or (with
 //! `over_fullscreen = false`) out of sight while a full-screen window covers
-//! its monitor, driven by events only.
+//! its monitor, or (desktop layer without a stacking window manager) below
+//! every window, driven by events only.
 //!
 //! Window managers stack the windows they manage; an override-redirect
 //! window is ours to stack. Each time the root's children are restacked,
@@ -51,6 +52,11 @@ pub(crate) enum StackAction {
     Hide,
     /// Map again and raise: no full-screen window covers the monitor now.
     Show,
+    /// Lower to the bottom of the stack (desktop layer without a stacking
+    /// window manager).
+    Lower,
+    /// Map and lower (a new desktop-layer window).
+    ShowLowered,
 }
 
 fn covers(r: Rect, m: Rect) -> bool {
@@ -87,6 +93,22 @@ pub(crate) fn decide(
         StackAction::Show
     } else if stack[pos + 1..].iter().any(|w| managed(&w)) {
         StackAction::Raise
+    } else {
+        StackAction::Keep
+    }
+}
+
+/// The desktop-layer rule for an override-redirect window (tiling window
+/// managers, no window manager), the mirror of [`decide`]: no visible managed
+/// window may be *below* us. Unmanaged windows (other desktop widgets) are
+/// left alone.
+pub(crate) fn decide_lowered(stack: &[TopLevel], ours: &[Window], me: Window) -> StackAction {
+    let Some(pos) = stack.iter().position(|w| w.id == me) else { return StackAction::Keep };
+    let managed = |w: &&TopLevel| w.viewable && w.managed && !w.input_only && !ours.contains(&w.id);
+    if !stack[pos].viewable {
+        StackAction::ShowLowered
+    } else if stack[..pos].iter().any(|w| managed(&w)) {
+        StackAction::Lower
     } else {
         StackAction::Keep
     }
@@ -226,11 +248,15 @@ pub(crate) fn is_fullscreen(conn: &impl Connection, atoms: &Atoms, top: Window) 
 pub(crate) fn apply(conn: &impl Connection, win: Window, action: StackAction) {
     tracing::debug!("restack {win:#x}: {action:?}");
     let raise = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+    let lower = ConfigureWindowAux::new().stack_mode(StackMode::BELOW);
     let result = match action {
         StackAction::Keep => return,
         StackAction::Raise => conn.configure_window(win, &raise),
         StackAction::Hide => conn.unmap_window(win),
         StackAction::Show => conn.map_window(win).and_then(|_| conn.configure_window(win, &raise)),
+        StackAction::Lower => conn.configure_window(win, &lower),
+        // Lowered before mapping, so it never shows above other windows.
+        StackAction::ShowLowered => conn.configure_window(win, &lower).and_then(|_| conn.map_window(win)),
     };
     if let Err(e) = result {
         tracing::debug!("restack failed: {e}");
@@ -298,6 +324,17 @@ mod tests {
         let other = Rect { x: 1920, ..MON };
         let stack = [w(ME, true, MON), w(6, false, other)];
         assert_eq!(decide(&stack, &[ME], ME, MON, false, fs), StackAction::Raise);
+    }
+
+    #[test]
+    fn desktop_override_redirect_stays_at_the_bottom() {
+        let hidden = TopLevel { viewable: false, ..w(ME, true, MON) };
+        assert_eq!(decide_lowered(&[small(1), hidden], &[ME], ME), StackAction::ShowLowered);
+        assert_eq!(decide_lowered(&[w(ME, true, MON), small(1), full(2)], &[ME], ME), StackAction::Keep);
+        assert_eq!(decide_lowered(&[small(1), w(ME, true, MON)], &[ME], ME), StackAction::Lower);
+        // Unmanaged (other widgets, menus) and our own windows below do not count.
+        let stack = [w(5, true, MON), w(101, true, MON), w(ME, true, MON), small(1)];
+        assert_eq!(decide_lowered(&stack, &[ME, 101], ME), StackAction::Keep);
     }
 
     #[test]

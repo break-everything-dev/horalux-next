@@ -4,7 +4,7 @@
 //! x11_probe root-bg 204060     # paint the root and set _XROOTPMAP_ID (compositors read it)
 //! x11_probe shape 0x400001     # print "input=N bounding=N" (rectangle counts)
 //! x11_probe stack              # root children, top first: "0x... or=yes|no viewable=yes|no NAME"
-//! x11_probe overlay            # the id of the Horalux overlay window(s)
+//! x11_probe overlay            # the id of the Horalux clock window(s), anywhere in the tree
 //! x11_probe pixmap-bytes PID   # server-side pixmap memory of the client with that pid (XRes)
 //! ```
 
@@ -68,10 +68,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Some("overlay") => {
-            for &w in &conn.query_tree(root)?.reply()?.children {
-                if name(&conn, w) == "Horalux clock" {
-                    println!("{w:#x}");
+            // Anywhere in the tree: managed (desktop-layer) windows are
+            // reparented into window-manager frames.
+            let mut level = vec![root];
+            while !level.is_empty() {
+                let mut next = Vec::new();
+                for w in level {
+                    let Ok(Ok(tree)) = conn.query_tree(w).map(|c| c.reply()) else { continue };
+                    for &c in &tree.children {
+                        if name(&conn, c) == "Horalux clock" {
+                            println!("{c:#x}");
+                        }
+                        next.push(c);
+                    }
                 }
+                level = next;
             }
         }
         Some("pixmap-bytes") => {

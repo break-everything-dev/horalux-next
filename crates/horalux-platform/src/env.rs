@@ -75,6 +75,9 @@ pub struct EnvironmentInfo {
     /// The backend `auto` uses here (`layer-shell`, `xwayland`, `x11`), or
     /// `None` when nothing works.
     pub backend: Option<&'static str>,
+    /// How `position.layer = "desktop"` is shown in this session (for
+    /// `horalux doctor`), when known.
+    pub desktop_layer: Option<&'static str>,
     /// Remarks worth showing (missing compositor, no click-through ...).
     pub notes: Vec<String>,
 }
@@ -101,6 +104,7 @@ impl fmt::Display for EnvironmentInfo {
         writeln!(f, "X11 ARGB visual:   {}", yn(self.x11_argb_visual))?;
         let scale = self.x11_scale.map_or_else(|| "-".to_string(), |s| format!("{s:.2}"));
         writeln!(f, "X11 scale:         {scale}")?;
+        writeln!(f, "desktop layer:     {}", self.desktop_layer.unwrap_or("-"))?;
         write!(f, "backend:           {}", self.backend.unwrap_or("unavailable"))?;
         for n in &self.notes {
             write!(f, "\nnote: {n}")?;
@@ -132,6 +136,11 @@ impl EnvironmentInfo {
                 "no X11 compositing manager: the clock is drawn without transparency (shaped, \
                  like classic xosd); start picom or enable compositing for smooth edges and fades"
                     .into(),
+            );
+        }
+        if self.x11_wm.as_deref().is_some_and(|w| w.to_ascii_lowercase().contains("kwin")) {
+            self.notes.push(
+                "KWin on X11: with layer = desktop, \"Show Desktop\" hides the clock like any window".into(),
             );
         }
         if self.session == Some(SessionType::Wayland) {
@@ -224,6 +233,9 @@ pub fn detect_environment() -> EnvironmentInfo {
     });
     info.xwayland |= wl && x;
     let layer = wl.then_some(info.layer_shell);
+    if wl && info.layer_shell {
+        info.desktop_layer = Some(crate::wayland::DESKTOP_LAYER);
+    }
     info.backend = match resolve(BackendChoice::Auto, layer, || x) {
         Ok(Resolved::LayerShell) => Some("layer-shell"),
         Ok(Resolved::X11) if info.xwayland => Some("xwayland"),
@@ -272,6 +284,6 @@ mod tests {
         let s = e.to_string();
         assert!(s.contains("backend:           x11"));
         assert!(s.ends_with("note: hello"));
-        assert_eq!(s.lines().count(), 18);
+        assert_eq!(s.lines().count(), 19);
     }
 }

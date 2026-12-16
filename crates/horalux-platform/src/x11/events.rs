@@ -11,6 +11,7 @@ use x11rb::protocol::xproto::AtomEnum;
 use super::outputs::{query_monitors, xft_scale};
 use super::{X11Backend, selection_owned, wm_name};
 use crate::event::PlatformEvent;
+use crate::options::Stacking;
 
 impl X11Backend {
     /// Handle everything the server sent (and everything x11rb buffered
@@ -23,6 +24,7 @@ impl X11Backend {
         // idempotent, so this settles after a round or two.
         for _ in 0..16 {
             let mut restack = false;
+            let mut reshape = Vec::new();
             let mut outputs = false;
             let mut resources = false;
             let mut compositor = false;
@@ -56,20 +58,26 @@ impl X11Backend {
                         };
                         let mons: Vec<Rect> = self.windows.iter().map(|w| w.monitor_px).collect();
                         let ours = self.windows.iter().any(|w| w.win == e.window);
-                        if !ours
-                            && !e.override_redirect
-                            && self.filter.configure(e.window, e.above_sibling, rect, &mons)
-                        {
+                        // Override-redirect frames count too (i3's frames are).
+                        if !ours && self.filter.configure(e.window, e.above_sibling, rect, &mons) {
                             restack = true;
                         } else {
                             moves += 1;
                         }
                     }
+                    // A window manager took one of our managed (desktop-layer)
+                    // windows, or mapped it again: shapes must be re-sent.
+                    Event::ReparentNotify(e) if e.event == e.window && self.is_ours(e.window) => {
+                        reshape.push(e.window);
+                    }
+                    Event::MapNotify(e) if e.event == e.window && self.is_ours(e.window) => {
+                        reshape.push(e.window)
+                    }
                     Event::MapNotify(e) if e.event == self.root => {
                         restack |= !self.windows.iter().any(|w| w.win == e.window);
                     }
                     Event::UnmapNotify(e) if e.event == self.root => {
-                        restack |= self.target.as_ref().is_some_and(|t| !t.over_fullscreen);
+                        restack |= self.target.as_ref().is_some_and(|t| t.stacking == Stacking::AboveWindows);
                     }
                     Event::CirculateNotify(e) if e.event == self.root => restack = true,
                     Event::DestroyNotify(e) if e.event == self.root => self.filter.forget(e.window),
@@ -90,6 +98,10 @@ impl X11Backend {
             if restack && !self.windows.is_empty() {
                 self.restack();
             }
+            if !reshape.is_empty() {
+                self.reshape(&reshape);
+                relevant = true;
+            }
             self.flush();
             if self.lost {
                 return;
@@ -102,6 +114,24 @@ impl X11Backend {
     /// (someone drags a window: about 60 events a second). The overlay then
     /// stops reading the connection for a moment and takes the rest in one
     /// go ([`crate::overlay`]), instead of waking up for each event.
+    fn is_ours(&self, win: x11rb::protocol::xproto::Window) -> bool {
+        self.windows.iter().any(|w| w.win == win)
+    }
+
+    /// Send the shapes of these (managed) windows again.
+    fn reshape(&mut self, wins: &[x11rb::protocol::xproto::Window]) {
+        let mode = self.mode();
+        let k = self.effective_opacity(mode);
+        let mut windows = std::mem::take(&mut self.windows);
+        for w in windows.iter_mut().filter(|w| wins.contains(&w.win)) {
+            tracing::debug!("re-applying the shapes of {:#x} (managed by the window manager)", w.win);
+            if let Err(e) = self.ctx().reshape(w, k, mode) {
+                tracing::debug!("reshape failed: {e}");
+            }
+        }
+        self.windows = windows;
+    }
+
     pub(crate) fn take_only_moves(&mut self) -> bool {
         std::mem::take(&mut self.only_moves)
     }

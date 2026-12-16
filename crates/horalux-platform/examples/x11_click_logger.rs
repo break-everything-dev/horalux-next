@@ -3,11 +3,13 @@
 //! for every button press and `MAPPED id=0x...` once mapped.
 //!
 //! ```text
-//! cargo run -p horalux-platform --example x11_click_logger -- 100 100 800 500 336699 [fullscreen] [NAME]
+//! cargo run -p horalux-platform --example x11_click_logger -- 100 100 800 500 336699 [fullscreen|desktop] [NAME]
 //! ```
 //!
 //! With `fullscreen` the window asks for `_NET_WM_STATE_FULLSCREEN` before it
-//! is mapped. `NAME` (default `click-logger`) is its title and class.
+//! is mapped; with `desktop` it is a `_NET_WM_WINDOW_TYPE_DESKTOP` window,
+//! like a file manager's desktop-icons window. `NAME` (default
+//! `click-logger`) is its title and class.
 
 use std::io::Write;
 
@@ -22,9 +24,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let num = |i: usize, d: i32| args.get(i).and_then(|v| v.parse().ok()).unwrap_or(d);
     let (x, y, w, h) = (num(0, 100), num(1, 100), num(2, 800) as u16, num(3, 500) as u16);
     let color = args.get(4).and_then(|c| u32::from_str_radix(c, 16).ok()).unwrap_or(0x33_66_99);
-    let fullscreen = args.iter().skip(5).any(|a| a == "fullscreen");
-    let name =
-        args.iter().skip(5).find(|a| *a != "fullscreen").cloned().unwrap_or_else(|| "click-logger".into());
+    let flag = |f: &str| args.iter().skip(5).any(|a| a == f);
+    let (fullscreen, desktop) = (flag("fullscreen"), flag("desktop"));
+    let name = args
+        .iter()
+        .skip(5)
+        .find(|a| *a != "fullscreen" && *a != "desktop")
+        .cloned()
+        .unwrap_or_else(|| "click-logger".into());
 
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
@@ -36,8 +43,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, name.as_bytes())?;
     let class = format!("{name}\0{name}\0");
     conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, class.as_bytes())?;
+    let atom = |n: &[u8]| conn.intern_atom(false, n).map(|c| c.reply().map(|r| r.atom));
+    if desktop {
+        let wtype = atom(b"_NET_WM_WINDOW_TYPE")??;
+        let desk = atom(b"_NET_WM_WINDOW_TYPE_DESKTOP")??;
+        conn.change_property32(PropMode::REPLACE, win, wtype, AtomEnum::ATOM, &[desk])?;
+    }
     if fullscreen {
-        let atom = |n: &[u8]| conn.intern_atom(false, n).map(|c| c.reply().map(|r| r.atom));
         let state = atom(b"_NET_WM_STATE")??;
         let fs = atom(b"_NET_WM_STATE_FULLSCREEN")??;
         conn.change_property32(PropMode::REPLACE, win, state, AtomEnum::ATOM, &[fs])?;

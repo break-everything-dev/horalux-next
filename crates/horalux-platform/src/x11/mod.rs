@@ -16,6 +16,7 @@
 
 mod events;
 mod outputs;
+mod policy;
 mod stack;
 mod window;
 
@@ -38,13 +39,14 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 
 use self::outputs::{X11Monitor, query_monitors, xft_scale};
-use self::stack::{StackAction, StackFilter, decide, read_stack};
+use self::policy::WinKind;
+use self::stack::{StackAction, StackFilter, decide, decide_lowered, read_stack};
 use self::window::{Ctx, Mode, OsdWindow};
 use crate::env::{EnvironmentInfo, SessionType};
 use crate::error::PlatformError;
 use crate::event::PlatformEvent;
 use crate::geometry::{PxRect, crop, opacity_factor};
-use crate::options::Target;
+use crate::options::{Stacking, Target};
 use crate::select::{Selection, select};
 
 x11rb::atom_manager! {
@@ -58,6 +60,8 @@ x11rb::atom_manager! {
         _NET_CLIENT_LIST,
         _NET_WM_STATE,
         _NET_WM_STATE_ABOVE,
+        _NET_WM_STATE_BELOW,
+        _NET_WM_STATE_DEMANDS_ATTENTION,
         _NET_WM_STATE_STICKY,
         _NET_WM_STATE_SKIP_TASKBAR,
         _NET_WM_STATE_SKIP_PAGER,
@@ -66,6 +70,10 @@ x11rb::atom_manager! {
         _NET_WM_DESKTOP,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_NOTIFICATION,
+        _NET_WM_WINDOW_TYPE_NORMAL,
+        _NET_WM_WINDOW_TYPE_DESKTOP,
+        _NET_WM_USER_TIME,
+        _MOTIF_WM_HINTS,
         _KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY,
         _NET_WM_BYPASS_COMPOSITOR,
         _COMPTON_SHADOW,
@@ -225,6 +233,8 @@ impl X11Backend {
         env.x11_argb_visual = visual.argb;
         env.x11_scale = Some(scale);
         env.backend = Some(if xwayland { "xwayland" } else { "x11" });
+        env.desktop_layer =
+            Some(policy::describe(policy::kind_for(Stacking::Desktop, env.x11_wm.as_deref())));
         env.add_x11_notes();
         conn.flush().map_err(PlatformError::x11)?;
         Ok(Self {
@@ -279,7 +289,7 @@ impl X11Backend {
         std::mem::take(&mut self.events)
     }
 
-    fn mode(&self) -> Mode {
+    pub(super) fn mode(&self) -> Mode {
         if self.compositing && self.visual.argb { Mode::Alpha } else { Mode::Shaped }
     }
 
@@ -316,7 +326,7 @@ impl X11Backend {
     }
 
     /// The opacity in shaped mode: all or nothing.
-    fn effective_opacity(&self, mode: Mode) -> u32 {
+    pub(super) fn effective_opacity(&self, mode: Mode) -> u32 {
         match mode {
             Mode::Alpha => opacity_factor(self.opacity),
             Mode::Shaped if self.opacity >= 0.5 => 256,
@@ -359,10 +369,20 @@ impl X11Backend {
         let size = (frame.width(), frame.height());
         // Stacking only needs a look when a window appears or the rule changes;
         // afterwards events keep it right (no round trips per tick).
-        let mut restack = self.target.as_ref().is_none_or(|t| t.over_fullscreen != target.over_fullscreen);
+        let mut restack = self.target.as_ref().is_none_or(|t| t.stacking != target.stacking);
+        let kind = policy::kind_for(target.stacking, self.env.x11_wm.as_deref());
+        // Windows of another kind (the layer changed): replaced by new ones,
+        // destroyed only once those are up, so the clock never disappears.
+        let mut retired = Vec::new();
         for i in wanted {
             let Some(m) = self.monitors.get(i).cloned() else { continue };
-            let existing = self.windows.iter().position(|w| w.monitor == m.info.name);
+            let existing = match self.windows.iter().position(|w| w.monitor == m.info.name) {
+                Some(j) if self.windows[j].kind != kind => {
+                    retired.push(self.windows.remove(j));
+                    None
+                }
+                other => other,
+            };
             // The visible clock `offset` from the edges; the frame cropped to
             // the monitor. Physical px: the logical offset is scaled first.
             let scaled = |v: i32| (f64::from(v) * self.scale).round() as i32; // |offset| is config-bounded
@@ -389,12 +409,16 @@ impl X11Backend {
                     self.windows.insert(j, w);
                     r
                 }
-                None => match self.ctx().create((&m.info.name, m.px), shown, pos, k, mode) {
+                None => match self.ctx().create(kind, (&m.info.name, m.px), shown, pos, k, mode) {
                     Ok(w) => {
-                        tracing::debug!("overlay window {:#x} on {}", w.win, m.info.name);
+                        tracing::debug!("{kind:?} window {:#x} on {}", w.win, m.info.name);
+                        // The window manager stacks managed windows; ours are
+                        // mapped by the stacking rule.
+                        let mapped =
+                            if kind.managed() { self.conn.map_window(w.win).map(drop) } else { Ok(()) };
                         self.windows.push(w);
                         restack = true;
-                        Ok(())
+                        mapped.map_err(Into::into)
                     }
                     Err(e) => Err(e),
                 },
@@ -410,6 +434,9 @@ impl X11Backend {
         self.watch(true);
         if restack {
             self.restack();
+        }
+        for w in retired {
+            self.ctx().destroy(w);
         }
         self.flush();
         self.dispatch();
@@ -472,28 +499,36 @@ impl X11Backend {
     /// Put every window where the stacking rule wants it.
     pub(super) fn restack(&mut self) {
         let Some(target) = &self.target else { return };
-        if self.windows.is_empty() {
+        // Managed (desktop-layer) windows are stacked by the window manager.
+        if self.windows.iter().all(|w| w.kind.managed()) {
             return;
         }
-        let over = target.over_fullscreen;
-        let Some(stack) = read_stack(&self.conn, self.root, &self.atoms, !over) else {
+        let over = target.stacking == Stacking::AboveAll;
+        let with_geometry = target.stacking == Stacking::AboveWindows;
+        let Some(stack) = read_stack(&self.conn, self.root, &self.atoms, with_geometry) else {
             // Cannot read the stack: at least make sure the clock is shown.
-            for w in &self.windows {
-                stack::apply(&self.conn, w.win, StackAction::Show);
+            for w in self.windows.iter().filter(|w| !w.kind.managed()) {
+                let show =
+                    if w.kind == WinKind::Lowered { StackAction::ShowLowered } else { StackAction::Show };
+                stack::apply(&self.conn, w.win, show);
             }
             return;
         };
         let ours: Vec<Window> = self.windows.iter().map(|w| w.win).collect();
         let mut cache: Vec<(Window, bool)> = Vec::new();
         for w in &self.windows {
-            let action = decide(&stack, &ours, w.win, w.monitor_px, over, |top| {
-                if let Some(&(_, fs)) = cache.iter().find(|(t, _)| *t == top) {
-                    return fs;
-                }
-                let fs = stack::is_fullscreen(&self.conn, &self.atoms, top);
-                cache.push((top, fs));
-                fs
-            });
+            let action = match w.kind {
+                WinKind::Overlay => decide(&stack, &ours, w.win, w.monitor_px, over, |top| {
+                    if let Some(&(_, fs)) = cache.iter().find(|(t, _)| *t == top) {
+                        return fs;
+                    }
+                    let fs = stack::is_fullscreen(&self.conn, &self.atoms, top);
+                    cache.push((top, fs));
+                    fs
+                }),
+                WinKind::Lowered => decide_lowered(&stack, &ours, w.win),
+                WinKind::Below | WinKind::DesktopType => StackAction::Keep,
+            };
             if action != StackAction::Keep {
                 stack::apply(&self.conn, w.win, action);
             }
@@ -537,6 +572,7 @@ pub(crate) fn probe(info: &mut EnvironmentInfo) -> bool {
     info.x11_input_shape = e.x11_input_shape;
     info.x11_argb_visual = e.x11_argb_visual;
     info.x11_scale = e.x11_scale;
+    info.desktop_layer = e.desktop_layer;
     true
 }
 
