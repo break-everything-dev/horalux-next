@@ -283,8 +283,14 @@ fn a_deleted_runtime_directory_is_made_again() {
     // The new lock is held: a second daemon still gives way.
     let out = env.output(&["daemon"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains(&format!("already running (pid {pid})")));
-    // Only the socket this time.
-    std::fs::remove_file(env.socket()).unwrap();
+    // Only the socket this time. Just after re-creating its directory the
+    // daemon may still be re-binding the socket under load, so it can be
+    // briefly missing; that is the same recovery this test waits for.
+    match std::fs::remove_file(env.socket()) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("cannot remove the socket: {e}"),
+    }
     env.wait_until("the socket is back again", || env.client().is_some());
     assert!(env.run(&["stop"]).contains(&format!("pid {pid}")));
 }
