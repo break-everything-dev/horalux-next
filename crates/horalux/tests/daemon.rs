@@ -197,10 +197,16 @@ fn a_stale_socket_is_replaced() {
     std::fs::set_permissions(env.runtime_dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
     drop(std::os::unix::net::UnixListener::bind(env.socket()).unwrap());
     assert!(env.client().is_none(), "nobody behind the stale socket");
+    // A directory others can read is refused, not quietly changed (it may
+    // be one the user named, such as their home).
+    let out = env.output(&["daemon", "--backend", "none"]);
+    assert_eq!(out.status.code(), Some(78));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("chmod 700"), "{out:?}");
+    let mode = std::fs::metadata(env.runtime_dir()).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o755, "left alone");
+    std::fs::set_permissions(env.runtime_dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
     env.spawn_daemon(&[]);
     assert!(env.status().visible);
-    let mode = std::fs::metadata(env.runtime_dir()).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o700, "a too-open runtime dir of ours is tightened");
 }
 
 #[test]
@@ -259,4 +265,39 @@ fn a_saved_change_discards_a_transient_preview() {
     c.request(Request::SetConfig { config: Box::new(preview), transient: true }).unwrap();
     env.run(&["reload"]);
     assert_eq!(env.run(&["get", "appearance.style"]).trim(), "nixie");
+}
+
+#[test]
+fn a_deleted_runtime_directory_is_made_again() {
+    let mut env = Env::new("rtgone");
+    let pid = env.spawn_daemon(&[]);
+    std::fs::remove_dir_all(env.runtime_dir()).unwrap();
+    env.wait_until("the socket is back", || env.client().is_some());
+    assert_eq!(env.status().pid, pid, "the same daemon, reachable again");
+    // The new lock is held: a second daemon still gives way.
+    let out = env.output(&["daemon"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&format!("already running (pid {pid})")));
+    // Only the socket this time.
+    std::fs::remove_file(env.socket()).unwrap();
+    env.wait_until("the socket is back again", || env.client().is_some());
+    assert!(env.run(&["stop"]).contains(&format!("pid {pid}")));
+}
+
+#[test]
+fn changes_that_cannot_be_saved_are_reported() {
+    let mut env = Env::new("unsavable");
+    // The config directory cannot be made (a file is in the way): this
+    // fails for root too, unlike a read-only directory.
+    std::fs::write(env.dir.join("config"), "").unwrap();
+    env.spawn_daemon(&[]);
+    let err = env.fail(&["set", "clock.seconds", "true"]);
+    assert!(err.contains("cannot be saved"), "{err}");
+    // It is on screen anyway, and status says it is not saved.
+    let status = env.status();
+    assert!(status.warnings.iter().any(|w| w.starts_with("cannot save")), "{:?}", status.warnings);
+    assert!(env.run(&["get", "clock.seconds"]).contains("true"));
+    let err = env.fail(&["stop"]);
+    assert!(err.contains("could not be saved"), "{err}");
+    assert_eq!(err.matches("Not a directory").count(), 1, "said once: {err}");
+    assert!(env.client().is_none(), "stopped anyway");
 }

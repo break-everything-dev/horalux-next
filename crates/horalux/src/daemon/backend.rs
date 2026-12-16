@@ -7,14 +7,15 @@
 use horalux_core::config::{Config, Position};
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
-use horalux_core::style::StyleRegistry;
+use horalux_core::style::Style;
 use jiff::Timestamp;
 
 /// Renders the clock.
 pub trait Painter {
-    /// Rebuild for a new configuration (styles may have changed too);
-    /// returns warnings for the user (unknown style, missing font ...).
-    fn configure(&mut self, config: &Config, styles: &StyleRegistry) -> Vec<String>;
+    /// Rebuild for a new configuration and its already resolved `style`
+    /// (accent and overrides applied: no I/O happens here); returns
+    /// warnings for the user (an invalid pattern ...).
+    fn configure(&mut self, config: &Config, style: Style) -> Vec<String>;
 
     /// The picture at `now`, at `scale`.
     fn render(&mut self, now: Timestamp, scale: Scale) -> Frame;
@@ -154,7 +155,7 @@ pub struct BoxPainter {
 
 #[cfg(test)]
 impl Painter for BoxPainter {
-    fn configure(&mut self, config: &Config, _styles: &StyleRegistry) -> Vec<String> {
+    fn configure(&mut self, config: &Config, _style: Style) -> Vec<String> {
         let pattern = horalux_core::format::pattern_for(&config.clock);
         self.formatter = Some(horalux_core::format::Formatter::new(&pattern, &config.clock));
         Vec::new()
@@ -185,7 +186,7 @@ mod tests {
     #[test]
     fn stand_ins_behave() {
         let mut p = BoxPainter::default();
-        p.configure(&Config::default(), &StyleRegistry::default());
+        p.configure(&Config::default(), Style::default());
         let mut d = std::rc::Rc::new(std::cell::RefCell::new(NullDisplay::default()));
         let now = Timestamp::now();
         d.present(&Position::default(), &mut |s| p.render(now, s));

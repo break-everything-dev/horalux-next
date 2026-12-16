@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::io::{BufReader, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
@@ -24,6 +25,15 @@ use horalux_core::ipc::{
 
 /// Most bytes queued for one slow client before it is dropped.
 pub const MAX_QUEUED: usize = 4 << 20;
+/// Most clients at once (the CLI and the GUI need a handful; each costs
+/// three descriptors and up to 5 MiB of buffers).
+pub const MAX_CLIENTS: usize = 32;
+/// When full, a client that is not subscribed and has said nothing for this
+/// long makes room for a new one.
+const IDLE_EVICT: Duration = Duration::from_secs(10);
+/// After `EMFILE`/`ENFILE`, stop accepting for this long instead of waking
+/// up again at once (the listener stays readable).
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
 /// Identifies a connected client.
 pub type ClientId = u64;
@@ -43,6 +53,7 @@ struct Client {
     token: Option<RegistrationToken>,
     writable_interest: bool,
     subscribed: bool,
+    last_active: Instant,
 }
 
 /// Every connected client, plus the loop handle to register them.
@@ -50,6 +61,11 @@ pub struct Server<D: 'static> {
     handle: LoopHandle<'static, D>,
     clients: BTreeMap<ClientId, Client>,
     next_id: ClientId,
+    listener: Option<RegistrationToken>,
+    /// Accepting is paused after running out of descriptors.
+    paused: bool,
+    /// The "too many clients" warning was logged (once per episode).
+    warned_full: bool,
 }
 
 impl<D> std::fmt::Debug for Server<D> {
@@ -61,14 +77,86 @@ impl<D> std::fmt::Debug for Server<D> {
 impl<D: IpcHost> Server<D> {
     /// Start serving `listener` (already bound and non-blocking).
     pub fn listen(handle: &LoopHandle<'static, D>, listener: UnixListener) -> anyhow::Result<Self> {
+        let mut server = Self {
+            handle: handle.clone(),
+            clients: BTreeMap::new(),
+            next_id: 1,
+            listener: None,
+            paused: false,
+            warned_full: false,
+        };
+        server.replace_listener(listener)?;
+        Ok(server)
+    }
+
+    /// Serve `listener` from now on instead of the current one (the socket
+    /// was deleted and bound again). Connected clients stay.
+    pub fn replace_listener(&mut self, listener: UnixListener) -> anyhow::Result<()> {
+        if let Some(old) = self.listener.take() {
+            self.handle.remove(old);
+        }
         let source = Generic::new(listener, Interest::READ, Mode::Level);
-        handle
+        let token = self
+            .handle
             .insert_source(source, |_, listener, data: &mut D| {
                 accept_all(listener, data);
                 Ok(PostAction::Continue)
             })
             .map_err(|e| anyhow::anyhow!("cannot register the IPC socket: {}", e.error))?;
-        Ok(Self { handle: handle.clone(), clients: BTreeMap::new(), next_id: 1 })
+        self.listener = Some(token);
+        self.paused = false;
+        Ok(())
+    }
+
+    /// Out of descriptors: stop accepting for [`ACCEPT_PAUSE`]. The
+    /// listener is level-triggered, so without this the loop would spin.
+    fn pause_accepting(&mut self, error: &std::io::Error) {
+        let Some(token) = self.listener else { return };
+        if self.paused {
+            return;
+        }
+        tracing::warn!("cannot accept IPC connections ({error}); pausing for {} s", ACCEPT_PAUSE.as_secs());
+        self.paused = true;
+        if self.handle.disable(&token).is_err() {
+            return;
+        }
+        let timer = calloop::timer::Timer::from_duration(ACCEPT_PAUSE);
+        let resumed = self.handle.insert_source(timer, |_, (), data: &mut D| {
+            let server = data.server();
+            server.paused = false;
+            if let Some(t) = server.listener {
+                let _ = server.handle.enable(&t);
+            }
+            calloop::timer::TimeoutAction::Drop
+        });
+        if resumed.is_err() {
+            // Without a timer, accept again at once rather than never.
+            self.paused = false;
+            let _ = self.handle.enable(&token);
+        }
+    }
+
+    /// Room for one more client? Makes room by closing the longest-idle
+    /// client that is not subscribed, if one has been idle long enough.
+    fn make_room(&mut self) -> bool {
+        if self.clients.len() < MAX_CLIENTS {
+            self.warned_full = false;
+            return true;
+        }
+        let idle = self
+            .clients
+            .iter()
+            .filter(|(_, c)| !c.subscribed && c.out.is_empty() && c.last_active.elapsed() >= IDLE_EVICT)
+            .min_by_key(|(_, c)| c.last_active)
+            .map(|(id, _)| *id);
+        match idle {
+            Some(id) => {
+                tracing::debug!("closing idle IPC client {id} to make room");
+                self.close(id);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Number of connected clients.
@@ -220,6 +308,23 @@ impl<D: IpcHost> Server<D> {
     }
 
     fn add(&mut self, stream: UnixStream) {
+        if !self.make_room() {
+            if !self.warned_full {
+                tracing::warn!("{MAX_CLIENTS} IPC clients are connected; refusing more");
+                self.warned_full = true;
+            }
+            // Say why before hanging up (best effort; never blocks).
+            let refusal = Response::Error {
+                kind: ErrorKind::Internal,
+                message: format!("the Horalux daemon already serves {MAX_CLIENTS} clients; try again later"),
+            };
+            if let (Ok(()), Ok(line)) =
+                (stream.set_nonblocking(true), encode_line(&ServerMessage::response(0, refusal)))
+            {
+                let _ = (&stream).write(&line);
+            }
+            return;
+        }
         match peer_uid(&stream) {
             Ok(uid) if is_trusted_uid(uid) => {}
             Ok(uid) => {
@@ -247,6 +352,7 @@ impl<D: IpcHost> Server<D> {
             token: None,
             writable_interest: false,
             subscribed: false,
+            last_active: Instant::now(),
         };
         self.clients.insert(id, client);
         self.register(id, false);
@@ -260,8 +366,9 @@ fn accept_all<D: IpcHost>(listener: &UnixListener, data: &mut D) {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => {
-                // EMFILE and friends: try again on the next wake-up.
-                tracing::warn!("cannot accept an IPC connection: {e}");
+                // EMFILE, ENFILE, ENOBUFS ...: the connection stays queued and
+                // the listener readable; pause instead of spinning.
+                data.server().pause_accepting(&e);
                 return;
             }
         }
@@ -296,7 +403,10 @@ fn decode(line: &[u8]) -> (u64, Result<Request, Response>) {
 fn read_requests<D: IpcHost>(data: &mut D, id: ClientId) {
     loop {
         let line = match data.server().clients.get_mut(&id) {
-            Some(c) => c.reader.read_line(),
+            Some(c) => {
+                c.last_active = Instant::now();
+                c.reader.read_line()
+            }
             None => return,
         };
         match line {
@@ -325,8 +435,6 @@ fn read_requests<D: IpcHost>(data: &mut D, id: ClientId) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use horalux_core::ipc::transport::Client as IpcClient;
 
     use super::*;
@@ -406,6 +514,43 @@ mod tests {
             event_loop.dispatch(Some(Duration::from_millis(10)), &mut host).unwrap();
         }
         assert_eq!(host.server().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extra_clients_are_refused_politely() {
+        let dir = std::env::temp_dir().join(format!("horalux-daemon-ipc-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut event_loop: calloop::EventLoop<'static, Host> = calloop::EventLoop::try_new().unwrap();
+        let server = Server::listen(&event_loop.handle(), listener).unwrap();
+        let mut host = Host { server: Some(server), seen: vec![] };
+        let mut held = Vec::new();
+        for _ in 0..MAX_CLIENTS {
+            held.push(UnixStream::connect(&path).unwrap());
+            event_loop.dispatch(Some(Duration::from_millis(5)), &mut host).unwrap();
+        }
+        for _ in 0..5 {
+            event_loop.dispatch(Some(Duration::from_millis(10)), &mut host).unwrap();
+        }
+        assert_eq!(host.server().len(), MAX_CLIENTS);
+        // One more: told why, then closed; the others are unaffected.
+        let extra = UnixStream::connect(&path).unwrap();
+        for _ in 0..5 {
+            event_loop.dispatch(Some(Duration::from_millis(10)), &mut host).unwrap();
+        }
+        assert_eq!(host.server().len(), MAX_CLIENTS);
+        extra.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut r = LineReader::new(BufReader::new(extra));
+        let m: ServerMessage = r.read_message().unwrap().unwrap();
+        assert!(
+            matches!(m.response, Some(Response::Error { ref message, .. }) if message.contains("32 clients")),
+            "{m:?}"
+        );
+        assert!(r.read_message::<ServerMessage>().unwrap().is_none(), "then closed");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

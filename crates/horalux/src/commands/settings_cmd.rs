@@ -162,7 +162,7 @@ pub fn get(out: &Out, key: Option<&str>) -> Result<i32> {
             if out.json {
                 out.print_json(&value)?;
             } else {
-                println!("{}", settings::display_value(&value));
+                crate::output::outln!("{}", settings::display_value(&value));
             }
         }
         None if out.json => out.print_json(&config)?,
@@ -170,7 +170,7 @@ pub fn get(out: &Out, key: Option<&str>) -> Result<i32> {
             let all = settings::all_values(&config);
             let width = all.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
             for (k, v) in all {
-                println!("{k:width$}  {v}");
+                crate::output::outln!("{k:width$}  {v}");
             }
         }
     }
@@ -225,8 +225,8 @@ pub fn style(out: &Out, action: StyleAction) -> Result<i32> {
                 horalux_core::style::StyleSource::Builtin => "built in".to_owned(),
                 horalux_core::style::StyleSource::User(p) => pretty_path(p),
             };
-            println!("# Style {:?} ({source})", entry.info.id);
-            print!("{}", toml::to_string_pretty(&entry.table)?);
+            crate::output::outln!("# Style {:?} ({source})", entry.info.id);
+            crate::output::out!("{}", toml::to_string_pretty(&entry.table)?);
             Ok(0)
         }
     }
@@ -245,7 +245,7 @@ pub fn font(out: &Out, action: FontAction) -> Result<i32> {
                 return out.print_json(&families).map(|()| 0);
             }
             for f in &families {
-                println!("{f}");
+                crate::output::outln!("{f}");
             }
             if families.is_empty() {
                 out.note("No matching fonts.");

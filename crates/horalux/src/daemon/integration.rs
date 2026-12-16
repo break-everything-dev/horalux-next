@@ -6,7 +6,7 @@ use calloop::LoopHandle;
 use horalux_core::config::{Config, Position};
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
-use horalux_core::style::StyleRegistry;
+use horalux_core::style::{Style, StyleRegistry};
 use horalux_platform::{BackendChoice, EnvironmentInfo, Overlay, OverlayOptions, PlatformEvent, Target};
 use horalux_render::{Renderer, Scene};
 use jiff::Timestamp;
@@ -22,8 +22,8 @@ pub struct RenderPainter {
 }
 
 impl Painter for RenderPainter {
-    fn configure(&mut self, config: &Config, styles: &StyleRegistry) -> Vec<String> {
-        let (scene, warnings) = Scene::new(config, styles);
+    fn configure(&mut self, config: &Config, style: Style) -> Vec<String> {
+        let (scene, warnings) = Scene::with_style(config, style);
         self.scene = Some(scene);
         warnings
     }
@@ -180,10 +180,6 @@ pub enum FontCheck {
     Missing(String),
 }
 
-/// Generic names fontconfig always resolves to some installed font.
-const GENERIC_FAMILIES: [&str; 7] =
-    ["sans-serif", "sans", "serif", "monospace", "mono", "system-ui", "ui-sans-serif"];
-
 /// Resolve a family list such as `"Inter, Noto Sans, sans-serif"` against
 /// the `installed` family names.
 pub fn check_family(list: &str, installed: &[String]) -> FontCheck {
@@ -200,12 +196,14 @@ pub fn check_family(list: &str, installed: &[String]) -> FontCheck {
     let owned: Vec<String> = list.split(',').map(family).filter(|f| !f.is_empty()).collect();
     let names: Vec<&str> = owned.iter().map(String::as_str).collect();
     let Some(first) = names.first().copied() else { return FontCheck::Builtin("the bundled Inter".into()) };
-    if first.starts_with("builtin:") {
+    let builtin =
+        |f: &str| horalux_render::BUILTIN_FAMILIES.iter().any(|(name, _)| name.eq_ignore_ascii_case(f));
+    if builtin(first) {
         return FontCheck::Builtin(first.into());
     }
     let available = |f: &str| {
-        f.starts_with("builtin:")
-            || GENERIC_FAMILIES.contains(&f.to_lowercase().as_str())
+        builtin(f)
+            || horalux_render::is_generic_family(f)
             || installed.iter().any(|i| i.eq_ignore_ascii_case(f))
     };
     if available(first) {
@@ -233,10 +231,36 @@ pub fn font_warning_for(family: &str, overridden: bool, installed: &[String]) ->
     Some(format!("font {wanted:?} is not installed{hint}; {used} (see `horalux font list`)"))
 }
 
+/// Installed font family names (fontconfig).
+fn installed_families() -> Vec<String> {
+    horalux_render::list_font_families().into_iter().map(|f| f.name).collect()
+}
+
+/// [`font_warning_for`] with the installed fonts looked up now.
+pub fn font_warning_for_family(family: &str, overridden: bool) -> Option<String> {
+    font_warning_for(family, overridden, &installed_families())
+}
+
 /// [`font_warning_for`] the configuration's font.
 pub fn font_warning(config: &Config, styles: &StyleRegistry) -> Option<String> {
-    let installed: Vec<String> = horalux_render::list_font_families().into_iter().map(|f| f.name).collect();
-    font_warning_for(&font_family(config, styles), !config.appearance.font.trim().is_empty(), &installed)
+    font_warning_for_family(&font_family(config, styles), !config.appearance.font.trim().is_empty())
+}
+
+/// User styles whose font is not installed (`config check`): the style
+/// would be drawn with another font than its author meant.
+pub fn user_style_font_warnings(styles: &StyleRegistry) -> Vec<String> {
+    let mut installed = None;
+    let mut out = Vec::new();
+    for info in styles.list().into_iter().filter(|s| !s.builtin) {
+        let Some(entry) = styles.get(&info.id) else { continue };
+        let Ok(style) = Style::from_table(entry.table.clone()) else { continue };
+        let installed = installed.get_or_insert_with(installed_families);
+        if let FontCheck::Missing(f) = check_family(&style.font.family, installed) {
+            let hint = crate::settings::suggestion(&f, installed.iter().map(String::as_str));
+            out.push(format!("style {:?}: font {f:?} is not installed{hint}; another font is used", info.id));
+        }
+    }
+    out
 }
 
 /// The font family (list) the configuration resolves to.

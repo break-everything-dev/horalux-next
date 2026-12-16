@@ -38,6 +38,25 @@ impl Daemon {
         Response::Config { config: Box::new(self.config().clone()), warnings }
     }
 
+    /// After a change to be saved: when the file cannot be written, say so
+    /// now rather than lose the change quietly later. The change stays on
+    /// screen and stays pending (`status` warns, `save` and `stop` retry).
+    fn unless_unsavable(&mut self, ok: Response) -> Response {
+        match self.check_writable() {
+            Ok(()) => ok,
+            Err(e) => {
+                self.note_save_problem(&e);
+                error(
+                    ErrorKind::Internal,
+                    format!(
+                        "the change is shown, but it cannot be saved: {}",
+                        crate::output::error_chain(&e)
+                    ),
+                )
+            }
+        }
+    }
+
     /// `set` from any client is a saved change: it applies on top of the
     /// **saved** configuration, and the live one becomes exactly that (a
     /// transient preview shown at the time is discarded; subscribers get
@@ -51,7 +70,8 @@ impl Daemon {
         let shown = next.get_key(key).map(|v| settings::display_value(&v)).unwrap_or_default();
         let before = self.warnings.clone();
         self.apply(next.clone(), Some(next), &format!("{key} = {shown}"));
-        self.edit_response(warnings, &before)
+        let ok = self.edit_response(warnings, &before);
+        self.unless_unsavable(ok)
     }
 
     /// `reset`: like [`Daemon::handle_set`], on top of the saved configuration.
@@ -62,7 +82,8 @@ impl Daemon {
         }
         let before = self.warnings.clone();
         self.apply(next.clone(), Some(next), &format!("reset {}", key.unwrap_or("everything")));
-        self.edit_response(Vec::new(), &before)
+        let ok = self.edit_response(Vec::new(), &before);
+        self.unless_unsavable(ok)
     }
 
     fn handle_set_config(&mut self, mut config: Config, transient: bool) -> Response {
@@ -70,7 +91,8 @@ impl Daemon {
         let persistent = (!transient).then(|| config.clone());
         let before = self.warnings.clone();
         self.apply(config, persistent, "whole configuration");
-        self.edit_response(warnings, &before)
+        let ok = self.edit_response(warnings, &before);
+        if transient { ok } else { self.unless_unsavable(ok) }
     }
 }
 
@@ -93,12 +115,12 @@ impl IpcHost for Daemon {
                 self.configs.persistent = self.config().clone();
                 match self.save_now() {
                     Ok(()) => Response::Ok,
-                    Err(e) => error(ErrorKind::Internal, e),
+                    Err(e) => error(ErrorKind::Internal, crate::output::error_chain(&e)),
                 }
             }
             Request::Reload => match self.reload() {
                 Ok(_) => self.config_response(),
-                Err(e) => error(ErrorKind::InvalidValue, e),
+                Err(e) => error(ErrorKind::InvalidValue, crate::output::error_chain(&e)),
             },
             Request::Show => {
                 if self.vis.show() {
@@ -134,7 +156,17 @@ impl IpcHost for Daemon {
             Request::Quit => {
                 tracing::info!("quit requested");
                 self.exit = Some(0);
-                Response::Ok
+                // Save now, so the client hears if the last changes are lost.
+                match self.save_now() {
+                    Ok(()) => Response::Ok,
+                    Err(e) => error(
+                        ErrorKind::Internal,
+                        format!(
+                            "the clock stopped, but the last changes could not be saved: {}",
+                            crate::output::error_chain(&e)
+                        ),
+                    ),
+                }
             }
         };
         self.reconcile();

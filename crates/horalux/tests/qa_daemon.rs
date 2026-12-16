@@ -89,7 +89,6 @@ fn an_idle_daemon_sleeps_between_ticks() {
 }
 
 #[test]
-#[ignore = "BUG-8: `horalux status` says \"hidden\" while a flash shows the clock"]
 fn status_text_says_visible_during_a_flash_while_paused() {
     let mut env = Env::new("qa-flashtext");
     env.spawn_daemon(&[]);
@@ -118,7 +117,6 @@ fn configuration_warnings_are_single_readable_lines() {
 }
 
 #[test]
-#[ignore = "BUG-7: an unknown --backend exits 75, which makes systemd retry a typo"]
 fn an_unknown_backend_is_a_configuration_error() {
     let env = Env::new("qa-backend");
     let out = env.output(&["daemon", "--backend", "bogus"]);
@@ -127,7 +125,6 @@ fn an_unknown_backend_is_a_configuration_error() {
 }
 
 #[test]
-#[ignore = "BUG-10: `set` accepts NaN silently and wrongly typed style overrides"]
 fn set_refuses_what_cannot_be_used() {
     let env = Env::new("qa-setmsg");
     // Messages name the problem, not "invalid type: string" (fixed in 4087f57).

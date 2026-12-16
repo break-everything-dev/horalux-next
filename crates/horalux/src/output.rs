@@ -1,12 +1,62 @@
 //! Terminal output: colours (honouring `NO_COLOR` and `--color`), quiet
 //! mode, JSON, and friendly paths.
 
-use std::io::IsTerminal as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::Path;
 
 use serde::Serialize;
 
 use crate::cli::{ColorChoice, GlobalArgs};
+
+/// Write to stdout. A closed pipe (`horalux font list | head`) ends the
+/// program quietly with status 0, like other Unix tools; `println!` would
+/// panic instead.
+pub fn write_stdout(args: std::fmt::Arguments<'_>) {
+    let mut stdout = std::io::stdout().lock();
+    if let Err(e) = stdout.write_fmt(args).and_then(|()| stdout.flush())
+        && e.kind() == std::io::ErrorKind::BrokenPipe
+    {
+        std::process::exit(0);
+    }
+}
+
+/// Write to stderr, ignoring failures (there is nowhere left to report them).
+pub fn write_stderr(args: std::fmt::Arguments<'_>) {
+    let _ = std::io::stderr().lock().write_fmt(args);
+}
+
+/// `println!` that stops quietly on a closed pipe ([`write_stdout`]).
+macro_rules! outln {
+    () => { $crate::output::write_stdout(format_args!("\n")) };
+    ($($arg:tt)*) => { $crate::output::write_stdout(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+/// `print!` that stops quietly on a closed pipe ([`write_stdout`]).
+macro_rules! out {
+    ($($arg:tt)*) => { $crate::output::write_stdout(format_args!($($arg)*)) };
+}
+
+/// `eprintln!` that never panics.
+macro_rules! errln {
+    ($($arg:tt)*) => { $crate::output::write_stderr(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+pub(crate) use {errln, out, outln};
+
+/// An error and its causes on one line, "a: b: c", without repeating a
+/// cause the message before it already ends with (many I/O errors put
+/// their source in their own text too).
+pub fn error_chain(e: &anyhow::Error) -> String {
+    let mut text = e.to_string();
+    for cause in e.chain().skip(1) {
+        let cause = cause.to_string();
+        if !text.ends_with(&cause) {
+            text.push_str(": ");
+            text.push_str(&cause);
+        }
+    }
+    text
+}
 
 /// How to print.
 #[derive(Debug, Clone, Copy)]
@@ -73,27 +123,27 @@ impl Out {
     /// Print a line on stdout unless quiet.
     pub fn say(&self, line: impl AsRef<str>) {
         if !self.quiet {
-            println!("{}", line.as_ref());
+            outln!("{}", line.as_ref());
         }
     }
 
     /// Print a hint or note on stderr unless quiet.
     pub fn note(&self, line: impl AsRef<str>) {
         if !self.quiet {
-            eprintln!("{}", line.as_ref());
+            errln!("{}", line.as_ref());
         }
     }
 
     /// Print warnings on stderr (even when quiet).
     pub fn warnings(&self, warnings: &[String]) {
         for w in warnings {
-            eprintln!("{} {w}", self.warn("warning:"));
+            errln!("{} {w}", self.warn("warning:"));
         }
     }
 
     /// Print `value` as pretty JSON.
     pub fn print_json<T: Serialize>(&self, value: &T) -> anyhow::Result<()> {
-        println!("{}", serde_json::to_string_pretty(value)?);
+        outln!("{}", serde_json::to_string_pretty(value)?);
         Ok(())
     }
 }

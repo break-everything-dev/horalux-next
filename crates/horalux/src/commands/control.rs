@@ -84,7 +84,9 @@ fn print_status(out: &Out, s: &StatusInfo, config: &Config) {
         s.pid,
         human_secs(s.uptime_secs)
     ));
-    let clock = if s.paused {
+    let clock = if s.paused && s.visible {
+        format!("{} for a flash, then paused again (resume with `horalux show`)", out.good("visible"))
+    } else if s.paused {
         format!("{} (resume with `horalux show`)", out.warn("hidden"))
     } else if s.visible {
         let on =
@@ -136,6 +138,19 @@ pub fn serde_plain<T: serde::Serialize>(v: &T) -> String {
 /// `horalux status`.
 pub fn status(out: &Out) -> Result<i32> {
     let Some(mut c) = client::connect()? else {
+        if let Some(pid) = client::unreachable_daemon() {
+            if out.json {
+                out.print_json(&serde_json::json!({ "running": true, "reachable": false, "pid": pid }))?;
+            } else {
+                out.say(format!(
+                    "{} The clock runs (pid {pid}) but does not answer: its socket {} is gone. \
+                     `horalux restart` fixes it.",
+                    out.mark(Mark::Warn),
+                    pretty_path(&horalux_core::paths::socket_path())
+                ));
+            }
+            return Ok(1);
+        }
         if out.json {
             out.print_json(&serde_json::json!({ "running": false }))?;
         } else {

@@ -113,7 +113,10 @@ pub fn suggestion<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>)
 
 /// Problems with a configuration that loaded fine but will not look as
 /// intended (for `config check`, `doctor` and the daemon's status).
-pub fn check(config: &Config, styles: &StyleRegistry) -> Vec<String> {
+///
+/// `style_warnings` are the warnings from resolving the style (the caller
+/// resolves it once, with the accent it already has).
+pub fn check(config: &Config, styles: &StyleRegistry, style_warnings: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     if styles.get(&config.appearance.style).is_none() {
         let ids: Vec<String> = styles.list().into_iter().map(|s| s.id).collect();
@@ -124,8 +127,14 @@ pub fn check(config: &Config, styles: &StyleRegistry) -> Vec<String> {
             horalux_core::config::DEFAULT_STYLE
         ));
     }
-    let (_, style_warnings) = styles.resolve(&config.appearance);
-    out.extend(style_warnings.into_iter().filter(|w| !w.starts_with("unknown style")));
+    // Said above, and below in plainer words.
+    out.extend(
+        style_warnings
+            .iter()
+            .filter(|w| !w.starts_with("unknown style") && !w.starts_with("appearance.override"))
+            .cloned(),
+    );
+    out.extend(horalux_core::config::style_override_warnings(&config.appearance.style_override));
     let c = &config.clock;
     if !c.custom.trim().is_empty()
         && let Err(e) = format::validate(&c.custom)
@@ -195,9 +204,12 @@ mod tests {
         set(&mut c, "clock.custom", "%H:%M %{beat}", &styles).unwrap();
         set(&mut c, "appearance.style", horalux_core::config::DEFAULT_STYLE, &styles).unwrap();
         assert_eq!(c.clock.timezone, "Australia/Darwin");
-        assert!(check(&c, &styles).is_empty(), "{:?}", check(&c, &styles));
+        assert!(check(&c, &styles, &[]).is_empty(), "{:?}", check(&c, &styles, &[]));
         c.appearance.style = "gone".into();
-        assert_eq!(check(&c, &styles).len(), 1);
+        assert_eq!(check(&c, &styles, &[]).len(), 1);
+        // A misspelt style key under the override is reported too.
+        c.appearance.style_override = "text.sise = 3".parse().unwrap();
+        assert!(check(&c, &styles, &[]).iter().any(|w| w.contains("did you mean")));
     }
 
     #[test]

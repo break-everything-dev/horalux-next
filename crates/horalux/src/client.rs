@@ -68,8 +68,22 @@ pub fn log_path() -> PathBuf {
     paths::state_dir().join("daemon.log")
 }
 
+/// A daemon that holds the single-instance lock but cannot be reached (its
+/// socket is gone and it could not make a new one): its pid.
+pub fn unreachable_daemon() -> Option<u32> {
+    crate::daemon::instance::lock_holder(&paths::lock_path())
+}
+
+fn unreachable_message(pid: u32) -> String {
+    format!(
+        "a Horalux daemon (pid {pid}) runs but does not answer on {}; stop it with `horalux stop`",
+        crate::output::pretty_path(&paths::socket_path())
+    )
+}
+
 fn wait_for_ping(deadline: Instant, mut child: Option<&mut std::process::Child>) -> Result<Option<u32>> {
     let mut delay = Duration::from_millis(20);
+    let mut gave_way: Option<Instant> = None;
     loop {
         if let Some(mut c) = connect()? {
             return Ok(Some(c.ping()?.1));
@@ -85,6 +99,14 @@ fn wait_for_ping(deadline: Instant, mut child: Option<&mut std::process::Child>)
                     log_tail(12)
                 );
             }
+            gave_way.get_or_insert_with(Instant::now);
+        }
+        // The other daemon should answer at once; one that holds the lock
+        // without a socket never will: say so instead of waiting.
+        if gave_way.is_some_and(|t| t.elapsed() >= Duration::from_secs(1))
+            && let Some(pid) = unreachable_daemon()
+        {
+            bail!(unreachable_message(pid));
         }
         if Instant::now() >= deadline {
             return Ok(None);
@@ -156,20 +178,51 @@ fn spawn_detached() -> Result<std::process::Child> {
 
 /// Ask the daemon to quit and wait until it is gone. Returns its pid, or
 /// `None` when none was running.
+///
+/// When the last changes could not be saved, the daemon still stops and
+/// this returns the error that says so.
 pub fn stop_daemon() -> Result<Option<u32>> {
-    let Some(mut client) = connect()? else { return Ok(None) };
+    use horalux_core::ipc::Request;
+    let Some(mut client) = connect()? else { return stop_unreachable() };
     let pid = client.ping()?.1;
+    let mut unsaved = None;
     if service::unit_is_active() {
+        // Save first: systemd's SIGTERM could not tell us that saving failed.
+        if let Err(IpcError::Remote { message, .. }) = client.request(Request::Save) {
+            unsaved = Some(format!("the clock stopped, but the last changes could not be saved: {message}"));
+        }
         service::systemctl_ok(&["stop", service::UNIT_NAME])?;
     } else {
-        match client.request(horalux_core::ipc::Request::Quit) {
+        match client.request(Request::Quit) {
             Ok(_) | Err(IpcError::Closed) => {}
+            Err(IpcError::Remote { message, .. }) => unsaved = Some(message),
             Err(e) => return Err(e.into()),
         }
     }
     drop(client);
     let deadline = Instant::now() + Duration::from_secs(5);
     while connect()?.is_some() {
+        if Instant::now() >= deadline {
+            bail!("the daemon (pid {pid}) did not stop within 5 s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if let Some(message) = unsaved {
+        bail!(message);
+    }
+    Ok(Some(pid))
+}
+
+/// No socket answers, but a daemon may still hold the lock: stop it with
+/// SIGTERM (it saves and exits as usual).
+fn stop_unreachable() -> Result<Option<u32>> {
+    let Some(pid) = unreachable_daemon() else { return Ok(None) };
+    let target = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw);
+    let target = target.ok_or_else(|| anyhow::anyhow!("the lock file names no valid pid ({pid})"))?;
+    rustix::process::kill_process(target, rustix::process::Signal::TERM)
+        .with_context(|| format!("cannot stop the daemon (pid {pid})"))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while unreachable_daemon().is_some() {
         if Instant::now() >= deadline {
             bail!("the daemon (pid {pid}) did not stop within 5 s");
         }

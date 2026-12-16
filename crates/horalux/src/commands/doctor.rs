@@ -1,7 +1,6 @@
 //! `horalux doctor`: what Horalux sees of the session, and what to do about
 //! problems. Adapted from Sonolux's `doctor` (MIT, same owner).
 
-use std::os::unix::fs::MetadataExt as _;
 
 use anyhow::Result;
 use horalux_core::ipc::{Request, Response};
@@ -47,7 +46,11 @@ fn is_kde(env: &horalux_platform::EnvironmentInfo) -> bool {
         || env.x11_wm.as_deref().is_some_and(|w| w.to_lowercase().contains("kwin"))
 }
 
-fn session_checks(out: &mut Vec<Check>, config: Option<&horalux_core::config::Config>) {
+fn session_checks(
+    out: &mut Vec<Check>,
+    info: Option<&horalux_platform::EnvironmentInfo>,
+    config: Option<&horalux_core::config::Config>,
+) {
     let wayland = env("WAYLAND_DISPLAY");
     let x11 = env("DISPLAY");
     if wayland.is_none() && x11.is_none() {
@@ -59,7 +62,7 @@ fn session_checks(out: &mut Vec<Check>, config: Option<&horalux_core::config::Co
         ));
         return;
     }
-    let info = crate::daemon::integration::environment();
+    let Some(info) = info else { return };
     let kind = if wayland.is_some() { "Wayland" } else { "X11" };
     let desktop = info.desktop.clone().unwrap_or_else(|| "unknown desktop".into());
     let server = info.compositor.clone().or_else(|| info.x11_wm.clone());
@@ -90,7 +93,7 @@ fn session_checks(out: &mut Vec<Check>, config: Option<&horalux_core::config::Co
         if blur {
             let (mark, message, hint) = if info.kde_blur {
                 (Mark::Ok, format!("KWin's blur is on: the {style:?} panel blurs what is behind it"), None)
-            } else if is_kde(&info) && info.backend == Some("layer-shell") {
+            } else if is_kde(info) && info.backend == Some("layer-shell") {
                 (
                     Mark::Warn,
                     format!("KWin offers no blur right now, so the {style:?} panel is not frosted"),
@@ -100,7 +103,7 @@ fn session_checks(out: &mut Vec<Check>, config: Option<&horalux_core::config::Co
                             .into(),
                     ),
                 )
-            } else if is_kde(&info) {
+            } else if is_kde(info) {
                 (
                     Mark::Info,
                     format!("on X11 the {style:?} panel is frosted when KWin's Blur effect is on"),
@@ -134,7 +137,7 @@ fn session_checks(out: &mut Vec<Check>, config: Option<&horalux_core::config::Co
         }
     }
     let mut seen = Vec::new();
-    for note in info.notes {
+    for note in &info.notes {
         if !seen.contains(&note) {
             out.push(check("session", Mark::Warn, note.clone(), None));
             seen.push(note);
@@ -143,33 +146,16 @@ fn session_checks(out: &mut Vec<Check>, config: Option<&horalux_core::config::Co
 }
 
 fn runtime_checks(out: &mut Vec<Check>) {
+    use horalux_core::paths::PrivateDirError;
     let dir = paths::runtime_dir();
-    match std::fs::symlink_metadata(&dir) {
-        Ok(m) if m.is_dir() && m.uid() == paths::current_uid() && m.mode() & 0o077 == 0 => {
-            out.push(check(
-                "daemon",
-                Mark::Ok,
-                format!("runtime directory {} is private", dir.display()),
-                None,
-            ));
+    // The daemon's own rules (it refuses to start otherwise).
+    out.push(match paths::check_private_dir(&dir) {
+        Ok(()) => check("daemon", Mark::Ok, format!("runtime directory {} is private", dir.display()), None),
+        Err(PrivateDirError::Create { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            check("daemon", Mark::Info, format!("runtime directory {} not created yet", dir.display()), None)
         }
-        Ok(m) => out.push(check(
-            "daemon",
-            Mark::Fail,
-            format!(
-                "runtime directory {} is not a private directory of yours (mode {:o})",
-                dir.display(),
-                m.mode() & 0o7777
-            ),
-            Some(format!("remove it (`rm -r {}`) or set XDG_RUNTIME_DIR", dir.display())),
-        )),
-        Err(_) => out.push(check(
-            "daemon",
-            Mark::Info,
-            format!("runtime directory {} not created yet", dir.display()),
-            None,
-        )),
-    }
+        Err(e) => check("daemon", Mark::Fail, e.to_string(), Some("or set XDG_RUNTIME_DIR".to_owned())),
+    });
 }
 
 fn daemon_checks(out: &mut Vec<Check>) {
@@ -235,7 +221,10 @@ fn config_checks(out: &mut Vec<Check>, effective: Option<&horalux_core::config::
     match horalux_core::config::Config::load(&path) {
         Ok((config, warnings)) => {
             let mut all = warnings;
-            all.extend(crate::settings::check(&config, &super::settings_cmd::local_styles()));
+            let styles = super::settings_cmd::local_styles();
+            let (_, style_warnings) = styles.resolve(&config.appearance);
+            all.extend(crate::settings::check(&config, &styles, &style_warnings));
+            all.extend(crate::daemon::integration::user_style_font_warnings(&styles));
             let shown = pretty_path(&path);
             let (mark, message) = match (all.len(), path.exists()) {
                 (0, true) => (Mark::Ok, format!("{shown} is fine")),
@@ -336,9 +325,8 @@ fn systemd_display_finding(
     }
 }
 
-fn systemd_checks(out: &mut Vec<Check>, st: &service::AutostartStatus) {
+fn systemd_checks(out: &mut Vec<Check>, st: &service::AutostartStatus, kde: bool) {
     let uses_systemd = matches!(st.active.as_str(), "systemd" | "both") || st.unit_active == "active";
-    let kde = env("XDG_CURRENT_DESKTOP").is_some_and(|d| d.to_uppercase().contains("KDE"));
     let session = (env("WAYLAND_DISPLAY"), env("DISPLAY"));
     out.extend(systemd_display_finding(&service::systemd_display_vars(), &session, uses_systemd, kde));
     if st.unit_active == "active" {
@@ -351,7 +339,7 @@ fn systemd_checks(out: &mut Vec<Check>, st: &service::AutostartStatus) {
     }
 }
 
-fn autostart_checks(out: &mut Vec<Check>) {
+fn autostart_checks(out: &mut Vec<Check>, kde: bool) {
     let st = service::autostart_status();
     match st.active.as_str() {
         "none" => out.push(check(
@@ -369,7 +357,7 @@ fn autostart_checks(out: &mut Vec<Check>) {
         how => out.push(check("autostart", Mark::Ok, format!("enabled ({how})"), None)),
     }
     if st.systemd_available {
-        systemd_checks(out, &st);
+        systemd_checks(out, &st, kde);
     }
 }
 
@@ -379,11 +367,14 @@ pub fn run(out: &Out) -> Result<i32> {
     // The settings in effect: the running daemon's (they may not be saved
     // yet), else the file's.
     let config = super::settings_cmd::Target::open().ok().and_then(|mut t| t.config().ok());
-    session_checks(&mut checks, config.as_ref());
+    // One look at the session for every check that depends on it.
+    let has_display = env("WAYLAND_DISPLAY").is_some() || env("DISPLAY").is_some();
+    let info = has_display.then(crate::daemon::integration::environment);
+    session_checks(&mut checks, info.as_ref(), config.as_ref());
     runtime_checks(&mut checks);
     daemon_checks(&mut checks);
     config_checks(&mut checks, config.as_ref());
-    autostart_checks(&mut checks);
+    autostart_checks(&mut checks, info.as_ref().is_some_and(is_kde));
     let failed = checks.iter().any(|c| c.state == "fail");
     if out.json {
         out.print_json(&checks)?;
@@ -393,7 +384,7 @@ pub fn run(out: &Out) -> Result<i32> {
     for c in &checks {
         if c.area != area {
             area = c.area;
-            println!("{}", out.bold(area));
+            crate::output::outln!("{}", out.bold(area));
         }
         let mark = match c.state {
             "ok" => Mark::Ok,
@@ -401,9 +392,9 @@ pub fn run(out: &Out) -> Result<i32> {
             "fail" => Mark::Fail,
             _ => Mark::Info,
         };
-        println!("  {} {}", out.mark(mark), c.message);
+        crate::output::outln!("  {} {}", out.mark(mark), c.message);
         if let Some(h) = &c.hint {
-            println!("    {}", out.dim(&format!("\u{2192} {h}")));
+            crate::output::outln!("    {}", out.dim(&format!("\u{2192} {h}")));
         }
     }
     Ok(i32::from(failed))

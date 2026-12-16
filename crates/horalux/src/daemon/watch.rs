@@ -1,23 +1,28 @@
 //! File watches, all on one inotify descriptor in the daemon's loop:
 //!
 //! * **Time zone:** `timedatectl set-timezone` replaces the `/etc/localtime`
-//!   link; one watch on `/etc` (which rarely changes) lets a clock that ticks
-//!   every minute show the new local time at once. (A changed *clock* is
-//!   noticed by the timer itself.)
+//!   link. The link itself is watched (not what it points to, and not all of
+//!   `/etc`, whose other files change on every network change), so a clock
+//!   that ticks every minute shows the new local time at once. A changed
+//!   *clock* is noticed by the timer itself.
 //! * **Desktop accent colour:** only while the scene uses `"accent"`, the
 //!   files that define it ([`horalux_core::desktop::accent_sources`]:
 //!   `kdeglobals`, dconf's `user` database) are watched, so the clock
 //!   follows the accent the moment it is changed.
+//! * **Runtime directory:** deleting the socket, the lock file or the whole
+//!   directory is noticed, so the daemon can make them again (see
+//!   [`super::instance`]). The daemon itself never touches these files
+//!   after start-up, so this costs no wake-ups.
 //!
-//! Accent files are watched themselves, not their busy directory
-//! (`~/.config` changes whenever any application saves its settings). KDE
-//! and dconf replace them atomically (write a new file, rename it over the
-//! old one), which ends the watch on the old file; the watch is then set
-//! again on the new one. A missing file is watched through its directory
-//! unless that is `~/.config` itself.
+//! Files are watched themselves, not their (busy) directories. Desktops and
+//! `timedatectl` replace them atomically (a new file renamed over the old
+//! one), which ends the watch on the old file; the watch is then set again
+//! on the new one. A missing file is watched through its directory, except
+//! where that directory is busy (`~/.config`).
 //!
 //! Without inotify everything still works: a time-zone change shows at the
-//! next tick, an accent change at the next settings change.
+//! next tick, an accent change at the next settings change, and a deleted
+//! socket after a restart.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -36,17 +41,26 @@ pub enum WatchKind {
     TimeZone,
     /// The desktop's accent colour.
     Accent,
+    /// The runtime directory, its socket and its lock file.
+    Runtime,
+}
+
+#[derive(Debug, Clone)]
+enum Target {
+    /// The file itself (set again when it is replaced). `dont_follow`
+    /// watches a symbolic link rather than its target.
+    File { dont_follow: bool },
+    /// A directory, until one of `names` appears in it.
+    Waiting { names: Vec<OsString>, dont_follow: bool },
+    /// The runtime directory: deletions of `names` or of itself.
+    Runtime { names: Vec<OsString> },
 }
 
 #[derive(Debug, Clone)]
 struct Entry {
     kind: WatchKind,
-    /// The watched file or directory.
     path: PathBuf,
-    /// For a directory watch: the names that matter.
-    names: Vec<OsString>,
-    /// For a file watch: the file itself (set again when it is replaced).
-    file: bool,
+    target: Target,
 }
 
 /// The daemon's inotify watches.
@@ -61,8 +75,18 @@ const FILE_FLAGS: WatchFlags = WatchFlags::CLOSE_WRITE
     .union(WatchFlags::ATTRIB)
     .union(WatchFlags::DELETE_SELF)
     .union(WatchFlags::MOVE_SELF);
-const DIR_FLAGS: WatchFlags =
-    WatchFlags::CREATE.union(WatchFlags::MOVED_TO).union(WatchFlags::CLOSE_WRITE).union(WatchFlags::DELETE);
+const WAITING_FLAGS: WatchFlags =
+    WatchFlags::CREATE.union(WatchFlags::MOVED_TO).union(WatchFlags::CLOSE_WRITE).union(WatchFlags::ONLYDIR);
+const RUNTIME_FLAGS: WatchFlags = WatchFlags::DELETE
+    .union(WatchFlags::MOVED_FROM)
+    .union(WatchFlags::DELETE_SELF)
+    .union(WatchFlags::MOVE_SELF)
+    .union(WatchFlags::ONLYDIR)
+    .union(WatchFlags::DONT_FOLLOW);
+
+fn os_names(names: &[&str]) -> Vec<OsString> {
+    names.iter().map(OsString::from).collect()
+}
 
 impl Watcher {
     /// Create the inotify descriptor and register it; `on_ready` runs when
@@ -92,11 +116,16 @@ impl Watcher {
         Some(Self { fd, entries: HashMap::new() })
     }
 
-    fn add(&mut self, kind: WatchKind, path: &Path, names: Vec<OsString>, file: bool) -> bool {
-        let flags = if file { FILE_FLAGS } else { DIR_FLAGS };
+    fn add(&mut self, kind: WatchKind, path: &Path, target: Target) -> bool {
+        let flags = match &target {
+            Target::File { dont_follow: true } => FILE_FLAGS | WatchFlags::DONT_FOLLOW,
+            Target::File { dont_follow: false } => FILE_FLAGS,
+            Target::Waiting { .. } => WAITING_FLAGS,
+            Target::Runtime { .. } => RUNTIME_FLAGS,
+        };
         match inotify::add_watch(&self.fd, path, flags) {
             Ok(wd) => {
-                self.entries.insert(wd, Entry { kind, path: path.to_owned(), names, file });
+                self.entries.insert(wd, Entry { kind, path: path.to_owned(), target });
                 true
             }
             Err(e) => {
@@ -106,10 +135,39 @@ impl Watcher {
         }
     }
 
-    /// Watch `/etc` for changes of the local time zone.
+    /// Watch a file, or its directory until it appears (unless that
+    /// directory is `busy`).
+    fn watch_file(&mut self, kind: WatchKind, file: &Path, dont_follow: bool, busy: Option<&Path>) {
+        if std::fs::symlink_metadata(file).is_ok() {
+            self.add(kind, file, Target::File { dont_follow });
+        } else if let (Some(dir), Some(name)) = (file.parent(), file.file_name())
+            && busy != Some(dir)
+            && dir.is_dir()
+        {
+            self.add(kind, dir, Target::Waiting { names: vec![name.to_owned()], dont_follow });
+        }
+    }
+
+    /// Watch the files that define the local time zone.
     pub fn watch_timezone(&mut self) {
-        let names = ["localtime", "timezone"].map(OsString::from).to_vec();
-        self.add(WatchKind::TimeZone, Path::new("/etc"), names, false);
+        self.watch_timezone_in(Path::new("/etc"));
+    }
+
+    fn watch_timezone_in(&mut self, etc: &Path) {
+        // `localtime` matters everywhere; `timezone` (Debian) only where it
+        // exists, so that its absence does not mean watching all of /etc.
+        self.watch_file(WatchKind::TimeZone, &etc.join("localtime"), true, None);
+        let legacy = etc.join("timezone");
+        if legacy.exists() {
+            self.add(WatchKind::TimeZone, &legacy, Target::File { dont_follow: true });
+        }
+    }
+
+    /// Watch the runtime directory for deletions of `names` or of itself.
+    /// Call again after the directory was made again.
+    pub fn watch_runtime(&mut self, dir: &Path, names: &[&str]) {
+        self.unwatch(WatchKind::Runtime);
+        self.add(WatchKind::Runtime, dir, Target::Runtime { names: os_names(names) });
     }
 
     /// Whether files of `kind` are watched.
@@ -121,14 +179,7 @@ impl Watcher {
     /// file is watched through its directory unless that is `busy`.
     pub fn watch_files(&mut self, kind: WatchKind, files: &[PathBuf], busy: &Path) {
         for file in files {
-            if file.exists() {
-                self.add(kind, file, Vec::new(), true);
-            } else if let (Some(dir), Some(name)) = (file.parent(), file.file_name())
-                && dir != busy
-                && dir.is_dir()
-            {
-                self.add(kind, dir, vec![name.to_owned()], false);
-            }
+            self.watch_file(kind, file, false, Some(busy));
         }
     }
 
@@ -148,6 +199,7 @@ impl Watcher {
         let mut rewatch = Vec::new();
         let mut buf = [MaybeUninit::<u8>::uninit(); 4096];
         let mut reader = inotify::Reader::new(&self.fd, &mut buf);
+        let gone = ReadFlags::IGNORED | ReadFlags::DELETE_SELF | ReadFlags::MOVE_SELF;
         loop {
             let event = match reader.next() {
                 Ok(e) => e,
@@ -155,29 +207,43 @@ impl Watcher {
                 Err(_) => break,
             };
             let Some(entry) = self.entries.get(&event.wd()) else { continue };
-            let relevant = entry.file
-                || event
-                    .file_name()
-                    .is_some_and(|n| entry.names.iter().any(|w| w.as_encoded_bytes() == n.to_bytes()));
+            let named = |names: &[OsString]| {
+                event.file_name().is_some_and(|n| names.iter().any(|w| w.as_encoded_bytes() == n.to_bytes()))
+            };
+            let relevant = match &entry.target {
+                Target::File { .. } => true,
+                Target::Waiting { names, .. } => named(names),
+                Target::Runtime { names } => named(names) || event.events().intersects(gone),
+            };
             if relevant && !changed.contains(&entry.kind) {
                 changed.push(entry.kind);
             }
-            let gone = ReadFlags::IGNORED | ReadFlags::DELETE_SELF | ReadFlags::MOVE_SELF;
-            if entry.file && event.events().intersects(gone) {
-                rewatch.push(event.wd());
-            }
-            // A missing file appeared: watch the file itself from now on.
-            if !entry.file && relevant && entry.kind == WatchKind::Accent {
-                rewatch.push(event.wd());
+            match &entry.target {
+                // The file was replaced (or deleted): watch the new one.
+                Target::File { .. } if event.events().intersects(gone) => rewatch.push(event.wd()),
+                // The file appeared: watch it rather than its directory.
+                Target::Waiting { .. } if relevant => rewatch.push(event.wd()),
+                // The directory is gone: the daemon makes it again and
+                // calls `watch_runtime`.
+                Target::Runtime { .. } if event.events().contains(ReadFlags::IGNORED) => {
+                    self.entries.remove(&event.wd());
+                }
+                _ => {}
             }
         }
         for wd in rewatch {
             let Some(entry) = self.entries.remove(&wd) else { continue };
             let _ = inotify::remove_watch(&self.fd, wd);
-            let file = if entry.file { entry.path.clone() } else { entry.path.join(&entry.names[0]) };
-            if !self.add(entry.kind, &file, Vec::new(), true) {
-                // Not there (yet): fall back to the directory.
-                self.add(entry.kind, &entry.path, entry.names.clone(), entry.file);
+            let (file, dont_follow) = match &entry.target {
+                Target::File { dont_follow } => (entry.path.clone(), *dont_follow),
+                Target::Waiting { names, dont_follow } => (entry.path.join(&names[0]), *dont_follow),
+                Target::Runtime { .. } => continue,
+            };
+            if !self.add(entry.kind, &file, Target::File { dont_follow }) {
+                // Not there (yet): wait for it in its directory again.
+                if let (Some(dir), Some(name)) = (file.parent(), file.file_name()) {
+                    self.add(entry.kind, dir, Target::Waiting { names: vec![name.to_owned()], dont_follow });
+                }
             }
         }
         changed
@@ -195,6 +261,16 @@ mod tests {
         changes: Vec<WatchKind>,
     }
 
+    fn setup() -> (calloop::EventLoop<'static, Data>, Data) {
+        let l: calloop::EventLoop<'static, Data> = calloop::EventLoop::try_new().unwrap();
+        let w = Watcher::register(&l.handle(), |d: &mut Data| {
+            let kinds = d.watcher.as_mut().unwrap().read();
+            d.changes.extend(kinds);
+        })
+        .unwrap();
+        (l, Data { watcher: Some(w), changes: vec![] })
+    }
+
     fn run_until(l: &mut calloop::EventLoop<'static, Data>, d: &mut Data, n: usize) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while d.changes.len() < n {
@@ -203,21 +279,27 @@ mod tests {
         }
     }
 
+    fn settle(l: &mut calloop::EventLoop<'static, Data>, d: &mut Data) {
+        for _ in 0..3 {
+            l.dispatch(Some(Duration::from_millis(20)), d).unwrap();
+        }
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("horalux-watch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn replaced_files_stay_watched() {
-        let dir = std::env::temp_dir().join(format!("horalux-watch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = temp("accent");
         std::fs::create_dir_all(dir.join("dconf")).unwrap();
         let globals = dir.join("kdeglobals");
         std::fs::write(&globals, "[General]\n").unwrap();
         let dconf = dir.join("dconf/user"); // missing at first
-        let mut l: calloop::EventLoop<'static, Data> = calloop::EventLoop::try_new().unwrap();
-        let w = Watcher::register(&l.handle(), |d: &mut Data| {
-            let kinds = d.watcher.as_mut().unwrap().read();
-            d.changes.extend(kinds);
-        })
-        .unwrap();
-        let mut d = Data { watcher: Some(w), changes: vec![] };
+        let (mut l, mut d) = setup();
         d.watcher.as_mut().unwrap().watch_files(WatchKind::Accent, &[globals.clone(), dconf.clone()], &dir);
         assert!(d.watcher.as_ref().unwrap().watching(WatchKind::Accent));
         // Replaced atomically, twice: both are seen.
@@ -226,29 +308,77 @@ mod tests {
             std::fs::write(&tmp, format!("[General]\nAccentColor={round},2,3\n")).unwrap();
             std::fs::rename(&tmp, &globals).unwrap();
             run_until(&mut l, &mut d, round);
-            // Let the IGNORED event of the old file arrive and re-arm.
-            for _ in 0..3 {
-                l.dispatch(Some(Duration::from_millis(20)), &mut d).unwrap();
-            }
+            settle(&mut l, &mut d);
             d.changes.truncate(round);
         }
-        // A file that did not exist is seen when it appears, and after.
+        // A file that did not exist is seen when it appears.
         std::fs::write(&dconf, "x").unwrap();
         run_until(&mut l, &mut d, 3);
         // Unrelated files in a watched directory do not count.
         let before = d.changes.len();
         std::fs::write(dir.join("dconf/other"), "x").unwrap();
-        for _ in 0..3 {
-            l.dispatch(Some(Duration::from_millis(20)), &mut d).unwrap();
-        }
+        settle(&mut l, &mut d);
         assert_eq!(d.changes.len(), before);
         d.watcher.as_mut().unwrap().unwatch(WatchKind::Accent);
         assert!(!d.watcher.as_ref().unwrap().watching(WatchKind::Accent));
         std::fs::write(&globals, "changed").unwrap();
-        for _ in 0..3 {
-            l.dispatch(Some(Duration::from_millis(20)), &mut d).unwrap();
-        }
+        settle(&mut l, &mut d);
         assert_eq!(d.changes.len(), before, "nothing after unwatch");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_time_zone_link_is_watched_not_its_directory() {
+        let etc = temp("etc");
+        let zones = etc.join("zoneinfo");
+        std::fs::create_dir_all(&zones).unwrap();
+        std::fs::write(zones.join("Berlin"), "TZif").unwrap();
+        std::fs::write(zones.join("Tokyo"), "TZif").unwrap();
+        std::os::unix::fs::symlink(zones.join("Berlin"), etc.join("localtime")).unwrap();
+        let (mut l, mut d) = setup();
+        d.watcher.as_mut().unwrap().watch_timezone_in(&etc);
+        // Other files in the directory (resolv.conf on a network change) are
+        // not even seen.
+        std::fs::write(etc.join("resolv.conf"), "nameserver 1.1.1.1\n").unwrap();
+        settle(&mut l, &mut d);
+        assert!(d.changes.is_empty(), "{:?}", d.changes);
+        // `timedatectl set-timezone`: a new link renamed over the old one.
+        for (round, zone) in [(1, "Tokyo"), (2, "Berlin")] {
+            let tmp = etc.join(".localtime.new");
+            std::os::unix::fs::symlink(zones.join(zone), &tmp).unwrap();
+            std::fs::rename(&tmp, etc.join("localtime")).unwrap();
+            run_until(&mut l, &mut d, round);
+            settle(&mut l, &mut d);
+            d.changes.truncate(round);
+        }
+        assert_eq!(d.changes, [WatchKind::TimeZone; 2]);
+        let _ = std::fs::remove_dir_all(&etc);
+    }
+
+    #[test]
+    fn deletions_in_the_runtime_directory_are_seen() {
+        let base = temp("runtime");
+        let rt = base.join("rt");
+        std::fs::create_dir_all(&rt).unwrap();
+        std::fs::write(rt.join("daemon.lock"), "1").unwrap();
+        std::fs::write(rt.join("horalux.sock"), "").unwrap();
+        let (mut l, mut d) = setup();
+        d.watcher.as_mut().unwrap().watch_runtime(&rt, &["horalux.sock", "daemon.lock"]);
+        // Other files (the settings window's own) do not count.
+        std::fs::write(rt.join("gui.lock"), "").unwrap();
+        std::fs::remove_file(rt.join("gui.lock")).unwrap();
+        settle(&mut l, &mut d);
+        assert!(d.changes.is_empty());
+        std::fs::remove_file(rt.join("horalux.sock")).unwrap();
+        run_until(&mut l, &mut d, 1);
+        // The whole directory.
+        std::fs::remove_dir_all(&rt).unwrap();
+        run_until(&mut l, &mut d, 2);
+        settle(&mut l, &mut d);
+        assert!(!d.watcher.as_ref().unwrap().watching(WatchKind::Runtime), "gone with the directory");
+        std::fs::create_dir_all(&rt).unwrap();
+        d.watcher.as_mut().unwrap().watch_runtime(&rt, &["horalux.sock"]);
+        assert!(d.watcher.as_ref().unwrap().watching(WatchKind::Runtime));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

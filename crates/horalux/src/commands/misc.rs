@@ -1,7 +1,7 @@
 //! `preview`, `gui`, `completions`, `man`.
 
 use std::os::unix::process::CommandExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use clap::CommandFactory as _;
@@ -22,8 +22,11 @@ pub fn preview(out: &Out, style: Option<&str>, path: &Path, scale: f64) -> Resul
     if let Some(id) = style {
         crate::settings::set(&mut config, "appearance.style", &super::toml_string(id), &styles)?;
     }
+    let (look, mut warnings) =
+        styles.resolve_with_accent(&config.appearance, Some(horalux_core::desktop::accent()));
     let mut painter = crate::daemon::integration::painter();
-    out.warnings(&painter.configure(&config, &styles));
+    warnings.extend(painter.configure(&config, look));
+    out.warnings(&warnings);
     let frame = painter.render(jiff::Timestamp::now(), Scale::from_f64(scale));
     if frame.is_empty() {
         bail!("the clock rendered as an empty image");
@@ -94,22 +97,13 @@ pub fn outputs(out: &Out) -> Result<i32> {
     Ok(0)
 }
 
-/// The `horalux-gui` binary: next to this one, else from `PATH`.
-fn gui_binary() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join("horalux-gui")))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("horalux-gui"))
-}
-
 /// `horalux gui`: make sure the daemon runs, then become `horalux-gui`.
 pub fn gui(out: &Out) -> Result<i32> {
     let started = client::start_daemon(false)?;
     if !matches!(started, Started::AlreadyRunning(_)) {
         out.note(format!("Started the clock (pid {}).", started.pid()));
     }
-    let binary = gui_binary();
+    let binary = horalux_core::paths::sibling_binary("horalux-gui", "HORALUX_GUI_BIN");
     let err = std::process::Command::new(&binary).exec();
     bail!("cannot run {}: {err} (is the settings window installed?)", binary.display())
 }

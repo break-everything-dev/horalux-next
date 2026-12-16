@@ -3,108 +3,79 @@
 //!
 //! Order (see `docs/dev/ARCHITECTURE.md`, "Runtime model"):
 //!
-//! 1. [`prepare_runtime_dir`]: `$XDG_RUNTIME_DIR/horalux` (or
-//!    `HORALUX_RUNTIME_DIR`) is created 0700; the `/tmp/horalux-$UID`
-//!    fallback must already be, or be created as, a 0700 directory owned by
-//!    us, or we refuse (another user could have planted it).
-//! 2. [`Lock::acquire`]: an exclusive, non-blocking `flock` on
+//! 1. The runtime directory (`$XDG_RUNTIME_DIR/horalux`, `HORALUX_RUNTIME_DIR`
+//!    or the `/tmp/horalux-$UID` fallback) must be a private directory of
+//!    ours ([`horalux_core::paths::ensure_private_runtime_dir`]).
+//! 2. [`Instance::claim`]: an exclusive, non-blocking `flock` on
 //!    `<runtime_dir>/daemon.lock`, before anything else happens. The holder
 //!    writes its pid into the file; a second daemon reads it, says
-//!    "already running (pid N)" and exits 0. The lock file is never deleted
-//!    (deleting lock files reintroduces the race they prevent).
-//! 3. [`bind_socket`]: only the lock holder removes a stale socket and binds.
+//!    "already running (pid N)" and exits 0. The daemon never deletes the
+//!    lock file (that would reintroduce the race it prevents).
+//! 3. [`Instance::bind`]: only the lock holder removes a stale socket and binds.
+//!
+//! **Someone deletes the files** (a clean-up script, `rm -rf
+//! $XDG_RUNTIME_DIR/horalux`): the daemon watches the directory and calls
+//! [`Instance::recover`], which makes the directory again, takes the lock
+//! on the new lock file and asks for a new socket. If another daemon was
+//! quicker and holds the new lock, this one stops: there is never a second
+//! clock, and never a clock nobody can reach.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, Write as _};
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use horalux_core::paths;
 use rustix::fs::FlockOperation;
 
-/// Why the daemon could not set up its instance. All of these are
-/// configuration problems a restart does not fix (exit status 78).
-#[derive(Debug)]
-pub struct InstanceError(pub String);
-
-impl std::fmt::Display for InstanceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for InstanceError {}
-
-fn fail(msg: impl Into<String>) -> InstanceError {
-    InstanceError(msg.into())
-}
-
-/// Whether `dir` is the `/tmp` fallback (no `XDG_RUNTIME_DIR` and no override).
-fn is_fallback() -> bool {
-    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-    !set("HORALUX_RUNTIME_DIR") && !set("XDG_RUNTIME_DIR")
-}
-
-/// Create `dir` (mode 0700) if needed and check that it is a private
-/// directory of ours. A directory we own with group or other permissions is
-/// tightened to 0700, except for the `/tmp` fallback, which is refused.
-pub fn prepare_runtime_dir(dir: &Path) -> Result<(), InstanceError> {
-    let shown = dir.display();
-    if let Some(parent) = dir.parent()
-        && !is_fallback()
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| fail(format!("cannot create {}: {e}", parent.display())))?;
-    }
-    match rustix::fs::mkdir(dir, rustix::fs::Mode::from_raw_mode(0o700)) {
-        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-        Err(e) => return Err(fail(format!("cannot create the runtime directory {shown}: {e}"))),
-    }
-    let meta = std::fs::symlink_metadata(dir).map_err(|e| fail(format!("{shown}: {e}")))?;
-    if !meta.file_type().is_dir() {
-        return Err(fail(format!("{shown} is not a directory; refusing to use it")));
-    }
-    let uid = horalux_core::paths::current_uid();
-    if meta.uid() != uid {
-        return Err(fail(format!(
-            "{shown} belongs to uid {}, not to you (uid {uid}); refusing to use it. \
-             Set XDG_RUNTIME_DIR (your session normally does) or remove that directory.",
-            meta.uid()
-        )));
-    }
-    if meta.mode() & 0o077 != 0 {
-        if is_fallback() {
-            return Err(fail(format!(
-                "{shown} is accessible by other users (mode {:o}); refusing to use it. \
-                 Remove it or set XDG_RUNTIME_DIR.",
-                meta.mode() & 0o777
-            )));
-        }
-        tracing::warn!("{shown} had mode {:o}; making it private (0700)", meta.mode() & 0o777);
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| fail(format!("cannot make {shown} private: {e}")))?;
-    }
-    Ok(())
+/// Why the daemon could not set up its instance: configuration problems a
+/// restart does not fix (exit status 78).
+#[derive(Debug, thiserror::Error)]
+pub enum InstanceError {
+    /// The runtime directory is unsafe or cannot be made.
+    #[error(transparent)]
+    RuntimeDir(#[from] paths::PrivateDirError),
+    /// The lock file cannot be opened or locked.
+    #[error("cannot use the lock file {}: {source}", path.display())]
+    Lock {
+        /// The lock file.
+        path: PathBuf,
+        /// What went wrong.
+        source: std::io::Error,
+    },
+    /// Something that is not a socket is where the socket goes.
+    #[error("{} exists and is not a socket; refusing to replace it", path.display())]
+    NotASocket {
+        /// The path.
+        path: PathBuf,
+    },
+    /// The socket cannot be bound.
+    #[error("cannot listen on {}: {source}", path.display())]
+    Socket {
+        /// The socket path.
+        path: PathBuf,
+        /// What went wrong.
+        source: std::io::Error,
+    },
 }
 
 /// The held single-instance lock (released when the process exits).
 #[derive(Debug)]
-pub struct Lock {
-    _file: File,
+struct Lock {
+    file: File,
 }
 
-/// The result of trying to become the daemon.
-#[derive(Debug)]
-pub enum Acquired {
-    /// We hold the lock.
+/// The result of trying to take a lock.
+enum Acquired {
     Lock(Lock),
-    /// Another daemon holds it (its pid, if readable).
     Running(Option<u32>),
 }
 
 impl Lock {
     /// Try to take the lock at `path` without waiting.
-    pub fn acquire(path: &Path) -> Result<Acquired, InstanceError> {
+    fn acquire(path: &Path) -> Result<Acquired, InstanceError> {
+        let lock_err = |source| InstanceError::Lock { path: path.to_owned(), source };
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -112,11 +83,11 @@ impl Lock {
             .truncate(false)
             .mode(0o600)
             .open(path)
-            .map_err(|e| fail(format!("cannot open the lock file {}: {e}", path.display())))?;
+            .map_err(lock_err)?;
         match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
             Err(rustix::io::Errno::WOULDBLOCK) => return Ok(Acquired::Running(read_pid(&mut file))),
-            Err(e) => return Err(fail(format!("cannot lock {}: {e}", path.display()))),
+            Err(e) => return Err(lock_err(e.into())),
         }
         // Record our pid for "already running (pid N)" messages.
         let pid = std::process::id();
@@ -124,7 +95,15 @@ impl Lock {
         if let Err(e) = written {
             tracing::warn!("cannot write the pid into {}: {e}", path.display());
         }
-        Ok(Acquired::Lock(Lock { _file: file }))
+        Ok(Acquired::Lock(Lock { file }))
+    }
+
+    /// Whether `path` is still the file this lock is on.
+    fn is_at(&self, path: &Path) -> bool {
+        match (self.file.metadata(), std::fs::symlink_metadata(path)) {
+            (Ok(ours), Ok(there)) => ours.ino() == there.ino() && ours.dev() == there.dev(),
+            _ => false,
+        }
     }
 }
 
@@ -134,43 +113,132 @@ fn read_pid(file: &mut File) -> Option<u32> {
     text.trim().parse().ok()
 }
 
-/// The pid written in the lock file at `path`, if any (for messages only).
-#[cfg(test)]
-pub fn lock_holder_pid(path: &Path) -> Option<u32> {
-    read_pid(&mut File::open(path).ok()?)
+/// The pid of the daemon holding the lock at `path`, if one holds it (for
+/// the CLI: a daemon whose socket is gone can still be found and stopped).
+pub fn lock_holder(path: &Path) -> Option<u32> {
+    let mut file = File::open(path).ok()?;
+    match rustix::fs::flock(&file, FlockOperation::NonBlockingLockShared) {
+        // Nobody holds it (our shared lock goes away with `file`).
+        Ok(()) => None,
+        Err(_) => read_pid(&mut file),
+    }
 }
 
-/// Bind the IPC socket at `path`, replacing a stale socket. Only call this
-/// while holding the [`Lock`]: then nobody else can be serving it. Anything
-/// at `path` that is not a socket is left alone and reported.
-pub fn bind_socket(path: &Path) -> Result<UnixListener, InstanceError> {
-    let shown = path.display();
+/// This daemon's claim on the session: the lock and where the socket goes.
+#[derive(Debug)]
+pub struct Instance {
+    lock: Lock,
+    runtime_dir: PathBuf,
+    lock_path: PathBuf,
+    socket_path: PathBuf,
+}
+
+/// The outcome of [`Instance::claim`].
+#[derive(Debug)]
+pub enum Claim {
+    /// We are the daemon.
+    Owned(Instance),
+    /// Another daemon is (its pid, if readable).
+    Running(Option<u32>),
+}
+
+/// The outcome of [`Instance::recover`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    /// Nothing was missing.
+    Intact,
+    /// The socket (and maybe the directory and lock) had to be made again:
+    /// bind a new socket with [`Instance::bind`].
+    Rebind,
+    /// Another daemon holds the new lock (its pid): stop, cleanly.
+    TakenOver(Option<u32>),
+}
+
+impl Instance {
+    /// Make the runtime directory safe and take the lock.
+    pub fn claim() -> Result<Claim, InstanceError> {
+        let runtime_dir = paths::ensure_private_runtime_dir()?;
+        Self::claim_in(runtime_dir, paths::lock_path(), paths::socket_path())
+    }
+
+    /// [`Instance::claim`] with the paths given (the directory must exist).
+    pub(crate) fn claim_in(
+        runtime_dir: PathBuf,
+        lock_path: PathBuf,
+        socket_path: PathBuf,
+    ) -> Result<Claim, InstanceError> {
+        Ok(match Lock::acquire(&lock_path)? {
+            Acquired::Running(pid) => Claim::Running(pid),
+            Acquired::Lock(lock) => Claim::Owned(Self { lock, runtime_dir, lock_path, socket_path }),
+        })
+    }
+
+    /// The runtime directory (watched for deletions).
+    pub fn runtime_dir(&self) -> &Path {
+        &self.runtime_dir
+    }
+
+    /// The socket path.
+    pub fn socket_path(&self) -> &Path {
+        &self.socket_path
+    }
+
+    /// Bind the IPC socket, replacing a stale socket. Only the lock holder
+    /// does this, so nobody else can be serving it. Anything at the path that
+    /// is not a socket is left alone and reported.
+    pub fn bind(&self) -> Result<UnixListener, InstanceError> {
+        bind_socket(&self.socket_path)
+    }
+
+    /// Something in the runtime directory was deleted: make the directory,
+    /// the lock and the socket again as needed (see the module docs).
+    pub fn recover(&mut self) -> Result<Recovery, InstanceError> {
+        let mut rebind = false;
+        if !self.lock.is_at(&self.lock_path) {
+            tracing::warn!("{} was deleted; taking the lock again", self.lock_path.display());
+            paths::ensure_private_dir(&self.runtime_dir)?;
+            match Lock::acquire(&self.lock_path)? {
+                Acquired::Lock(lock) => self.lock = lock,
+                Acquired::Running(pid) => return Ok(Recovery::TakenOver(pid)),
+            }
+            rebind = true;
+        }
+        let socket_there =
+            std::fs::symlink_metadata(&self.socket_path).is_ok_and(|m| m.file_type().is_socket());
+        if !socket_there {
+            tracing::warn!("{} was deleted; listening again", self.socket_path.display());
+            rebind = true;
+        }
+        Ok(if rebind { Recovery::Rebind } else { Recovery::Intact })
+    }
+}
+
+/// Bind the IPC socket at `path`, replacing a stale socket.
+fn bind_socket(path: &Path) -> Result<UnixListener, InstanceError> {
+    let socket_err = |source| InstanceError::Socket { path: path.to_owned(), source };
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
-            tracing::info!("removing the stale socket {shown}");
-            std::fs::remove_file(path)
-                .map_err(|e| fail(format!("cannot remove the stale socket {shown}: {e}")))?;
+            tracing::info!("removing the stale socket {}", path.display());
+            std::fs::remove_file(path).map_err(socket_err)?;
         }
-        Ok(_) => return Err(fail(format!("{shown} exists and is not a socket; refusing to replace it"))),
+        Ok(_) => return Err(InstanceError::NotASocket { path: path.to_owned() }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(fail(format!("{shown}: {e}"))),
+        Err(e) => return Err(socket_err(e)),
     }
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let listener = UnixListener::bind(path).map_err(|e| fail(format!("cannot listen on {shown}: {e}")))?;
-    listener.set_nonblocking(true).map_err(|e| fail(format!("{shown}: {e}")))?;
+    let listener = UnixListener::bind(path).map_err(socket_err)?;
+    listener.set_nonblocking(true).map_err(socket_err)?;
     // The directory is private already; this is belt and braces.
     if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
-        tracing::warn!("cannot restrict {shown}: {e}");
+        tracing::warn!("cannot restrict {}: {e}", path.display());
     }
     Ok(listener)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
@@ -191,32 +259,42 @@ mod tests {
             Acquired::Running(pid) => assert_eq!(pid, Some(std::process::id())),
             Acquired::Lock(_) => panic!("two holders"),
         }
-        assert_eq!(lock_holder_pid(&path), Some(std::process::id()));
+        assert_eq!(lock_holder(&path), Some(std::process::id()));
+        assert!(first.is_at(&path));
         drop(first);
-        assert!(matches!(Lock::acquire(&path).unwrap(), Acquired::Lock(_)), "released on drop");
+        assert_eq!(lock_holder(&path), None, "released on drop");
+        assert!(matches!(Lock::acquire(&path).unwrap(), Acquired::Lock(_)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn runtime_dirs_are_private_and_ours() {
-        let dir = temp("rt");
-        let rt = dir.join("horalux");
+    fn deleted_files_are_made_again() {
+        let dir = temp("recover");
         std::fs::create_dir_all(&dir).unwrap();
-        prepare_runtime_dir(&rt).unwrap();
-        let mode = std::fs::metadata(&rt).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700);
-        // An existing directory that is too open is tightened (not the /tmp
-        // fallback here: the test runs with an XDG_RUNTIME_DIR or override,
-        // or else it is refused, both of which are fine).
-        std::fs::set_permissions(&rt, std::fs::Permissions::from_mode(0o755)).unwrap();
-        match prepare_runtime_dir(&rt) {
-            Ok(()) => assert_eq!(std::fs::metadata(&rt).unwrap().permissions().mode() & 0o777, 0o700),
-            Err(e) => assert!(is_fallback() && e.0.contains("refusing"), "{e}"),
-        }
-        // A file is not a directory.
-        let file = dir.join("file");
-        std::fs::write(&file, "").unwrap();
-        assert!(prepare_runtime_dir(&file).is_err());
+        let rt = dir.join("rt");
+        paths::ensure_private_dir(&rt).unwrap();
+        let lock_path = rt.join("daemon.lock");
+        let Claim::Owned(mut inst) =
+            Instance::claim_in(rt.clone(), lock_path.clone(), rt.join("s.sock")).unwrap()
+        else {
+            panic!("first claim")
+        };
+        let _listener = inst.bind().unwrap();
+        assert_eq!(inst.recover().unwrap(), Recovery::Intact);
+        // The socket alone.
+        std::fs::remove_file(inst.socket_path()).unwrap();
+        assert_eq!(inst.recover().unwrap(), Recovery::Rebind);
+        let _listener = inst.bind().unwrap();
+        // The whole directory.
+        std::fs::remove_dir_all(&rt).unwrap();
+        assert_eq!(inst.recover().unwrap(), Recovery::Rebind);
+        assert!(inst.lock.is_at(&lock_path), "the new lock file is ours");
+        assert_eq!(lock_holder(&lock_path), Some(std::process::id()));
+        // Another daemon took the new lock first: give way.
+        std::fs::remove_dir_all(&rt).unwrap();
+        paths::ensure_private_dir(&rt).unwrap();
+        let Acquired::Lock(_other) = Lock::acquire(&lock_path).unwrap() else { panic!() };
+        assert!(matches!(inst.recover().unwrap(), Recovery::TakenOver(_)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -226,11 +304,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s.sock");
         drop(UnixListener::bind(&path).unwrap());
-        let listener = bind_socket(&path).unwrap();
-        drop(listener);
+        drop(bind_socket(&path).unwrap());
         let file = dir.join("not-a-socket");
         std::fs::write(&file, "keep me").unwrap();
-        assert!(bind_socket(&file).is_err());
+        assert!(matches!(bind_socket(&file), Err(InstanceError::NotASocket { .. })));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep me");
         std::fs::remove_dir_all(&dir).unwrap();
     }

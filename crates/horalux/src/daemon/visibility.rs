@@ -100,7 +100,7 @@ impl Visibility {
     /// otherwise stretch it).
     pub fn clamp_flash(&mut self, now: Timestamp) {
         if let Some((start, end)) = &mut self.flash {
-            let limit = now + (*end - *start);
+            let limit = now.checked_add(end.duration_since(*start)).unwrap_or(Timestamp::MAX);
             if *end > limit {
                 *end = limit;
             }

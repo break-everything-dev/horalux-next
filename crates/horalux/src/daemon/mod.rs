@@ -7,21 +7,23 @@
 //!   ticks, interval appearances, fade steps, debounced saves;
 //! * the display connection (registered by the platform layer);
 //! * a signalfd for SIGTERM/SIGINT (clean exit 0) and SIGHUP (reload);
-//! * inotify watches for time-zone and accent-colour changes ([`watch`]).
+//! * inotify watches for time-zone and accent-colour changes and for the
+//!   runtime directory being deleted under it ([`watch`]).
 //!
 //! Start-up order: signals are blocked (before any thread could exist), the
 //! runtime directory is checked, the single-instance lock is taken
 //! ([`instance`]), the display is opened, then the socket is bound. Exit
 //! statuses: 0 (normal, or another daemon already runs), 75 (no display, or
 //! the display connection was lost and could not be opened again within
-//! 30 s; systemd restarts), 78 (unsafe runtime directory, socket problem; a
-//! restart does not help), 1 (anything else).
+//! 30 s; systemd restarts), 78 (unknown backend, unsafe runtime directory,
+//! socket problem; a restart does not help), 1 (anything else).
 
 pub mod backend;
 pub mod instance;
 pub mod integration;
 pub mod ipc;
 pub mod memory;
+mod reactions;
 mod requests;
 pub mod state;
 pub mod timer;
@@ -38,7 +40,7 @@ use horalux_core::config::Config;
 use horalux_core::paths;
 use horalux_core::style::StyleRegistry;
 
-use self::instance::{Acquired, Lock};
+use self::instance::{Claim, Instance};
 use self::ipc::Server;
 use self::state::{Clock, Daemon, Parts};
 use self::timer::RealtimeTimer;
@@ -65,17 +67,17 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
     let signals = Signals::new(&[Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP])
         .context("cannot set up signal handling")?;
 
-    let runtime = paths::runtime_dir();
-    if let Err(e) = instance::prepare_runtime_dir(&runtime) {
+    // A misspelt backend is a configuration error: say so, and do not let
+    // systemd retry it (`RestartPreventExitStatus=78`).
+    if let Err(e) = opts.backend.parse::<horalux_platform::BackendChoice>() {
         tracing::error!("{e}");
         return Ok(EXIT_CONFIG);
     }
-    let lock_path = paths::lock_path();
-    let lock = match Lock::acquire(&lock_path) {
-        Ok(Acquired::Lock(lock)) => lock,
-        Ok(Acquired::Running(pid)) => {
+    let instance = match Instance::claim() {
+        Ok(Claim::Owned(instance)) => instance,
+        Ok(Claim::Running(pid)) => {
             let pid = pid.map_or_else(String::new, |p| format!(" (pid {p})"));
-            println!("horalux: the daemon is already running{pid}");
+            crate::output::outln!("horalux: the daemon is already running{pid}");
             return Ok(0);
         }
         Err(e) => {
@@ -99,8 +101,7 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
         }
     };
 
-    let socket_path = paths::socket_path();
-    let listener = match instance::bind_socket(&socket_path) {
+    let listener = match instance.bind() {
         Ok(l) => l,
         Err(e) => {
             tracing::error!("{e}");
@@ -142,7 +143,7 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
         reopen,
         clock,
         config_path,
-        socket_path,
+        instance,
     };
     let mut daemon = Daemon::new(parts, config, warnings, styles);
     tracing::info!(
@@ -150,8 +151,9 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
         horalux_core::VERSION,
         std::process::id(),
         daemon.display.backend(),
-        daemon.socket_path.display()
+        daemon.instance.socket_path().display()
     );
+    daemon.watch_runtime();
     daemon.start();
     while daemon.exit.is_none() {
         if let Err(e) = event_loop.dispatch(None, &mut daemon) {
@@ -162,6 +164,5 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
     let code = daemon.exit.unwrap_or(0);
     daemon.shutdown();
     tracing::info!("stopped (status {code})");
-    drop(lock);
     Ok(code)
 }

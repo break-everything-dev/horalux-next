@@ -13,6 +13,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use horalux_core::color::Color;
 use horalux_core::config::persist;
 use horalux_core::config::{Config, Mode};
 use horalux_core::format::{self, Zone};
@@ -22,11 +23,12 @@ use horalux_core::style::StyleRegistry;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use super::backend::{Detached, Display, DisplayEvent, Painter};
+use super::backend::{Display, Painter};
+use super::instance::Instance;
 use super::ipc::Server;
-use super::timer::{RealtimeTimer, Wake};
+use super::timer::RealtimeTimer;
 use super::visibility::{View, Visibility};
-use super::watch::{WatchKind, Watcher};
+use super::watch::Watcher;
 
 /// How long settings changes wait before they are written (more changes in
 /// the meantime extend the wait, so a dragged slider is saved once).
@@ -35,13 +37,13 @@ const SAVE_DELAY_MS: i64 = 500;
 const FADE_STEP_MS: i64 = 25;
 /// After a time-zone change is noticed, wait this long (the file is often
 /// replaced in steps), forget jiff's cached zones and repaint.
-const TZ_RECHECK_MS: i64 = 1_100;
+pub(super) const TZ_RECHECK_MS: i64 = 1_100;
 /// Desktops write their settings in bursts: rebuild once, this long after
 /// the last accent-file event.
-const ACCENT_RECHECK_MS: i64 = 300;
+pub(super) const ACCENT_RECHECK_MS: i64 = 300;
 /// After the display connection is lost, try again after these delays (the
 /// last one repeats) ...
-const RECONNECT_DELAYS_MS: [i64; 6] = [250, 500, 1_000, 2_000, 4_000, 8_000];
+pub(super) const RECONNECT_DELAYS_MS: [i64; 6] = [250, 500, 1_000, 2_000, 4_000, 8_000];
 /// ... for this long, then exit with status 75.
 pub const RECONNECT_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -50,10 +52,10 @@ pub type Reopen = Box<dyn FnMut() -> anyhow::Result<Box<dyn Display>>>;
 
 /// Reconnecting to the display.
 #[derive(Debug, Clone, Copy)]
-struct Reconnect {
-    since: Instant,
-    attempts: usize,
-    next_at: Timestamp,
+pub(super) struct Reconnect {
+    pub(super) since: Instant,
+    pub(super) attempts: usize,
+    pub(super) next_at: Timestamp,
 }
 
 /// The daemon's wall clock: the real one, or shifted for tests
@@ -71,24 +73,29 @@ impl Clock {
 
     /// The current time.
     pub fn now(self) -> Timestamp {
-        Timestamp::now() + self.offset
+        shift(Timestamp::now(), self.offset)
     }
 
     /// The real instant at which this clock reads `t` (for the timer).
     pub fn to_real(self, t: Timestamp) -> Timestamp {
-        t - self.offset
+        shift(t, -self.offset)
     }
+}
+
+/// `t + by`, saturating at the ends of time instead of panicking.
+fn shift(t: Timestamp, by: SignedDuration) -> Timestamp {
+    t.checked_add(by).unwrap_or(if by.is_negative() { Timestamp::MIN } else { Timestamp::MAX })
 }
 
 /// What the display shows at the moment.
 #[derive(Debug, Clone, Copy, Default)]
-struct Shown {
-    visible: bool,
-    opacity: f32,
+pub(super) struct Shown {
+    pub(super) visible: bool,
+    pub(super) opacity: f32,
     /// The tick number last rendered.
-    tick: Option<i64>,
+    pub(super) tick: Option<i64>,
     /// Something other than the time changed: render again.
-    dirty: bool,
+    pub(super) dirty: bool,
 }
 
 /// The configuration in its three states.
@@ -120,8 +127,8 @@ pub struct Parts {
     pub clock: Clock,
     /// The configuration file.
     pub config_path: PathBuf,
-    /// The socket (removed at exit).
-    pub socket_path: PathBuf,
+    /// The lock and the socket's place.
+    pub instance: Instance,
 }
 
 /// The daemon: the calloop loop's data.
@@ -131,16 +138,22 @@ pub struct Daemon {
     pub(super) painter: Box<dyn Painter>,
     pub(super) display: Box<dyn Display>,
     pub(super) watcher: Option<Watcher>,
-    reopen: Reopen,
+    pub(super) reopen: Reopen,
     /// A display whose connection was lost, dropped at the next wake-up
     /// (never inside its own callback).
-    dead_display: Option<Box<dyn Display>>,
-    reconnect: Option<Reconnect>,
+    pub(super) dead_display: Option<Box<dyn Display>>,
+    pub(super) reconnect: Option<Reconnect>,
     /// How long to keep reconnecting ([`RECONNECT_WINDOW`]; shorter in tests).
     pub(super) reconnect_window: std::time::Duration,
     pub(super) clock: Clock,
     pub(super) config_path: PathBuf,
-    pub(super) socket_path: PathBuf,
+    pub(super) instance: Instance,
+    /// The socket is ours to remove at exit (not after another daemon took
+    /// over the session).
+    pub(super) owns_socket: bool,
+    /// The desktop's accent colour, read when the settings change or its
+    /// files do (never while drawing).
+    pub(super) accent: Color,
     pub(super) configs: Configs,
     /// Problems with the configuration (load, values, style, font).
     pub(super) warnings: Vec<String>,
@@ -149,10 +162,10 @@ pub struct Daemon {
     started: Instant,
     /// The font setting last checked, and its warning.
     font_checked: Option<((String, bool), Option<String>)>,
-    save_at: Option<Timestamp>,
-    tz_recheck_at: Option<Timestamp>,
-    accent_recheck_at: Option<Timestamp>,
-    shown: Shown,
+    pub(super) save_at: Option<Timestamp>,
+    pub(super) tz_recheck_at: Option<Timestamp>,
+    pub(super) accent_recheck_at: Option<Timestamp>,
+    pub(super) shown: Shown,
     announced: Option<(bool, bool)>,
     /// A new configuration was applied: return freed memory once it is drawn.
     release_after_present: bool,
@@ -191,7 +204,9 @@ impl Daemon {
             reconnect_window: RECONNECT_WINDOW,
             clock: parts.clock,
             config_path: parts.config_path,
-            socket_path: parts.socket_path,
+            instance: parts.instance,
+            owns_socket: true,
+            accent: horalux_core::desktop::DEFAULT_ACCENT,
             configs: Configs { on_disk: config.clone(), persistent: config.clone(), live: config },
             warnings,
             styles,
@@ -220,11 +235,17 @@ impl Daemon {
         &self.configs.live
     }
 
-    fn configure_painter(&mut self) {
+    /// Rebuild the picture for the live settings: resolve the style once,
+    /// with the accent read once (the drawing path does no I/O).
+    pub(super) fn configure_painter(&mut self) {
         self.zone = Zone::from_setting(&self.configs.live.clock.timezone);
-        let mut warnings = crate::settings::check(&self.configs.live, &self.styles);
-        warnings.extend(self.painter.configure(&self.configs.live, &self.styles));
-        warnings.extend(self.font_warning());
+        self.accent = horalux_core::desktop::accent();
+        let (style, style_warnings) =
+            self.styles.resolve_with_accent(&self.configs.live.appearance, Some(self.accent));
+        let family = style.font.family.clone();
+        let mut warnings = crate::settings::check(&self.configs.live, &self.styles, &style_warnings);
+        warnings.extend(self.painter.configure(&self.configs.live, style));
+        warnings.extend(self.font_warning(family));
         warnings.extend(crate::settings::output_warning(&self.configs.live, &self.display.outputs()));
         for w in &warnings {
             if !self.warnings.contains(w) {
@@ -243,45 +264,13 @@ impl Daemon {
         self.update_accent_watch();
     }
 
-    /// Watch the accent colour's files while the picture uses the accent.
-    fn update_accent_watch(&mut self) {
-        let want = self.painter.uses_accent();
-        let Some(w) = self.watcher.as_mut() else { return };
-        if want && !w.watching(WatchKind::Accent) {
-            let busy = horalux_core::desktop::kdeglobals_path();
-            let busy = busy.parent().unwrap_or(std::path::Path::new("/"));
-            w.watch_files(WatchKind::Accent, &horalux_core::desktop::accent_sources(), busy);
-            tracing::debug!("watching the desktop accent colour");
-        } else if !want && w.watching(WatchKind::Accent) {
-            w.unwatch(WatchKind::Accent);
-        }
-    }
-
-    /// File watches have events.
-    pub fn on_watch_ready(&mut self) {
-        let kinds = self.watcher.as_mut().map(Watcher::read).unwrap_or_default();
-        let now = self.clock.now();
-        for kind in kinds {
-            match kind {
-                WatchKind::TimeZone => {
-                    tracing::info!("the system time zone changed");
-                    self.tz_recheck_at = Some(now + SignedDuration::from_millis(TZ_RECHECK_MS));
-                }
-                WatchKind::Accent => {
-                    self.accent_recheck_at = Some(now + SignedDuration::from_millis(ACCENT_RECHECK_MS));
-                }
-            }
-        }
-        self.reconcile();
-    }
-
     /// Whether the font asked for is installed (looked up only when the
     /// font setting changes: listing fonts costs time and memory).
-    fn font_warning(&mut self) -> Option<String> {
-        let family = super::integration::font_family(&self.configs.live, &self.styles);
-        let key = (family, !self.configs.live.appearance.font.trim().is_empty());
+    fn font_warning(&mut self, family: String) -> Option<String> {
+        let overridden = !self.configs.live.appearance.font.trim().is_empty();
+        let key = (family, overridden);
         if self.font_checked.as_ref().map(|(k, _)| k) != Some(&key) {
-            let warning = super::integration::font_warning(&self.configs.live, &self.styles);
+            let warning = super::integration::font_warning_for_family(&key.0, overridden);
             self.font_checked = Some((key, warning));
         }
         self.font_checked.as_ref().and_then(|(_, w)| w.clone())
@@ -313,7 +302,7 @@ impl Daemon {
     }
 
     /// Write pending changes now. Errors are logged and kept as warnings.
-    pub fn save_now(&mut self) -> Result<(), String> {
+    pub fn save_now(&mut self) -> anyhow::Result<()> {
         self.save_at = None;
         let Configs { on_disk, persistent, .. } = &self.configs;
         if on_disk == persistent {
@@ -327,19 +316,32 @@ impl Daemon {
                 Ok(())
             }
             Err(e) => {
-                let msg = format!("cannot save the settings: {e}");
-                tracing::error!("{msg}");
-                if !self.warnings.contains(&msg) {
-                    self.warnings.push(msg.clone());
-                }
-                Err(msg)
+                tracing::error!("cannot save the settings: {e}");
+                let e = anyhow::Error::from(e);
+                self.note_save_problem(&e);
+                Err(e)
             }
         }
     }
 
+    /// Whether the settings could be saved right now (before a change is
+    /// accepted, so a client learns about an unwritable file at once).
+    pub fn check_writable(&self) -> anyhow::Result<()> {
+        Ok(persist::check_writable(&self.config_path)?)
+    }
+
+    /// Keep one "cannot save" warning for `status`, the latest.
+    pub(super) fn note_save_problem(&mut self, e: &anyhow::Error) {
+        self.warnings.retain(|w| !w.starts_with("cannot save"));
+        self.warnings.push(format!(
+            "cannot save the settings (changes are kept until `horalux save` works): {}",
+            crate::output::error_chain(e)
+        ));
+    }
+
     /// Re-read the configuration file and user styles (`reload`, SIGHUP).
     /// A file with a syntax error is reported and the current settings stay.
-    pub fn reload(&mut self) -> Result<Vec<String>, String> {
+    pub fn reload(&mut self) -> anyhow::Result<Vec<String>> {
         // Changes made over IPC but not yet written would be lost: write them
         // first (only the changed keys, so hand edits to others survive).
         if self.save_at.is_some() {
@@ -347,7 +349,7 @@ impl Daemon {
         }
         let (config, mut warnings) = Config::load(&self.config_path).map_err(|e| {
             tracing::error!("reload failed: {e}");
-            format!("{e}; keeping the current settings")
+            anyhow::anyhow!("{e}; keeping the current settings")
         })?;
         let (styles, style_warnings) = StyleRegistry::load(&horalux_core::paths::user_styles_dir());
         warnings.extend(style_warnings);
@@ -367,110 +369,6 @@ impl Daemon {
         self.server.broadcast(&Event::ConfigChanged { config: Box::new(self.configs.live.clone()) });
         self.reconcile();
         Ok(self.warnings.clone())
-    }
-
-    /// The timer fired, or the wall clock was set.
-    pub fn on_wake(&mut self, wake: Wake) {
-        let now = self.clock.now();
-        if wake == Wake::ClockChanged {
-            tracing::info!("the system clock was changed; recomputing");
-            self.timer.invalidate();
-            self.vis.clamp_flash(now);
-            self.shown.dirty = true;
-            if self.save_at.is_some() {
-                let _ = self.save_now();
-            }
-        }
-        if self.save_at.is_some_and(|t| t <= now) {
-            let _ = self.save_now();
-        }
-        if self.tz_recheck_at.is_some_and(|t| t <= now) {
-            self.tz_recheck_at = None;
-            // Forget cached zones (jiff keeps the system's for minutes) and
-            // read named ones again too: a tzdata update rewrites /etc/localtime.
-            horalux_core::tz::reset();
-            self.configure_painter();
-        }
-        if self.accent_recheck_at.is_some_and(|t| t <= now) {
-            self.accent_recheck_at = None;
-            tracing::info!("the desktop accent colour may have changed; redrawing");
-            self.configure_painter();
-        }
-        self.dead_display = None;
-        if self.reconnect.is_some_and(|r| r.next_at <= now) {
-            self.try_reconnect(now);
-        }
-        self.reconcile();
-    }
-
-    /// Something happened on the display side.
-    pub fn on_display_event(&mut self, event: DisplayEvent) {
-        match event {
-            DisplayEvent::Repaint => self.shown.dirty = true,
-            DisplayEvent::OutputsChanged => {
-                tracing::info!("monitors changed");
-                // `position.output` may match a monitor now, or no more.
-                self.configure_painter();
-                self.server.broadcast(&Event::OutputsChanged { outputs: self.display.outputs() });
-            }
-            DisplayEvent::Lost(reason) => {
-                if self.reconnect.is_some() {
-                    return;
-                }
-                tracing::warn!(
-                    "display connection lost: {reason}; trying to reconnect for {} s",
-                    self.reconnect_window.as_secs()
-                );
-                // Keep the dead display until the next wake-up: this runs
-                // inside its own callback.
-                self.dead_display = Some(std::mem::replace(&mut self.display, Box::new(Detached)));
-                self.shown = Shown::default();
-                let next_at = self.clock.now() + SignedDuration::from_millis(RECONNECT_DELAYS_MS[0]);
-                self.reconnect = Some(Reconnect { since: Instant::now(), attempts: 0, next_at });
-            }
-        }
-        self.reconcile();
-    }
-
-    fn try_reconnect(&mut self, now: Timestamp) {
-        let Some(mut r) = self.reconnect else { return };
-        r.attempts += 1;
-        match (self.reopen)() {
-            Ok(display) => {
-                tracing::info!("display connection restored (attempt {})", r.attempts);
-                self.display = display;
-                self.reconnect = None;
-                self.shown = Shown { dirty: true, ..Shown::default() };
-                self.configure_painter();
-                self.server
-                    .broadcast(&horalux_core::ipc::Event::OutputsChanged { outputs: self.display.outputs() });
-            }
-            Err(e) if r.since.elapsed() >= self.reconnect_window => {
-                tracing::error!("cannot reconnect to the display ({e:#}); exiting with status 75");
-                self.exit = Some(super::EXIT_TEMPFAIL);
-            }
-            Err(e) => {
-                let delay = RECONNECT_DELAYS_MS[r.attempts.min(RECONNECT_DELAYS_MS.len() - 1)];
-                tracing::debug!("reconnect attempt {} failed: {e:#}; next in {delay} ms", r.attempts);
-                r.next_at = now + SignedDuration::from_millis(delay);
-                self.reconnect = Some(r);
-            }
-        }
-    }
-
-    /// A signal arrived.
-    pub fn on_signal(&mut self, signal: calloop::signals::Signal) {
-        use calloop::signals::Signal;
-        match signal {
-            Signal::SIGHUP => {
-                tracing::info!("SIGHUP: reloading the configuration");
-                let _ = self.reload();
-            }
-            other => {
-                tracing::info!("{other:?}: shutting down");
-                self.exit = Some(0);
-            }
-        }
     }
 
     fn view(&self, now: Timestamp) -> View {
@@ -624,10 +522,14 @@ impl Daemon {
         self.server.flush_all_blocking();
         self.display.hide();
         self.timer.arm(None);
-        match std::fs::remove_file(&self.socket_path) {
+        if !self.owns_socket {
+            return;
+        }
+        let socket = self.instance.socket_path();
+        match std::fs::remove_file(socket) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => tracing::warn!("cannot remove {}: {e}", self.socket_path.display()),
+            Err(e) => tracing::warn!("cannot remove {}: {e}", socket.display()),
         }
     }
 }

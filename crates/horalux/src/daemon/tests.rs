@@ -13,6 +13,7 @@ use horalux_core::style::StyleRegistry;
 use jiff::{SignedDuration, Timestamp};
 
 use super::backend::{BoxPainter, NullDisplay};
+use super::instance::{Claim, Instance};
 use super::ipc::Server;
 use super::state::{Clock, Daemon, Parts};
 use super::timer::RealtimeTimer;
@@ -30,8 +31,12 @@ fn rig(name: &str, config: Config, fake_now: Option<&str>) -> Rig {
     std::fs::create_dir_all(&dir).unwrap();
     let event_loop: EventLoop<'static, Daemon> = EventLoop::try_new().unwrap();
     let handle = event_loop.handle();
-    let listener = std::os::unix::net::UnixListener::bind(dir.join("s.sock")).unwrap();
-    listener.set_nonblocking(true).unwrap();
+    let Ok(Claim::Owned(instance)) =
+        Instance::claim_in(dir.clone(), dir.join("daemon.lock"), dir.join("s.sock"))
+    else {
+        panic!("cannot claim {}", dir.display())
+    };
+    let listener = instance.bind().unwrap();
     let display = Rc::new(RefCell::new(NullDisplay::default()));
     let clock = fake_now.map(|t| Clock::starting_at(t.parse().unwrap())).unwrap_or_default();
     let parts = Parts {
@@ -53,7 +58,7 @@ fn rig(name: &str, config: Config, fake_now: Option<&str>) -> Rig {
         },
         clock,
         config_path: dir.join("config.toml"),
-        socket_path: dir.join("s.sock"),
+        instance,
     };
     let mut daemon = Daemon::new(parts, config, Vec::new(), StyleRegistry::builtin());
     daemon.start();
@@ -78,19 +83,21 @@ impl Drop for Rig {
 
 #[test]
 fn always_mode_renders_once_per_tick_and_sleeps_when_paused() {
-    let mut r = rig("always", Config::default(), None);
+    // Half a minute from the next tick, so the test never straddles one.
+    let mut r = rig("always", Config::default(), Some("2026-12-15T12:00:30Z"));
     assert!(r.display.borrow().visible);
     assert_eq!(r.display.borrow().presents, 1);
     // Events within the same minute do not re-render.
     r.daemon.reconcile();
     r.daemon.reconcile();
     assert_eq!(r.display.borrow().presents, 1);
-    // The only deadline is the next minute.
+    // The only deadline is the next minute (12:01:00 on the fake clock).
     let armed = r.daemon.timer.armed().unwrap();
     let wait = armed.duration_since(Timestamp::now());
-    assert!(wait > SignedDuration::ZERO && wait <= SignedDuration::from_secs(60), "{wait:?}");
-    assert_eq!(armed.subsec_nanosecond(), 0);
-    assert_eq!(armed.as_second() % 60, 0, "a whole minute");
+    assert!(wait > SignedDuration::from_secs(20) && wait <= SignedDuration::from_secs(30), "{wait:?}");
+    let fake = r.daemon.clock.now().checked_add(wait).unwrap();
+    let minute = "2026-12-15T12:01:00Z".parse::<Timestamp>().unwrap();
+    assert!(fake.duration_since(minute).abs() < SignedDuration::from_millis(100), "{fake}");
     // A settings change renders at once.
     let mut c = r.daemon.config().clone();
     c.clock.seconds = true;

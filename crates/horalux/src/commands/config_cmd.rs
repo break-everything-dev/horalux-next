@@ -17,7 +17,7 @@ use crate::settings;
 pub fn run(out: &Out, action: ConfigAction) -> Result<i32> {
     match action {
         ConfigAction::Path => {
-            println!("{}", paths::config_file().display());
+            crate::output::outln!("{}", paths::config_file().display());
             Ok(0)
         }
         ConfigAction::Show { defaults } => {
@@ -25,7 +25,7 @@ pub fn run(out: &Out, action: ConfigAction) -> Result<i32> {
             if out.json {
                 out.print_json(&config)?;
             } else {
-                print!("{}", config.to_toml_string());
+                crate::output::out!("{}", config.to_toml_string());
             }
             Ok(0)
         }
@@ -33,7 +33,7 @@ pub fn run(out: &Out, action: ConfigAction) -> Result<i32> {
         ConfigAction::Check => check(out),
         ConfigAction::Keys { markdown } => {
             if markdown {
-                print!("{}", keys_markdown());
+                crate::output::out!("{}", keys_markdown());
             } else if out.json {
                 let defaults = Config::default();
                 let keys: Vec<serde_json::Value> = KEYS
@@ -47,8 +47,8 @@ pub fn run(out: &Out, action: ConfigAction) -> Result<i32> {
             } else {
                 let width = KEYS.iter().map(|k| k.key.len()).max().unwrap_or(0);
                 for k in KEYS {
-                    println!("{}  {}", out.bold(&format!("{:width$}", k.key)), k.doc);
-                    println!("{:width$}  {}", "", out.dim(k.values));
+                    crate::output::outln!("{}  {}", out.bold(&format!("{:width$}", k.key)), k.doc);
+                    crate::output::outln!("{:width$}  {}", "", out.dim(k.values));
                 }
             }
             Ok(0)
@@ -92,7 +92,9 @@ fn check_report() -> CheckReport {
         Ok((config, warnings)) => {
             report.warnings = warnings;
             let styles = local_styles();
-            report.warnings.extend(settings::check(&config, &styles));
+            let (_, style_warnings) = styles.resolve(&config.appearance);
+            report.warnings.extend(settings::check(&config, &styles, &style_warnings));
+            report.warnings.extend(crate::daemon::integration::user_style_font_warnings(&styles));
             report.warnings.extend(crate::daemon::integration::font_warning(&config, &styles));
         }
         Err(e) => {
