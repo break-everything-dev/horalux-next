@@ -158,7 +158,7 @@ impl Analog {
             Numerals::Roman => 0.15,
             _ => 0.2,
         };
-        let mut style = s.primary();
+        let mut style = if roman { s.letters(s.primary()) } else { s.primary() };
         style.size = size_px / ctx.k;
         style.letter_spacing = if roman { -0.02 } else { 0.0 };
         style.transform = TextTransform::None;

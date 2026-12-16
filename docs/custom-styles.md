@@ -147,7 +147,11 @@ Two procedural fonts need no font file at all:
 | `builtin:dotmatrix` (also `builtin:vfd`, `builtin:led`) | 5 × 7 LED / VFD matrix with round dots | printable ASCII, `° · ’ –`, accented lowercase letters |
 
 Seven-segment displays cannot draw a legible M, so `builtin:segment` writes
-AM and PM the way digital alarm clocks do: `9:41 P`. Other characters fall
+AM and PM the way digital alarm clocks do: `9:41 P`. Nor can they spell
+words: text that is mostly letters (the word face, roman numerals, the
+binary face's labels) uses the style's `secondary.family` instead, or
+sans-serif when that is `builtin:segment` too. Times and dates keep the
+segments. Other characters fall
 back to a normal sans-serif font. `font.weight` sets the
 segment thickness or dot size. With `text.ghost` set, the unlit segments or
 dots are drawn too, like a real display:

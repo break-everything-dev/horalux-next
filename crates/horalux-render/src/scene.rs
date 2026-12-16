@@ -11,7 +11,7 @@ use horalux_core::format::{self, Formatter, Tick};
 use horalux_core::placement::{Align, Anchor};
 use horalux_core::style::{Style, StyleRegistry, TextAlign, TextTransform, Tiles};
 
-use crate::fonts::FontRequest;
+use crate::fonts::{FontRequest, Procedural};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -183,6 +183,20 @@ impl Scene {
     /// [`horalux_core::desktop::accent_sources`]).
     pub fn uses_accent(&self) -> bool {
         self.style.uses_accent
+    }
+
+    /// `style` for text that is mostly letters: the word face, roman
+    /// numerals and binary labels. Seven segments cannot draw words
+    /// legibly, so a `builtin:segment` font gives way to the secondary
+    /// font, or to sans-serif when that is seven-segment too.
+    pub(crate) fn letters(&self, mut style: LineStyle) -> LineStyle {
+        let segment = |f: &str| Procedural::from_family(f) == Some(Procedural::Segment);
+        if segment(&style.req.family) {
+            let secondary = self.secondary().req.family;
+            style.req.family = if segment(&secondary) { "sans-serif".into() } else { secondary };
+            style.ghost = None;
+        }
+        style
     }
 
     /// The main colour: the first colour of the text fill.

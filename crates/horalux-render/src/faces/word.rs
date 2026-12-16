@@ -50,7 +50,7 @@ impl Word {
     pub fn new(ctx: &mut Ctx<'_>, now: Timestamp) -> Self {
         let s = ctx.scene;
         let precision = s.clock.word.precision;
-        let mut style = s.primary();
+        let mut style = s.letters(s.primary());
         style.tiles = None;
         let lower = style.transform == TextTransform::Lower;
         let (mode, width, body_h);

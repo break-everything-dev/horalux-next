@@ -241,3 +241,26 @@ fn emoji_render_in_colour_when_a_colour_font_exists() {
         assert!(colourful.count() > 20, "a yellow face");
     }
 }
+
+#[test]
+fn seven_segment_styles_spell_words_in_a_real_font() {
+    let seg =
+        style("[font]\nfamily = \"builtin:segment\"\n[text]\nfill = \"#ffffff\"\nghost = \"#ffffff20\"\n");
+    let sans = style("[font]\nfamily = \"sans-serif\"\n[text]\nfill = \"#ffffff\"\nghost = \"#ffffff20\"\n");
+    let mut r = Renderer::new();
+    for layout in [horalux_core::config::WordLayout::Sentence, horalux_core::config::WordLayout::Grid] {
+        let mut c = config(Face::Word);
+        c.clock.word.layout = layout;
+        let (a, _) = Scene::with_style(&c, seg.clone());
+        let (b, _) = Scene::with_style(&c, sans.clone());
+        let (fa, fb) = (r.render(&a, at(6, 25, 0), Scale::ONE), r.render(&b, at(6, 25, 0), Scale::ONE));
+        assert_eq!(fa.pixels(), fb.pixels(), "{layout:?}: words use sans-serif, not segments");
+    }
+    // The digital face keeps its segments.
+    let (a, _) = Scene::with_style(&config(Face::Digital), seg);
+    let (b, _) = Scene::with_style(&config(Face::Digital), sans);
+    assert_ne!(
+        r.render(&a, at(6, 25, 0), Scale::ONE).pixels(),
+        r.render(&b, at(6, 25, 0), Scale::ONE).pixels()
+    );
+}

@@ -65,7 +65,7 @@ impl Binary {
         let h12 = s.clock.time == TimeFormat::H12;
         let units: u8 = if s.clock.seconds { 3 } else { 2 };
         let labels_on = s.clock.binary.labels;
-        let mut label_style = s.secondary();
+        let mut label_style = s.letters(s.secondary());
         label_style.size = (dot * 0.8 / ctx.k).max(label_style.size * 0.75);
         label_style.transform = TextTransform::None;
         label_style.letter_spacing = 0.0;
