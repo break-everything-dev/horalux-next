@@ -20,6 +20,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
+use horalux_core::color::Color;
 use horalux_core::config::{Config, Face};
 use horalux_core::format::Zone;
 use horalux_core::frame::{Frame, Scale};
@@ -89,6 +90,7 @@ impl std::fmt::Debug for Rendered {
 
 struct Job {
     config: Config,
+    accent: Color,
     now: Timestamp,
     scale: f32,
 }
@@ -136,6 +138,10 @@ pub struct Renders {
     ctx: egui::Context,
     main: Option<Rendered>,
     main_key: Option<u64>,
+    /// What the current main request was made from.
+    main_inputs: Option<(Config, (i64, u32, Color))>,
+    main_serial: u64,
+    accent: Color,
     main_failed: bool,
     thumbs: HashMap<ThumbKey, Option<Rendered>>,
     pending: HashSet<ThumbKey>,
@@ -174,6 +180,9 @@ impl Renders {
             ctx: ctx.clone(),
             main: None,
             main_key: None,
+            main_inputs: None,
+            main_serial: 0,
+            accent: horalux_core::desktop::DEFAULT_ACCENT,
             main_failed: false,
             thumbs: HashMap::new(),
             pending: HashSet::new(),
@@ -224,14 +233,24 @@ impl Renders {
     /// window's pixels per point). Requests a new render when the inputs
     /// changed; until it arrives the previous one is returned.
     pub fn main(&mut self, config: &Config, now: Timestamp, scale: f32) -> Option<&Rendered> {
-        let key = hash_of(&(config.to_toml_string(), now.as_second(), scale.to_bits()));
-        if self.main_key != Some(key) {
+        let inputs = (now.as_second(), scale.to_bits(), self.accent);
+        if self.main_inputs.as_ref().is_none_or(|(c, i)| c != config || *i != inputs) {
+            self.main_inputs = Some((config.clone(), inputs));
+            self.main_serial += 1;
+            let key = self.main_serial;
             self.main_key = Some(key);
             let mut q = lock(&self.shared);
-            q.main = Some((key, Job { config: config.clone(), now, scale }));
+            q.main = Some((key, Job { config: config.clone(), accent: self.accent, now, scale }));
             self.shared.1.notify_one();
         }
         self.main.as_ref()
+    }
+
+    /// The desktop's accent colour, for styles that use `"accent"`. The
+    /// window reads it off the UI thread (at start and when it regains
+    /// focus) and hands it over here, so rendering never asks the desktop.
+    pub fn set_accent(&mut self, accent: Color) {
+        self.accent = accent;
     }
 
     /// Whether the last main render failed (nothing to draw).
@@ -262,7 +281,7 @@ impl Renders {
         make: impl FnOnce() -> Config,
     ) -> Option<&Rendered> {
         let today = TimeZone::system().to_datetime(Timestamp::now()).date();
-        let group = hash_of(&(basis, today));
+        let group = hash_of(&(basis, today, self.accent));
         let measured = self.measured.get(&(kind.clone(), group)).cloned();
         let scale = match &measured {
             Some((content, _)) if content.width() > 0.5 && content.height() > 0.5 => {
@@ -277,7 +296,7 @@ impl Renders {
             let config = make();
             let now = sample_time(&config);
             let mut q = lock(&self.shared);
-            q.thumbs.push_back((key.clone(), Job { config, now, scale }));
+            q.thumbs.push_back((key.clone(), Job { config, accent: self.accent, now, scale }));
             self.shared.1.notify_one();
             self.pending.insert(key.clone());
         }
@@ -359,7 +378,8 @@ fn render_loop(shared: &Shared, registry: &StyleRegistry, out: &Sender<Done>, ct
             Some(job) => {
                 let renderer =
                     if matches!(slot, Slot::Main(_)) { &mut main_renderer } else { &mut thumb_renderer };
-                let (frame, warnings) = backend::render(renderer, &job.config, registry, job.now, job.scale);
+                let (frame, warnings) =
+                    backend::render(renderer, &job.config, registry, job.accent, job.now, job.scale);
                 let image = frame.map(|frame| {
                     let size = Vec2::new(frame.width() as f32, frame.height() as f32) / job.scale;
                     let content = frame.content_bounds().map_or(
@@ -401,6 +421,7 @@ pub fn scale_for(pixels_per_point: f32) -> Scale {
 
 /// The bridge to `horalux-render`.
 mod backend {
+    use horalux_core::color::Color;
     use horalux_core::config::Config;
     use horalux_core::frame::Frame;
     use horalux_core::style::StyleRegistry;
@@ -415,10 +436,14 @@ mod backend {
         renderer: &mut Renderer,
         config: &Config,
         registry: &StyleRegistry,
+        accent: Color,
         now: Timestamp,
         scale: f32,
     ) -> (Option<Frame>, Vec<String>) {
-        let (scene, warnings) = Scene::new(config, registry);
+        // The accent is given, so resolving the style never asks the desktop.
+        let (style, mut warnings) = registry.resolve_with_accent(&config.appearance, Some(accent));
+        let (scene, w) = Scene::with_style(config, style);
+        warnings.extend(w);
         let frame = renderer.render(&scene, now, super::scale_for(scale));
         if frame.is_empty() {
             tracing::debug!("nothing to draw for this scene: {warnings:?}");

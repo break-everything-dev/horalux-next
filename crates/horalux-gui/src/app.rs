@@ -240,9 +240,10 @@ impl HoraluxApp {
         let system = self.look.theme.or_else(|| ctx.system_theme());
         let theme = self.appearance().resolve(system);
         let base = if theme == Theme::Dark { theme::DARK } else { theme::LIGHT };
-        let tokens = self.look.accent.map_or(base, |a| base.with_accent(a));
+        let accent = self.look.accent.map(|c| egui::Color32::from_rgb(c.r, c.g, c.b));
+        let tokens = accent.map_or(base, |a| base.with_accent(a));
         if self.applied != Some((theme, tokens)) {
-            let (dark, light) = match self.look.accent {
+            let (dark, light) = match accent {
                 Some(a) => (theme::DARK.with_accent(a), theme::LIGHT.with_accent(a)),
                 None => (theme::DARK, theme::LIGHT),
             };
@@ -251,6 +252,12 @@ impl HoraluxApp {
             self.applied = Some((theme, tokens));
             self.tokens = tokens;
         }
+    }
+
+    /// The desktop's accent as last read off the UI thread (Breeze blue
+    /// until then, and when the desktop has none).
+    pub(crate) fn look_accent(&self) -> horalux_core::color::Color {
+        self.look.accent.unwrap_or(horalux_core::desktop::DEFAULT_ACCENT)
     }
 
     /// Show a toast.
@@ -399,6 +406,8 @@ impl HoraluxApp {
             self.look = look;
             self.look_rx = None;
             self.apply_theme(ctx);
+            // Clock styles that use "accent" follow the desktop too.
+            self.renders.set_accent(look.accent.unwrap_or(horalux_core::desktop::DEFAULT_ACCENT));
         }
         if let Some(since) = self.starting_since {
             if now.duration_since(since) >= START_TIMEOUT {

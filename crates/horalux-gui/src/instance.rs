@@ -9,12 +9,13 @@
 //! [`crate::activate`]).
 //!
 //! The lock goes away with the process, so a crashed window never blocks the
-//! next one; only the lock holder removes a stale socket. Connections from
-//! other users are refused (`SO_PEERCRED`), like the daemon's.
+//! next one; only the lock holder removes a stale socket. The directory must
+//! be private to us (as the daemon's runtime directory), and both sides
+//! refuse a peer of another user (`SO_PEERCRED`), like the daemon's clients.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -95,12 +96,10 @@ fn valid_token(t: &str) -> bool {
 /// forward.
 pub fn claim(daemon_socket: &Path) -> std::io::Result<Claim> {
     let (lock_path, socket) = paths_for(daemon_socket);
-    if let Some(dir) = lock_path.parent()
-        && !dir.exists()
-    {
-        std::fs::create_dir_all(dir)?;
-        std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    }
+    // The lock and the socket live next to the daemon's socket, in a
+    // directory that must be ours alone (another user who owns or can write
+    // to it could take the token or keep the window from opening).
+    private_dir(lock_path.parent().unwrap_or(Path::new("/")))?;
     let lock =
         std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&lock_path)?;
     match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
@@ -149,6 +148,43 @@ fn serve(listener: &UnixListener, tx: &Sender<Activation>, waker: &Waker) {
     }
 }
 
+/// Make sure `dir` exists and is private to us: a real directory (not a
+/// link), owned by this user, with no access for group or others. A missing
+/// directory is created with mode 0700, with its parents only under
+/// `XDG_RUNTIME_DIR` or `HORALUX_RUNTIME_DIR` (never in `/tmp`). Unlike the
+/// daemon, the window never changes the mode of an existing directory: it
+/// refuses it, and opens without the single-instance hand-over.
+///
+/// The same rules as the daemon's runtime directory (`horalux::daemon::
+/// instance::prepare_runtime_dir`); to be replaced by the shared core helper.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    if (set("XDG_RUNTIME_DIR") || set("HORALUX_RUNTIME_DIR"))
+        && let Some(parent) = dir.parent()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    match rustix::fs::mkdir(dir, rustix::fs::Mode::from_raw_mode(0o700)) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let meta = std::fs::symlink_metadata(dir)?;
+    let refuse = |why: String| {
+        Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {why}", dir.display())))
+    };
+    if !meta.file_type().is_dir() {
+        return refuse("not a directory".into());
+    }
+    let uid = horalux_core::paths::current_uid();
+    if meta.uid() != uid {
+        return refuse(format!("owned by uid {}, not by you (uid {uid})", meta.uid()));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return refuse(format!("accessible by other users (mode {:o})", meta.mode() & 0o777));
+    }
+    Ok(())
+}
+
 /// `activate <token>` or `activate -`.
 fn parse(line: &str) -> Option<Activation> {
     let rest = line.trim().strip_prefix("activate")?;
@@ -166,6 +202,14 @@ fn forward(socket: &Path, token: Option<String>) -> std::io::Result<()> {
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }
     };
+    // Hand the token only to a window of ours (`SO_PEERCRED`).
+    let uid = peer_uid(&stream)?;
+    if !is_trusted_uid(uid) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{} is served by another user (uid {uid})", socket.display()),
+        ));
+    }
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let line = format!("activate {}\n", token.as_deref().unwrap_or("-"));
     (&stream).write_all(line.as_bytes())?;
@@ -182,7 +226,26 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("horalux-gui-instance-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         dir.join("horalux.sock")
+    }
+
+    #[test]
+    fn shared_directories_are_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let socket = temp_socket("shared");
+        let dir = socket.parent().unwrap().to_owned();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let err = claim(&socket).unwrap_err();
+        assert!(err.to_string().contains("accessible by other users"), "{err}");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(claim(&socket).unwrap(), Claim::Primary(_)));
+        // A link is not a directory of ours.
+        let link = dir.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(claim(&link.join("horalux.sock")).is_err());
+        let _ = std::fs::remove_file(&link);
     }
 
     #[test]

@@ -71,7 +71,9 @@ mod wayland {
         }
     }
 
-    /// `xdg_activation_v1.activate(token, surface)` for this window.
+    /// `xdg_activation_v1.activate(token, surface)` for this window. The
+    /// GUI's only `unsafe` code (two FFI handle conversions; review L1).
+    #[allow(unsafe_code)]
     pub fn activate(frame: &eframe::Frame, token: &str) -> Result<(), String> {
         let display = frame.display_handle().map_err(|e| e.to_string())?.as_raw();
         let window = frame.window_handle().map_err(|e| e.to_string())?.as_raw();

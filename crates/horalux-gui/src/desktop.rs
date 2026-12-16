@@ -20,8 +20,9 @@ use eframe::egui::{Color32, Theme};
 pub struct DesktopLook {
     /// Light or dark, if the desktop says.
     pub theme: Option<Theme>,
-    /// The accent colour (KDE Plasma, GNOME 47+).
-    pub accent: Option<Color32>,
+    /// The accent colour (KDE Plasma, GNOME 47+), for this window's own
+    /// accent and for clock styles that use `"accent"`.
+    pub accent: Option<horalux_core::color::Color>,
 }
 
 /// Ask the desktop (blocking; spawns `busctl`/`gdbus`/`gsettings`).
@@ -32,7 +33,7 @@ pub fn detect() -> DesktopLook {
         .or_else(|| kdeglobals.as_deref().and_then(kde_theme))
         .or_else(gsettings_color_scheme);
     // The same accent the clock's "accent" colours use (KDE, then GNOME 47+).
-    let accent = horalux_core::desktop::accent_color().map(|c| Color32::from_rgb(c.r, c.g, c.b));
+    let accent = horalux_core::desktop::accent_color();
     DesktopLook { theme, accent }
 }
 

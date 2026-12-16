@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Align2, Color32, Id, Key, Rect, RichText, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use horalux_core::config::{Appearance, Config, limits};
-use horalux_core::style::{Style, StyleInfo, merge_tables};
+use horalux_core::style::{Style, StyleInfo, merge_tables, substitute_accent};
 
 use crate::app::HoraluxApp;
 use crate::paint::{self, Icon};
@@ -35,6 +35,8 @@ pub struct StyleUi {
     pub sync_override: bool,
     /// The advanced section is open.
     pub advanced_open: bool,
+    /// The chosen style's font and colour (see `style_facts`).
+    facts: Option<StyleFacts>,
     synced: bool,
 }
 
@@ -82,8 +84,22 @@ pub fn parse_override(text: &str, style_table: Option<&toml::Table>) -> Result<t
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_owned())?;
     let mut merged = style_table.cloned().unwrap_or_default();
     merge_tables(&mut merged, &table);
+    // "accent" colours are valid; any colour stands in for the check.
+    substitute_accent(&mut merged, &mut || horalux_core::desktop::DEFAULT_ACCENT);
     Style::from_table(merged)?;
     Ok(table)
+}
+
+/// What the Adjust rows show about the chosen style, resolved once per
+/// change of the style, its override or the accent (not every frame).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StyleFacts {
+    /// For what it was resolved: style id, override, accent.
+    key: (String, toml::Table, horalux_core::color::Color),
+    /// The style's first font family.
+    pub font: String,
+    /// The style's main colour.
+    pub color: Color32,
 }
 
 impl HoraluxApp {
@@ -234,15 +250,26 @@ impl HoraluxApp {
         }
     }
 
-    fn tweaks(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config) {
-        let (style, _) = self.registry.resolve(&Appearance {
-            font: String::new(),
-            color: None,
-            ..config.appearance.clone()
-        });
+    /// The chosen style's font and colour, resolved again only when the
+    /// style, its override or the desktop accent changed.
+    fn style_facts(&mut self, appearance: &Appearance) -> StyleFacts {
+        let accent = self.look_accent();
+        let key = (appearance.style.clone(), appearance.style_override.clone(), accent);
+        if let Some(f) = self.ui.style.facts.as_ref().filter(|f| f.key == key) {
+            return f.clone();
+        }
+        let plain = Appearance { font: String::new(), color: None, ..appearance.clone() };
+        let (style, _) = self.registry.resolve_with_accent(&plain, Some(accent));
         // A style may list fallbacks ("Inter,Noto Sans,sans-serif"); name the first.
-        let style_font = style.font.family.split(',').next().unwrap_or("").trim().to_owned();
-        let style_color = pickers::to_color32(style.text.fill.primary());
+        let font = style.font.family.split(',').next().unwrap_or("").trim().to_owned();
+        let facts = StyleFacts { key, font, color: pickers::to_color32(style.text.fill.primary()) };
+        self.ui.style.facts = Some(facts.clone());
+        facts
+    }
+
+    fn tweaks(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config) {
+        let facts = self.style_facts(&config.appearance);
+        let (style_font, style_color) = (facts.font, facts.color);
         let font_help = if config.appearance.font.is_empty() {
             format!("The style's font: {style_font}")
         } else {
@@ -569,6 +596,7 @@ mod tests {
     #[test]
     fn overrides_are_checked_against_the_schema() {
         assert!(parse_override("text.size = 56", None).is_ok());
+        assert!(parse_override("text.fill = \"accent/60\"", None).is_ok(), "accent colours are valid");
         assert!(parse_override("", None).unwrap().is_empty());
         assert!(parse_override("text = 5", None).is_err(), "a table expected");
         assert!(parse_override("[text\nsize = 1", None).is_err(), "syntax");
