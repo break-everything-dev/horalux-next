@@ -64,6 +64,25 @@ pub struct Rendered {
     /// The visible part (shadows and glows included, transparent margins
     /// excluded), in points relative to the image's top-left corner.
     pub content: Rect,
+    /// How the overlay places this frame, in logical px.
+    pub footprint: Footprint,
+}
+
+/// A frame's size and effect margins (`[top, right, bottom, left]`) in
+/// logical px: the inputs of [`horalux_core::placement::place_frame`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Footprint {
+    /// The whole frame, margins included.
+    pub size: (u32, u32),
+    /// Shadow and glow margins outside the visible clock.
+    pub insets: [u32; 4],
+}
+
+impl Footprint {
+    /// What the overlay would use for `frame`.
+    pub fn of(frame: &Frame) -> Self {
+        Self { size: frame.logical_size(), insets: frame.logical_insets().map(|v| v.max(0).unsigned_abs()) }
+    }
 }
 
 impl Rendered {
@@ -101,9 +120,17 @@ enum Slot {
     Fonts,
 }
 
+/// A finished picture, before upload.
+struct Picture {
+    image: ColorImage,
+    size: Vec2,
+    content: Rect,
+    footprint: Footprint,
+}
+
 struct Done {
     slot: Slot,
-    image: Option<(ColorImage, Vec2, Rect)>,
+    image: Option<Picture>,
     warnings: Vec<String>,
     fonts: Vec<FontChoice>,
 }
@@ -198,10 +225,11 @@ impl Renders {
     /// Upload finished renders. Call once per frame.
     pub fn poll(&mut self) {
         while let Ok(done) = self.done.try_recv() {
-            let rendered = done.image.map(|(image, size, content)| Rendered {
-                texture: self.ctx.load_texture("horalux-clock", image, TextureOptions::LINEAR),
-                size,
-                content,
+            let rendered = done.image.map(|p| Rendered {
+                texture: self.ctx.load_texture("horalux-clock", p.image, TextureOptions::LINEAR),
+                size: p.size,
+                content: p.content,
+                footprint: p.footprint,
             });
             match done.slot {
                 Slot::Main(key) => {
@@ -391,7 +419,7 @@ fn render_loop(shared: &Shared, registry: &StyleRegistry, out: &Sender<Done>, ct
                             )
                         },
                     );
-                    (to_image(&frame), size, content)
+                    Picture { image: to_image(&frame), size, content, footprint: Footprint::of(&frame) }
                 });
                 Done { slot, image, warnings, fonts: Vec::new() }
             }
@@ -491,6 +519,7 @@ mod tests {
             texture: tex,
             size: Vec2::new(200.0, 100.0),
             content: Rect::from_min_size(egui::pos2(20.0, 10.0), Vec2::new(100.0, 50.0)),
+            footprint: Footprint { size: (200, 100), insets: [0; 4] },
         };
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(400.0, 400.0));
         let (img, fit) = r.place_in(area);

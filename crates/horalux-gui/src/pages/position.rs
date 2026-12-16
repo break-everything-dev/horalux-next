@@ -11,6 +11,7 @@ use horalux_core::placement::{self, Align as Axis, Anchor};
 use crate::app::HoraluxApp;
 use crate::paint::Icon;
 use crate::pickers::{self, PickItem};
+use crate::render::Footprint;
 use crate::stage;
 use crate::theme::{Tokens, fade, font, radius, space};
 use crate::widgets::{self, setting_row};
@@ -53,6 +54,27 @@ pub fn offset_delta(anchor: Anchor, delta: [i32; 2]) -> [i32; 2] {
 
 fn clamp_offset(v: i32) -> i32 {
     v.clamp(*limits::OFFSET.start(), *limits::OFFSET.end())
+}
+
+/// Where the overlay puts a frame of `footprint` on monitor `o`, which the
+/// map draws as `screen`: the whole frame (to be drawn clipped to `screen`)
+/// and the visible clock on the monitor. `None` if it is off the monitor.
+fn clock_on(o: &OutputInfo, screen: Rect, config: &Config, footprint: Footprint) -> Option<(Rect, Rect)> {
+    let offset = (config.position.offset[0], config.position.offset[1]);
+    let p =
+        placement::place_frame(config.position.anchor, offset, o.rect(), footprint.size, footprint.insets)?;
+    // The monitor's own scale on the map, so that the clock lands exactly
+    // inside the monitor as drawn (slightly inset from the desktop's box).
+    let (sx, sy) = (screen.width() / o.width.max(1) as f32, screen.height() / o.height.max(1) as f32);
+    let (fx, fy) = p.frame_origin();
+    let (dx, dy) = (i64::from(fx) - i64::from(o.x), i64::from(fy) - i64::from(o.y));
+    let origin = screen.min + vec2(dx as f32 * sx, dy as f32 * sy);
+    let at = |x: u32, y: u32| origin + vec2(x as f32 * sx, y as f32 * sy);
+    let ((w, h), [t, r, b, l]) = (footprint.size, footprint.insets);
+    let frame = Rect::from_min_max(at(0, 0), at(w, h));
+    let visible =
+        Rect::from_min_max(at(l, t), at(w.saturating_sub(r), h.saturating_sub(b))).intersect(screen);
+    Some((frame, if visible.is_positive() { visible } else { frame.intersect(screen) }))
 }
 
 impl HoraluxApp {
@@ -111,13 +133,15 @@ impl HoraluxApp {
         let origin = area.center() - desk / 2.0;
         let to_screen = |x: i32, y: i32| origin + vec2((x - x0) as f32 * k, (y - y0) as f32 * k);
 
-        // The clock's size: from the rendered preview, else a typical size.
-        let clock =
-            self.renders.main(config, jiff::Timestamp::now(), ui.ctx().pixels_per_point()).map(|r| r.size);
-        let clock = clock.unwrap_or(vec2(150.0, 56.0));
-        let size = (clock.x.round().max(1.0) as u32, clock.y.round().max(1.0) as u32);
-        let mut clock_rects = Vec::new();
-        let mut monitors_with_clock = Vec::new();
+        // The clock as the overlay places it (the same engine): the visible
+        // clock `offset` from the anchored edges, its shadow margins around
+        // it, cut off at the monitor's edges. Before the first render, a
+        // typical size without margins.
+        let rendered =
+            self.renders.main(config, jiff::Timestamp::now(), ui.ctx().pixels_per_point()).cloned();
+        let footprint =
+            rendered.as_ref().map_or(Footprint { size: (150, 56), insets: [0; 4] }, |r| r.footprint);
+        let mut clocks = Vec::new();
         for (i, o) in outputs.iter().enumerate() {
             let r = Rect::from_min_max(
                 to_screen(o.x, o.y),
@@ -143,30 +167,17 @@ impl HoraluxApp {
             );
             painter.rect_filled(pill, 8.0, Color32::from_black_alpha(120));
             painter.galley(pill.min + vec2(6.0, 2.0), galley, Color32::WHITE);
-            if target {
-                monitors_with_clock.push(r);
-                let (cx, cy) = placement::place(
-                    config.position.anchor,
-                    (config.position.offset[0], config.position.offset[1]),
-                    o.rect(),
-                    size,
-                );
-                let c =
-                    Rect::from_min_max(to_screen(cx, cy), to_screen(cx + size.0 as i32, cy + size.1 as i32));
-                clock_rects.push(c);
+            if target && let Some(clock) = clock_on(o, r, config, footprint) {
+                clocks.push((r, clock));
             }
         }
         let dragging = response.dragged();
-        // The clock itself, drawn at the diagram's scale inside a highlight
-        // that stays big enough to see and grab.
-        let rendered =
-            self.renders.main(config, jiff::Timestamp::now(), ui.ctx().pixels_per_point()).cloned();
         let hover = response.hover_pos();
-        for (c, monitor) in clock_rects.iter().zip(&monitors_with_clock) {
-            // A handle at least 44×24 around the clock (which is often only a
+        for (monitor, (frame, visible)) in &clocks {
+            // A handle at least 44×24 around the visible clock (often only a
             // few pixels at this scale), kept inside its monitor.
-            let size = (c.size() + vec2(10.0, 8.0)).max(vec2(HANDLE.x, HANDLE.y));
-            let mut handle = Rect::from_center_size(c.center(), size);
+            let size = (visible.size() + vec2(10.0, 8.0)).max(vec2(HANDLE.x, HANDLE.y));
+            let mut handle = Rect::from_center_size(visible.center(), size);
             let shift_x =
                 (monitor.left() - handle.left()).max(0.0) + (monitor.right() - handle.right()).min(0.0);
             let shift_y =
@@ -175,17 +186,14 @@ impl HoraluxApp {
             let hot = dragging || hover.is_some_and(|p| handle.contains(p));
             painter.rect_filled(handle, 6.0, fade(tokens.accent, if hot { 0.55 } else { 0.32 }));
             painter.rect_stroke(handle, 6.0, Stroke::new(1.5_f32, tokens.accent), StrokeKind::Inside);
+            let screen = ui.painter_at(*monitor);
             match &rendered {
                 Some(r) => {
-                    painter.image(
-                        r.texture.id(),
-                        *c,
-                        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
+                    let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    screen.image(r.texture.id(), *frame, uv, Color32::WHITE);
                 }
                 None => {
-                    painter.rect_filled(*c, 2.0, tokens.accent);
+                    screen.rect_filled(*visible, 2.0, tokens.accent);
                 }
             }
         }
@@ -401,6 +409,30 @@ mod tests {
         assert_eq!(targets(&OutputSelector::Name("DP-1".into()), &outs), vec![0]);
         assert_eq!(targets(&OutputSelector::Index(5), &outs), Vec::<usize>::new());
         assert!(targets(&OutputSelector::All, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_map_places_the_visible_clock_like_the_overlay() {
+        // 1920×1080 drawn at a tenth; a 300×100 frame with 20 px shadow margins.
+        let o = out("DP-1", true);
+        let screen = Rect::from_min_size(egui::pos2(10.0, 10.0), vec2(192.0, 108.0));
+        let shadowed = Footprint { size: (300, 100), insets: [20; 4] };
+        let mut config = Config::default();
+        config.position.anchor = Anchor::BottomLeft;
+        config.position.offset = [0, 0];
+        // At offset 0 the visible clock is flush with the corner and the
+        // shadow sticks out (cut off by the clip).
+        let (frame, visible) = clock_on(&o, screen, &config, shadowed).unwrap();
+        assert!((frame.min.x - 8.0).abs() < 1e-3 && (frame.max.y - 120.0).abs() < 1e-3, "{frame:?}");
+        assert!((visible.min.x - 10.0).abs() < 1e-3 && (visible.max.y - 118.0).abs() < 1e-3, "{visible:?}");
+        assert!((visible.width() - 26.0).abs() < 1e-3 && (visible.height() - 6.0).abs() < 1e-3);
+        // An offset of 24 is measured to the visible clock, not the frame.
+        config.position.offset = [24, 24];
+        let (_, visible) = clock_on(&o, screen, &config, shadowed).unwrap();
+        assert!((visible.min.x - 12.4).abs() < 1e-3 && (visible.max.y - 115.6).abs() < 1e-3, "{visible:?}");
+        // Pushed entirely off the monitor: nothing to draw.
+        config.position.offset = [-2000, 0];
+        assert!(clock_on(&o, screen, &config, shadowed).is_none());
     }
 
     #[test]
