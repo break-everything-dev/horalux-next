@@ -40,7 +40,7 @@ mod scene;
 mod text;
 
 pub use fonts::procedural::BUILTIN_FAMILIES;
-pub use fonts::{FontFamily, list_font_families};
+pub use fonts::{FontFamily, GENERIC_FAMILIES, is_generic_family, list_font_families};
 pub use renderer::{MAX_SIDE, Renderer, encode_png};
 pub use sample::{TextSampler, render_text_sample};
 pub use scene::Scene;

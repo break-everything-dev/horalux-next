@@ -106,10 +106,30 @@ pub(crate) struct FontDb {
     warned: Vec<String>,
 }
 
-/// Generic family names fontconfig maps to a configured default; asking for
-/// them never warrants a "font not found" warning.
-const GENERIC: [&str; 9] =
-    ["sans-serif", "sans", "serif", "monospace", "mono", "system-ui", "ui-sans-serif", "cursive", "fantasy"];
+/// Generic family names: fontconfig maps each to a configured default, so
+/// they are always "installed". The single list for the whole project.
+pub const GENERIC_FAMILIES: [&str; 13] = [
+    "sans-serif",
+    "sans",
+    "serif",
+    "monospace",
+    "mono",
+    "system-ui",
+    "ui-sans-serif",
+    "ui-serif",
+    "ui-monospace",
+    "cursive",
+    "fantasy",
+    "emoji",
+    "math",
+];
+
+/// Whether `family` (one name, any case) is a generic family such as
+/// `sans-serif` (see [`GENERIC_FAMILIES`]).
+pub fn is_generic_family(family: &str) -> bool {
+    let f = family.trim();
+    GENERIC_FAMILIES.iter().any(|g| g.eq_ignore_ascii_case(f))
+}
 
 impl FontDb {
     /// An empty database.
@@ -248,7 +268,7 @@ impl FontDb {
         // warn only when none of them was found and none is generic.
         let families: Vec<&str> = asked.split(':').next().unwrap_or("").split(',').map(str::trim).collect();
         let fine = families.iter().any(|f| {
-            f.is_empty() || f.eq_ignore_ascii_case(got) || GENERIC.iter().any(|g| g.eq_ignore_ascii_case(f))
+            f.is_empty() || f.eq_ignore_ascii_case(got) || is_generic_family(f)
         });
         if fine || self.warned.iter().any(|w| w == asked) {
             return;
@@ -518,6 +538,16 @@ mod tests {
         db.end_batch();
         db.retain(&[]);
         assert!(db.faces.is_empty());
+    }
+
+    #[test]
+    fn generic_families() {
+        for g in ["sans-serif", "Monospace", " serif ", "cursive", "emoji"] {
+            assert!(is_generic_family(g), "{g}");
+        }
+        for f in ["Inter", "sans-serif-bold", "", "builtin:segment"] {
+            assert!(!is_generic_family(f), "{f}");
+        }
     }
 
     #[test]
