@@ -6,7 +6,8 @@
 # native Wayland window, plus a control.
 #
 # Headless Mutter offers no screenshot path here (ScreenCast needs PipeWire),
-# so placement is checked from the X window geometry, not from pixels.
+# so placement is checked from the X window geometry, not from pixels, and
+# the desktop layer's stacking from _NET_CLIENT_LIST_STACKING.
 #
 # Usage: scripts/verify-gnome.sh
 # Needs: mutter 42+ with Xwayland, xwininfo, a Python with PyGObject (gi).
@@ -86,7 +87,7 @@ for a in $ANCHORS; do
 done
 
 env -u DISPLAY "$EX/wl_click_logger" 996633 ${SW}x${SH} >"$OUT/logger.log" 2>&1 &
-PIDS+=("$!")
+WL_LOGGER=$!; PIDS+=("$!")
 wait_for "$OUT/logger.log" CONFIGURED 10
 sleep 1
 demo main --anchor center --offset 0,0 --size 400x200 --seconds 120 || ko "overlay did not start"
@@ -110,5 +111,66 @@ sleep 1.5
 b=$(clicks); bx=$(grep -c '^CLICK' "$OUT/x-control.log"); rd click:640,360
 expect "control: an ordinary X11 window above takes the click (X window / Wayland window)" \
     "$(($(grep -c '^CLICK' "$OUT/x-control.log") - bx))/$(($(clicks) - b))" 1/0
+kill "$!" 2>/dev/null
+
+# ---------------------------------------------------------- desktop layer
+# GNOME has no layer-shell: the clock is a managed XWayland window of type
+# DESKTOP, which Mutter keeps in its desktop layer under every window. With no
+# screenshots here, the stacking comes from _NET_CLIENT_LIST_STACKING (bottom
+# first) against an ordinary X11 window, and click-through from a full-screen
+# desktop-type X11 window standing in for desktop icons.
+kill "$WL_LOGGER" 2>/dev/null
+sleep 0.5
+"$EX/x11_click_logger" 0 0 $SW $SH "$BG" desktop desk-logger >"$OUT/desklogger.log" &
+PIDS+=("$!")
+wait_for "$OUT/desklogger.log" MAPPED 10
+"$EX/x11_click_logger" 640 200 360 320 996633 logger-c >"$OUT/logger-c.log" &
+PIDS+=("$!")
+wait_for "$OUT/logger-c.log" MAPPED 10
+sleep 1
+dclicks() { grep -c '^CLICK' "$OUT/$1.log" 2>/dev/null || true; }
+# Position of a window in _NET_CLIENT_LIST_STACKING (0 = bottom), by title.
+spos() {
+    local i=0 w
+    for w in $(xprop -root _NET_CLIENT_LIST_STACKING | sed 's/.*# //; s/,//g'); do
+        xprop -id "$w" WM_NAME 2>/dev/null | grep -q "\"$1\"" && { echo "$i"; return; }
+        i=$((i + 1))
+    done
+    echo -1
+}
+demo desk --layer desktop --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 8 || ko "overlay did not start"
+sleep 1.5
+WID=$("$EX/x11_probe" overlay | head -1)
+xwininfo -id "$WID" >"$OUT/desk-xwininfo.txt" 2>&1
+xprop -id "$WID" >"$OUT/desk-xprop.txt" 2>&1
+check "desktop layer: managed desktop-type window, never focused, empty input shape" bash -c \
+    "grep -q 'Override Redirect State: no' '$OUT/desk-xwininfo.txt' && grep -q '_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_DESKTOP' '$OUT/desk-xprop.txt' &&
+     grep -q 'input focus: False' '$OUT/desk-xprop.txt' && '$EX/x11_probe' shape $WID | grep -q '^input=0 '"
+expect "desktop layer: window geometry" "$(geom)" "400x200+440+260"
+check "desktop layer: under the ordinary window, over the desktop (stacking)" \
+    test "$(spos desk-logger)" -lt "$(spos 'Horalux clock')" -a "$(spos 'Horalux clock')" -lt "$(spos logger-c)"
+bd=$(dclicks desklogger); bc=$(dclicks logger-c)
+rd click:620,360 click:460,300
+expect "desktop layer: clicks on the clock reach the desktop beneath (desktop / window)" \
+    "$(($(dclicks desklogger) - bd))/$(($(dclicks logger-c) - bc))" 2/0
+bc=$(dclicks logger-c); rd click:700,360
+expect "  ... sanity: a click on the window over it reaches the window" $(($(dclicks logger-c) - bc)) 1
+if wait_for "$OUT/desk.log" "EVENT switched" 15; then
+    sleep 1
+    WID=$("$EX/x11_probe" overlay | head -1)
+    check "live desktop -> above: an override-redirect window on top of the stack" bash -c \
+        "xwininfo -id $WID | grep -q 'Override Redirect State: yes' && '$EX/x11_probe' stack | awk 'NR == 1 {print \$1}' | grep -qx $WID"
+else
+    ko "live desktop -> above: the demo did not switch"
+fi
+stop_demo
+demo desk2 --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 3 || ko "overlay did not start"
+wait_for "$OUT/desk2.log" "EVENT switched" 10; sleep 1.5
+WID=$("$EX/x11_probe" overlay | head -1)
+check "live above -> desktop: a managed desktop-type window under the ordinary window" bash -c \
+    "xwininfo -id $WID | grep -q 'Override Redirect State: no' && test \"\$(xprop -root _NET_CLIENT_LIST_STACKING | sed 's/.*# //; s/,//g' | wc -w)\" -ge 3"
+check "  ... (stacking)" test "$(spos 'Horalux clock')" -ge 0 -a "$(spos 'Horalux clock')" -lt "$(spos logger-c)"
+expect "  ... and only one clock window" "$("$EX/x11_probe" overlay | wc -l)" 1
+stop_demo
 
 summary "GNOME (Mutter)"
