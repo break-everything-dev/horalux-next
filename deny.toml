@@ -41,6 +41,17 @@ allow-wildcard-paths = true
 [advisories]
 version = 2
 yanked = "warn"
+# Informational "unmaintained" notices we accept, each with a reason. Real
+# vulnerabilities are never ignored here: upgrade instead.
+ignore = [
+    # zvariant, zvariant_derive and zbus_names were merged into zbus 6.0 and
+    # are no longer published separately. They reach us only through the
+    # settings window's screen-reader support (eframe -> accesskit_unix ->
+    # atspi -> zbus 5). Remove these lines when accesskit moves to zbus 6.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: merged into zbus 6; pulled in by accesskit (GUI screen-reader support)" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: merged into zbus 6; pulled in by accesskit (GUI screen-reader support)" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: merged into zbus 6; pulled in by accesskit (GUI screen-reader support)" },
+]
 
 [sources]
 unknown-registry = "deny"
