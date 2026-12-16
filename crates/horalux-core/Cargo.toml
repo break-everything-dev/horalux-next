@@ -12,7 +12,6 @@ publish = false
 [dependencies]
 jiff.workspace = true
 pure-rust-locales.workspace = true
-directories.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

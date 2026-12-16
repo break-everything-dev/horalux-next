@@ -24,11 +24,9 @@ allow = [
     "Unicode-3.0",
 ]
 confidence-threshold = 0.9
-exceptions = [
-    # `directories` -> `dirs-sys` -> `option-ext`: MPL-2.0 (file-level copyleft;
-    # used unmodified, so it imposes nothing on Horalux's own code).
-    { allow = ["MPL-2.0"], crate = "option-ext" },
-]
+# No exceptions: the one MPL-2.0 crate (`option-ext`, through `directories`)
+# went with `directories` (core's paths.rs follows the XDG spec itself).
+exceptions = []
 
 [licenses.private]
 ignore = true
