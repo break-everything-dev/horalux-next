@@ -1,12 +1,9 @@
 # Instructions for AI coding agents
 
-*Draft from the code review of 2026-12-15. Move it to the repository root as
-`AGENTS.md` (and symlink `CLAUDE.md` to it if you like) once the owners agree.*
-
 You are working on **Horalux**, a Rust workspace for an always-on-top,
 always click-through on-screen clock for Linux (Wayland and X11). Read
 `docs/dev/ARCHITECTURE.md` before changing code, and
-`docs/dev/drafts/CONTRIBUTING.md` (later `CONTRIBUTING.md`) for the workflow.
+`CONTRIBUTING.md` for the workflow.
 This file lists what agents most often get wrong here.
 
 ## Hard rules
@@ -89,10 +86,10 @@ processes you started, by pid.
 | A setting (type, default, limits, docs) | `horalux-core/src/config/{mod.rs,keys.rs}`, then `docs/configuration.md` (generated) |
 | Time formatting, `%{…}` tokens | `horalux-core/src/format.rs`, `format/` |
 | Interval schedule, ticks | `horalux-core/src/schedule.rs` (pure; test with fixed instants and DST zones) |
-| Time zones | `horalux-core/src/tz.rs` (system tzdata; replaces chrono-tz) |
+| Time zones | `horalux-core/src/tz.rs` (a thin wrapper over `jiff`, which reads the system tzdata) |
 | A built-in style | `horalux-core/styles/<id>.toml` + `order.txt`, then `tools/gen_style_gallery.sh` |
 | Drawing, fonts, effects | `horalux-render/src/{faces,fonts,effects.rs,paint.rs,text.rs}` |
-| Placement on screen | `horalux-platform/src/layout.rs` |
+| Placement on screen | `horalux-core/src/placement.rs` (the one inset-aware engine; the platform and the GUI use it) |
 | Wayland / X11 surfaces | `horalux-platform/src/{wayland,x11}/` and `docs/dev/platform.md` |
 | Daemon behaviour | `horalux/src/daemon/{state.rs,visibility.rs,requests.rs}` |
 | IPC protocol | `horalux-core/src/ipc/protocol.rs` (additive changes only), `horalux/src/daemon/requests.rs`, and `horalux-gui/examples/mock_daemon.rs` |

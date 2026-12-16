@@ -46,9 +46,10 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
 - **A GUI, a CLI and a daemon.** One background daemon owns the clock; the
   settings window and the command line both talk to it, so you never get two
   clocks. It starts at login through systemd or XDG autostart.
-- **Practically free to run.** No GPU, one thread, about 10 MB of memory, and
-  it sleeps until the next minute (or second, if you show seconds). Hidden,
-  it does nothing at all.
+- **Practically free to run.** No GPU, one thread, about 10–11 MB of memory
+  (RSS), 0 % CPU: it sleeps until the next minute (or second, if you show
+  seconds). Hidden or paused, it does nothing at all. See
+  [Performance](docs/performance.md).
 
 ## Quick start
 
@@ -102,7 +103,7 @@ edits as you make them; **Apply** keeps them, **Revert** goes back.
 - [Style gallery](docs/styles.md)
 - [Custom styles](docs/custom-styles.md)
 - [Starting at login](docs/autostart.md)
-- [Architecture](docs/dev/ARCHITECTURE.md) (for contributors)
+- [Contributing](CONTRIBUTING.md) and [Architecture](docs/dev/ARCHITECTURE.md) (for contributors)
 
 ## Licence
 

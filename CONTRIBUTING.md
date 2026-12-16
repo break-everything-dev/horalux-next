@@ -1,8 +1,5 @@
 # Contributing to Horalux
 
-*Draft from the code review of 2026-12-15. Move it to the repository root
-once the owners agree.*
-
 Thank you for helping. This page tells you how to:
 
 * build, test and run Horalux without disturbing your own clock;

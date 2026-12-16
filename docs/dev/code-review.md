@@ -63,8 +63,8 @@ The five most important points:
      shellcheck and no install test.
    * The `unsafe_code` lint is never denied, so the "no unsafe" rule is not
      enforced.
-   * There was no `CONTRIBUTING.md` or `AGENTS.md`. Drafts are in
-     `docs/dev/drafts/`.
+   * There was no `CONTRIBUTING.md` or `AGENTS.md`. The drafts written for
+     this review are now `CONTRIBUTING.md` and `AGENTS.md` at the root.
 
 What is already good, and should stay that way:
 

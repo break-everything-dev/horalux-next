@@ -237,8 +237,8 @@ credited in `THIRD_PARTY.md`). Every style must look good on every face.
 ## Rendering (`horalux-render`)
 
 * **Software only.** `tiny-skia` paths and fills, text outlines from `skrifa`
-  (fontations) or `ttf-parser`, shaping with `harfrust` (or `rustybuzz`) so
-  `tnum` (tabular digits) and kerning work. Fonts are found through
+  (fontations), shaping with `harfrust` so `tnum` (tabular digits) and
+  kerning work; colour emoji from CBDT/sbix bitmaps. Fonts are found through
   **fontconfig** (`dlopen`, so it is not a hard link-time dependency), which
   honours the user's aliases and is fast because it uses fontconfig's cache.
   Missing glyphs fall back through fontconfig. A small bundled font is the last
@@ -256,6 +256,14 @@ credited in `THIRD_PARTY.md`). Every style must look good on every face.
 * **Caching:** static layers (panel, dial, binary grid) are cached; a tick
   re-renders only what changed. Rendering a frame must take well under 2 ms.
 * **Opacity** for fades is a cheap multiply of a cached frame.
+* **Insets:** every frame records the transparent margins it keeps around the
+  visible clock for shadows and glows (`Frame::insets`). Placement measures
+  `position.offset` to the visible clock, not to those margins.
+* **Size cap:** frames never exceed 2048 px on a side; the effective scale is
+  reduced (with one warning) rather than clipping the clock.
+* **Time:** `jiff` (system tzdata at run time, no embedded database);
+  localised month and day names come from `pure-rust-locales` through
+  `horalux_core::format`'s own strftime engine.
 
 ## Platform (`horalux-platform`)
 
@@ -270,7 +278,8 @@ Surfaces are fed `Frame`s; there is no GPU code at all.
 * Without a compositing manager on X11 there is no per-pixel alpha: use an
   XShape **bounding** mask from the frame's alpha (the classic xosd look) and
   follow compositor start/stop (`_NET_WM_CM_Sn` selection).
-* Placement: anchor + offset on the selected output (logical px), recomputed
+* Placement: anchor + offset on the selected output (logical px), computed by
+  the single inset-aware engine in `horalux_core::placement` and recomputed
   when outputs change (hotplug, resolution, scale). `output = "all"` gives one
   surface per output.
 * Buffers: two `wl_shm` buffers per surface (double buffered, reused); on X11
