@@ -24,15 +24,39 @@ StartLimitIntervalSec=120
 StartLimitBurst=5
 
 [Service]
-Type=simple
+Type=exec
 ExecStart=@HORALUX_BIN@ daemon
-ExecReload=/bin/kill -HUP $MAINPID
+ExecReload=@HORALUX_BIN@ reload
 # Exit status 75: the display went away (compositor restart): try again.
 Restart=on-failure
 RestartSec=3
-# Exit status 78: an unsafe runtime directory or socket path; a restart
-# cannot fix that (`horalux doctor` explains).
+# Exit status 78: a configuration problem a restart cannot fix (unknown
+# backend, unsafe runtime directory or socket path; `horalux doctor`
+# explains).
 RestartPreventExitStatus=78
+Slice=app-graphical.slice
+
+# Sandboxing that needs no user namespaces (no_new_privs and seccomp only),
+# so it works in every user manager. Checked: the daemon runs and renders
+# with no_new_privs and write-xor-execute memory set.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
+# Left out on purpose:
+# * ProtectSystem=, ProtectHome=, ReadWritePaths=, PrivateTmp=: in a user
+#   unit these need unprivileged user namespaces (PrivateUsers= is implied),
+#   which some distributions turn off; the clock would then not start at
+#   all. PrivateTmp= would also hide the X11 socket in /tmp/.X11-unix, and
+#   the settings file may be a symlink to anywhere in $HOME (dotfiles).
+# * SystemCallFilter=: a system call missing from the list would kill the
+#   daemon after some library update.
+# * RestrictAddressFamilies=AF_UNIX: would break DISPLAY=host:0 (X11 over
+#   TCP).
 
 [Install]
 WantedBy=graphical-session.target

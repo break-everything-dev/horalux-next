@@ -72,12 +72,21 @@ StartLimitIntervalSec=120
 StartLimitBurst=5
 
 [Service]
-Type=simple
+Type=exec
 ExecStart=/usr/bin/horalux daemon
-ExecReload=/bin/kill -HUP $MAINPID
+ExecReload=/usr/bin/horalux reload
 Restart=on-failure
 RestartSec=3
 RestartPreventExitStatus=78
+Slice=app-graphical.slice
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
 
 [Install]
 WantedBy=graphical-session.target
@@ -85,8 +94,14 @@ WantedBy=graphical-session.target
 
 * `Restart=on-failure` restarts the daemon when it exits with status 75
   (display lost) or crashes; five failed starts within two minutes stop the
-  retries. Status 78 (an unsafe runtime directory, see `horalux doctor`) is
-  not retried: a restart cannot fix it.
+  retries. Status 78 (a configuration problem such as an unknown backend or
+  an unsafe runtime directory, see `horalux doctor`) is not retried: a
+  restart cannot fix it.
+* The sandboxing options need no user namespaces, so they work in every
+  user manager. Options that do need them (`ProtectSystem=`, `ProtectHome=`,
+  `PrivateTmp=`) are left out: where a distribution turns user namespaces
+  off, the clock would not start at all, and `PrivateTmp=` would hide the
+  X11 socket. The unit file says why for each option it leaves out.
 * `systemctl --user reload horalux` re-reads the config file, like
   `horalux reload`.
 * `horalux start`, `stop` and `restart` use systemd when the unit is
