@@ -57,10 +57,17 @@ unwrap_used = "warn"
 expect_used = "warn"
 print_stdout = "allow"
 
+# Measured in docs/dev/performance.md: fat LTO and one codegen unit make the
+# daemon 35 % smaller than thin LTO with 4 units (8.1 vs 12.6 MB) and save
+# 0.8 MB of RSS; opt-level "s" would save another 0.25 MB of RSS but doubles
+# the render time per tick, and panic = "abort" (-0.7 MB on disk) would let
+# a panicking GUI worker thread take the whole window down. PIE stays on.
+# Packagers on glibc >= 2.36 can add `-C link-arg=-Wl,-z,pack-relative-relocs`
+# to RUSTFLAGS (smaller relocation table, see docs/dev/performance.md).
 [profile.release]
-lto = "thin"
-codegen-units = 4
-strip = "debuginfo"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
 panic = "unwind"
 opt-level = 3
 
