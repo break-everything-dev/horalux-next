@@ -267,9 +267,8 @@ impl FontDb {
         // A pattern may list several families ("Inter,Noto Sans,sans-serif"):
         // warn only when none of them was found and none is generic.
         let families: Vec<&str> = asked.split(':').next().unwrap_or("").split(',').map(str::trim).collect();
-        let fine = families.iter().any(|f| {
-            f.is_empty() || f.eq_ignore_ascii_case(got) || is_generic_family(f)
-        });
+        let fine =
+            families.iter().any(|f| f.is_empty() || f.eq_ignore_ascii_case(got) || is_generic_family(f));
         if fine || self.warned.iter().any(|w| w == asked) {
             return;
         }
