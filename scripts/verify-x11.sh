@@ -35,9 +35,11 @@ case $WM in
     openbox) bg openbox --sm-disable; sleep 1; start_picom ;;
     kwin) bg dbus-run-session -- env QT_QPA_PLATFORM=xcb kwin_x11 --replace ;;
     mutter) bg dbus-run-session -- mutter --x11 --replace --sm-disable ;;
-    xfwm4) bg xfwm4 --compositor=on --sm-client-disable ;;
+    # A private config: xfwm4 keeps use_compositing in xfconf, and a value
+    # saved by an earlier session would silently turn compositing off.
+    xfwm4) bg env XDG_CONFIG_HOME="$OUT/config" dbus-run-session -- xfwm4 --compositor=on --sm-client-disable ;;
     i3)
-        printf '# i3 config file (v4)\nfont pango:monospace 8\nfor_window [class="click-logger"] floating enable\nfor_window [class="logger-b"] floating enable\n' >"$OUT/i3.conf"
+        printf '# i3 config file (v4)\nfont pango:monospace 8\nfor_window [class="click-logger"] floating enable\nfor_window [class="logger-b"] floating enable\nfor_window [class="logger-c"] floating enable\n' >"$OUT/i3.conf"
         bg i3 -c "$OUT/i3.conf"; sleep 1; start_picom ;;
     none) start_picom ;;
     *) echo "unknown WM $WM"; exit 2 ;;
@@ -278,7 +280,7 @@ bg "$EX/x11_click_logger" 640 200 360 320 996633 logger-c >"$OUT/logger-c.log"
 LOGGER_C=$!
 wait_for "$OUT/logger-c.log" MAPPED 5
 sleep 1
-demo desk --layer desktop --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 6 ||
+demo desk --layer desktop --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 12 ||
     ko "overlay did not start"
 sleep 1.5; shot desk
 check "desktop layer: visible over the desktop" near "$(pixel "$OUT/desk.png" 620 360)" e01010 2
@@ -305,17 +307,24 @@ if [ -n "$DESK_LOG" ]; then
     expect "desktop layer: clicks on the clock reach the desktop beneath (desktop / window)" \
         "$(($(clicks "$DESK_LOG") - bd))/$(($(clicks "$OUT/logger-c.log") - bc))" 2/0
 fi
-# Raising and lowering other windows does not bring the clock up.
-xdotool search --name '^logger-c$' windowactivate --sync 2>/dev/null
-xdotool search --name '^logger-c$' windowlower 2>/dev/null
+# Activating and lowering other windows does not bring the clock up. (No
+# --sync: Mutter may refuse the activation, and the wait would outlast the
+# demo's layer switch.)
+xdotool search --name '^logger-c$' windowactivate 2>/dev/null
+sleep 0.5
+for id in $(xdotool search --name '^logger-c$' 2>/dev/null); do "$EX/x11_probe" lower "$id"; done
 sleep 1; shot desk-lowered
-check "desktop layer: stays under a window that is lowered or activated" near "$(pixel "$OUT/desk-lowered.png" 660 360)" 996633 2
+if grep -q "EVENT switched" "$OUT/desk.log"; then
+    ko "desktop layer: stays under a window that is lowered or activated (too slow: the clock had already switched)"
+else
+    check "desktop layer: stays under a window that is lowered or activated" near "$(pixel "$OUT/desk-lowered.png" 660 360)" 996633 2
+fi
 if [ "$WM" = kwin ]; then
     wmctrl -k on 2>/dev/null; sleep 1.5; shot desk-showdesktop
     echo "   KWin \"Show Desktop\": clock pixel $(pixel "$OUT/desk-showdesktop.png" 620 360) (e01010 = still shown)"
     wmctrl -k off 2>/dev/null; sleep 1
 fi
-wait_for "$OUT/desk.log" "EVENT switched" 10; sleep 1; shot desk-above
+wait_for "$OUT/desk.log" "EVENT switched" 15; sleep 1; shot desk-above
 check "live desktop -> above: on top of the window at once" bash -c \
     "near \$(pixel '$OUT/desk-above.png' 660 360) e01010 2 && near \$(pixel '$OUT/desk-above.png' 620 360) e01010 2"
 stop_demo

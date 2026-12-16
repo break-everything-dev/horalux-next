@@ -6,13 +6,14 @@
 //! x11_probe stack              # root children, top first: "0x... or=yes|no viewable=yes|no NAME"
 //! x11_probe overlay            # the id of the Horalux clock window(s), anywhere in the tree
 //! x11_probe pixmap-bytes PID   # server-side pixmap memory of the client with that pid (XRes)
+//! x11_probe lower WINDOW       # ask for WINDOW (hex 0x… or decimal, as xdotool prints) to go to the bottom
 //! ```
 
 use x11rb::connection::Connection;
 use x11rb::protocol::shape::{ConnectionExt as _, SK};
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, CloseDown, ConnectionExt as _, CreateGCAux, MapState, PropMode,
-    Rectangle, Window,
+    AtomEnum, ChangeWindowAttributesAux, CloseDown, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
+    MapState, PropMode, Rectangle, StackMode, Window,
 };
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -85,6 +86,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 level = next;
             }
         }
+        Some("lower") => {
+            // A plain ConfigureRequest: window managers get it redirected
+            // and restack within their rules; without one it is applied.
+            let v = args.get(1).ok_or("lower WINDOW")?;
+            let w = match v.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16)?,
+                None => v.parse()?,
+            };
+            conn.configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::BELOW))?;
+            conn.sync()?;
+        }
         Some("pixmap-bytes") => {
             use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
             let pid: u32 = args.get(1).ok_or("pixmap-bytes PID")?.parse()?;
@@ -100,7 +112,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage: x11_probe root-bg HEX | shape WINDOW | stack | overlay | pixmap-bytes PID".into()
+                "usage: x11_probe root-bg HEX | shape WINDOW | stack | overlay | pixmap-bytes PID | lower WINDOW"
+                    .into()
             );
         }
     }

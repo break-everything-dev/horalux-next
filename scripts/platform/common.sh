@@ -16,11 +16,19 @@ FAIL=0
 SKIP=0
 BG=${BG:-204060}
 
+# Every process the script starts inherits this marker, so cleanup also finds
+# those that outlive their parent: the bus of `dbus-run-session` and the
+# services it activates (xfconfd, at-spi) are re-parented to init.
+export HX_PLAT_RUN="$$-$RANDOM"
+
 cleanup() {
-    local i
+    local i p
     for ((i = ${#PIDS[@]} - 1; i >= 0; i--)); do kill "${PIDS[i]}" 2>/dev/null; done
     sleep 0.5
     for p in "${PIDS[@]}"; do kill -9 "$p" 2>/dev/null; done
+    for p in $(grep -lz "^HX_PLAT_RUN=$HX_PLAT_RUN\$" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3); do
+        [ "$p" != $$ ] && kill "$p" 2>/dev/null
+    done
     return 0
 }
 trap cleanup EXIT
@@ -122,7 +130,9 @@ insets_checks() {
                 if [ "$a" = top-right ]; then sx=$((x - 12)); else sx=$((x + 240 + 12)); fi
                 ref=$(pixel "$OUT/insets-$a-$o.png" "$sx" $((SH / 2)))
                 got=$(pixel "$OUT/insets-$a-$o.png" "$sx" $((y + 40)))
-                if near "$ref" 000000 8; then
+                if [ "${COMPOSITED:-yes}" = no ]; then
+                    skip "  ... shadow beside the panel (no compositing: the shape cuts it away)"
+                elif near "$ref" 000000 8; then
                     skip "  ... shadow beside the panel (black background: not visible)"
                 else
                     check "  ... its shadow is drawn beside it ($got darker than $ref)" not_near "$got" "$ref" 6
