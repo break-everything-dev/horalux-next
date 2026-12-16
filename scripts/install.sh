@@ -142,7 +142,10 @@ if [ "$BUILD" = 1 ]; then
         echo "  sudo PREFIX=$PREFIX $0 --no-build" >&2
         exit 1
     fi
-    (cd "$ROOT" && cargo build --release --locked -p horalux -p horalux-gui)
+    # Two builds on purpose: cargo unifies features across the packages of one
+    # build, and the GUI's windowing needs the system libwayland. Built alone,
+    # the daemon keeps its pure-Rust Wayland client and no extra libraries.
+    (cd "$ROOT" && cargo build --release --locked -p horalux && cargo build --release --locked -p horalux-gui)
 fi
 [ -x "$TARGET/horalux" ] || { echo "$TARGET/horalux is missing: build it first (cargo build --release)" >&2; exit 1; }
 
