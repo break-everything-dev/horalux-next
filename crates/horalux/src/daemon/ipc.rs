@@ -518,7 +518,7 @@ mod tests {
             assert!(matches!(b.request(Request::Hide), Err(IpcError::Remote { .. })));
             assert_eq!(b.request(Request::Show).unwrap(), Response::Ok);
             let mut events = events;
-            let ev = events.next(Some(Duration::from_secs(5))).unwrap();
+            let ev = events.recv_timeout(Some(Duration::from_secs(5))).unwrap();
             assert_eq!(ev, Event::VisibilityChanged { visible: true, paused: false });
             // Garbage gets an error with the id it carried, and the
             // connection stays usable.

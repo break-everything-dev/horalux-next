@@ -416,13 +416,7 @@ impl EventStream {
         self.client.next_event(timeout)
     }
 
-    /// The same as [`EventStream::recv_timeout`] (the older name). The
-    /// stream is not an [`Iterator`], so this does not shadow anything.
-    pub fn next(&mut self, timeout: Option<Duration>) -> Result<Event, IpcError> {
-        self.recv_timeout(timeout)
-    }
-
-    /// A handle that ends a blocking [`EventStream::next`] from another thread.
+    /// A handle that ends a blocking [`EventStream::recv_timeout`] from another thread.
     pub fn shutdown_handle(&self) -> ShutdownHandle {
         self.shutdown.clone()
     }

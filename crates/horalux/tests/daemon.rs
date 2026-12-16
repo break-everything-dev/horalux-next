@@ -101,10 +101,10 @@ fn subscribers_get_events() {
     env.spawn_daemon(&[]);
     let mut events = Client::connect(&env.socket()).unwrap().subscribe().unwrap();
     env.run(&["set", "clock.seconds", "true"]);
-    let ev = events.next(Some(Duration::from_secs(5))).unwrap();
+    let ev = events.recv_timeout(Some(Duration::from_secs(5))).unwrap();
     assert!(matches!(ev, Event::ConfigChanged { ref config } if config.clock.seconds), "{ev:?}");
     env.run(&["hide"]);
-    let ev = events.next(Some(Duration::from_secs(5))).unwrap();
+    let ev = events.recv_timeout(Some(Duration::from_secs(5))).unwrap();
     assert_eq!(ev, Event::VisibilityChanged { visible: false, paused: true });
     // Transient previews are live but not saved.
     let mut c = env.client().unwrap();
@@ -114,7 +114,10 @@ fn subscribers_get_events() {
     };
     preview.appearance.scale = 2.0;
     c.request(Request::SetConfig { config: Box::new(preview), transient: true }).unwrap();
-    assert!(matches!(events.next(Some(Duration::from_secs(5))).unwrap(), Event::ConfigChanged { .. }));
+    assert!(matches!(
+        events.recv_timeout(Some(Duration::from_secs(5))).unwrap(),
+        Event::ConfigChanged { .. }
+    ));
     std::thread::sleep(Duration::from_millis(800));
     assert!(!env.read_config().contains("scale"), "{}", env.read_config());
     assert_eq!(env.run(&["get", "appearance.scale"]).trim(), "2.0");
@@ -123,7 +126,7 @@ fn subscribers_get_events() {
     assert!(env.read_config().contains("scale = 2.0"), "{}", env.read_config());
     // Quitting tells subscribers.
     env.run(&["stop"]);
-    assert_eq!(events.next(Some(Duration::from_secs(5))).unwrap(), Event::ShuttingDown);
+    assert_eq!(events.recv_timeout(Some(Duration::from_secs(5))).unwrap(), Event::ShuttingDown);
 }
 
 #[test]
@@ -239,11 +242,14 @@ fn a_saved_change_discards_a_transient_preview() {
     };
     preview.appearance.style = "pill".into();
     c.request(Request::SetConfig { config: Box::new(preview), transient: true }).unwrap();
-    assert!(matches!(events.next(Some(Duration::from_secs(5))).unwrap(), Event::ConfigChanged { .. }));
+    assert!(matches!(
+        events.recv_timeout(Some(Duration::from_secs(5))).unwrap(),
+        Event::ConfigChanged { .. }
+    ));
     assert_eq!(env.run(&["get", "appearance.style"]).trim(), "pill");
     // A saved change from another client applies on top of the saved settings.
     env.run(&["set", "clock.seconds", "true"]);
-    match events.next(Some(Duration::from_secs(5))).unwrap() {
+    match events.recv_timeout(Some(Duration::from_secs(5))).unwrap() {
         Event::ConfigChanged { config } => {
             assert_eq!(config.appearance.style, "nixie", "the preview is discarded");
             assert!(config.clock.seconds);

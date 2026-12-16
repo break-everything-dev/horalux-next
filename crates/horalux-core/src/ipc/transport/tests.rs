@@ -188,7 +188,7 @@ fn event_streams_keep_early_events_and_can_be_shut_down() {
         handle.shutdown();
     });
     assert!(matches!(events.recv_timeout(None), Err(IpcError::Closed)));
-    assert!(matches!(events.next(None), Err(IpcError::Closed)), "the old name still works");
+    assert!(matches!(events.recv_timeout(None), Err(IpcError::Closed)));
     stopper.join().unwrap();
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

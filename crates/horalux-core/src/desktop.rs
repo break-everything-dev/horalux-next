@@ -27,6 +27,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::color::Color;
+use crate::paths::config_home;
 
 /// The accent used when the desktop has none: KDE Breeze blue.
 pub const DEFAULT_ACCENT: Color = Color::rgb(0x3d, 0xae, 0xe9);
@@ -79,14 +80,6 @@ pub fn accent_or_default() -> Color {
 /// `$XDG_CONFIG_HOME/dconf/user` for it.
 pub fn accent_sources() -> Vec<PathBuf> {
     vec![kdeglobals_path(), config_home().join("dconf/user")]
-}
-
-/// `$XDG_CONFIG_HOME` (absolute) or `~/.config`.
-fn config_home() -> PathBuf {
-    match std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
-        Some(p) if p.is_absolute() => p,
-        _ => std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from).join(".config"),
-    }
 }
 
 /// KDE's global settings file.

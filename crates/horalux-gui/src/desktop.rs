@@ -10,10 +10,11 @@
 //! caller falls back to whatever egui/winit report. Detection spawns
 //! short-lived processes: call it off the UI thread.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use eframe::egui::{Color32, Theme};
+use horalux_core::paths::config_home;
 
 /// What the desktop says about appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -40,13 +41,6 @@ pub fn detect() -> DesktopLook {
 fn is_kde() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")))
         || std::env::var_os("KDE_FULL_SESSION").is_some()
-}
-
-fn config_home() -> PathBuf {
-    match std::env::var_os("XDG_CONFIG_HOME") {
-        Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
-        _ => std::env::var_os("HOME").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from).join(".config"),
-    }
 }
 
 fn run(cmd: &str, args: &[&str]) -> Option<String> {

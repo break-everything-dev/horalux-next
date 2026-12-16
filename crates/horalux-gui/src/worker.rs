@@ -403,7 +403,7 @@ impl EventLoop {
             return Ok(());
         }
         loop {
-            match events.next(None) {
+            match events.recv_timeout(None) {
                 Ok(event) => self.out.send(WorkerMsg::Event(event)),
                 Err(IpcError::Timeout) => {}
                 Err(_) if self.stop.load(Ordering::SeqCst) => return Ok(()),

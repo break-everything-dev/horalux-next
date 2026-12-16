@@ -58,14 +58,7 @@ pub struct TaskResult {
 /// The `horalux` executable: `$HORALUX_BIN`, else next to this program,
 /// else `horalux` from `$PATH`.
 pub fn horalux_bin() -> PathBuf {
-    if let Some(bin) = std::env::var_os("HORALUX_BIN").filter(|b| !b.is_empty()) {
-        return PathBuf::from(bin);
-    }
-    let sibling = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("horalux")));
-    match sibling {
-        Some(path) if path.is_file() => path,
-        _ => PathBuf::from("horalux"),
-    }
+    horalux_core::paths::sibling_binary("horalux", "HORALUX_BIN")
 }
 
 /// Run `task` on a background thread; the result arrives on `done`, then
