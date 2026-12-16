@@ -92,6 +92,44 @@ Versions used: KWin 5.27.11 (Plasma 5) and 6.3.4 (Plasma 6, Wayland only), Mutte
 commands to repeat them, are in the developer document,
 [`dev/platform.md`](dev/platform.md#verification).
 
+## The clock on the desktop (`layer = "desktop"`)
+
+With `position.layer = "desktop"` the clock sits on the desktop like a
+widget: above the wallpaper and desktop icons, below every window. It stays
+click-through, and switching between `above` and `desktop` applies at once.
+Each environment was checked with a stand-in desktop (a full-screen
+"desktop" window, or the wallpaper layer on Wayland) and an ordinary window
+over half of the clock.
+
+| Environment | How the clock is shown | Visible on the desktop | Covered by windows | Click-through to the desktop | Live switch both ways |
+|---|---|---|---|---|---|
+| **KDE Plasma 5, Wayland** (KWin 5.27) | layer-shell `bottom` layer | ✓ | ✓ | ✓ | ✓ |
+| **KDE Plasma 6, Wayland** (KWin 6.3) | layer-shell `bottom` layer | ✓ | ✓ | ✓ | ✓ |
+| KDE Plasma 5, X11 (KWin 5.27) | window kept below others | ✓ [a] | ✓ | ✓ | ✓ |
+| GNOME, Wayland (through XWayland) | desktop-type window | ~ [b] | ~ [b] | ✓ | ✓ |
+| GNOME, X11 (Mutter) | desktop-type window | ✓ | ✓ | ✓ | ✓ |
+| sway | layer-shell `bottom` layer | ✓ | ✓ | ✓ | ✓ |
+| Xfce (Xfwm4) | window kept below others | ✓ | ✓ | ✓ | ✓ |
+| Openbox + picom | window kept below others | ✓ | ✓ | ✓ | ✓ |
+| i3 + picom | kept at the bottom by Horalux | ✓ [c] | ✓ | ✓ | ✓ |
+| Any X11 window manager **without** a compositor | as above, cut to shape | ✓ | ✓ | ✓ | ✓ |
+
+The clock also stays below a window that is activated or lowered (X11), is
+never focused, and does not show up in a taskbar, pager or Alt+Tab.
+
+a. **Plasma on X11:** "Show Desktop" raises Plasma's desktop over every
+   window, so it covers the clock until you leave it. `horalux doctor` says
+   so. (On Plasma Wayland this was not observed in the test setup.)
+b. **GNOME Wayland:** headless GNOME offers no screenshots, so the clock's
+   place under other windows was read from the window order, not seen.
+c. **Tiling window managers:** the desktop shows only where no tiled window
+   covers it, so the clock is seen on an empty workspace or around floating
+   windows.
+
+Not tested: real desktop shells drawing the wallpaper and icons
+(`plasmashell`, `xfdesktop`, GNOME's desktop icons extension); test windows
+stood in for them.
+
 ## Never verified anywhere
 
 * **Real hardware:** real GPUs, displays, mice and keyboards.

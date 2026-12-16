@@ -36,7 +36,8 @@ pub struct OverlayOptions { pub backend: BackendChoice, pub namespace: String,
                             pub headless_outputs: Vec<OutputInfo> }
 pub enum BackendChoice { Auto, LayerShell, X11, None }  // FromStr: auto|layer-shell|x11|none
 pub struct Target { pub anchor: Anchor, pub offset: (i32, i32),
-                    pub output: OutputSelector, pub over_fullscreen: bool } // From<&Position>
+                    pub output: OutputSelector, pub stacking: Stacking } // From<&Position>
+pub enum Stacking { AboveAll, AboveWindows, Desktop }   // Stacking::new(layer, over_fullscreen)
 #[non_exhaustive] pub enum PlatformEvent {
     OutputsChanged, ScaleChanged, SurfaceClosed { output: Option<String> },
     CompositingChanged { active: bool }, ConnectionLost { reason: String } }
@@ -99,6 +100,14 @@ pub struct Target { pub anchor: Anchor, pub offset: (i32, i32),
   (`wl_shm` memory, X server pixmaps, cached frames). The connection stays
   open. The frame memory itself belongs to the caller: with glibc, freed
   heap pages may stay in the process until `malloc_trim`.
+* **Stacking** (`Target::stacking`, from `position.layer` and
+  `position.over_fullscreen`): `AboveAll` (above full-screen windows too),
+  `AboveWindows` (a full-screen window covers it), `Desktop` (above the
+  wallpaper and desktop icons, below every window; `over_fullscreen` does
+  not apply). A change is applied by the next `present`, at once and without
+  a gap: when the backend needs another kind of surface or window for the
+  new stacking, it creates it and removes the old one once the new one is
+  up. Click-through is the same in every mode.
 * Dropping the `Overlay` removes its sources and closes the connection.
 
 ## Backend selection
@@ -128,7 +137,7 @@ Surface setup, all before the first commit (verified with `WAYLAND_DEBUG=1`
 on sway and KWin):
 
 ```
-get_layer_surface(surface, output|null, overlay(3) | top(2), "horalux")
+get_layer_surface(surface, output|null, overlay(3) | top(2) | bottom(1), "horalux")
 set_exclusive_zone(0)  set_keyboard_interactivity(none)
 set_input_region(<region with no rectangles>)          # click-through, always
 wp_viewporter.get_viewport   wp_fractional_scale_manager.get_fractional_scale
@@ -137,14 +146,19 @@ commit                                                  # no buffer yet
 <- configure -> ack (sctk) -> attach buffer, damage, viewport.set_destination, commit
 ```
 
-* **Layers.** `over_fullscreen = true` uses `overlay`, `false` uses `top`.
-  Observed (screenshots): on KWin 5.27, KWin 6.3 and sway 1.9 an `overlay`
-  surface is drawn above an active full-screen window and `top` is hidden
-  under it. A live change of `over_fullscreen` **creates a new surface** on
-  the other layer: `set_layer` (layer-shell v2), even committed, does not
-  restack a mapped surface on KWin 5.27 (it does on sway). The old surface
-  stays until the new one has committed its first buffer (same picture, same
-  place), so the switch has no gap.
+* **Layers.** `AboveAll` uses `overlay`, `AboveWindows` uses `top`, and
+  `Desktop` uses `bottom`. Observed (screenshots): on KWin 5.27, KWin 6.3 and
+  sway 1.9 an `overlay` surface is drawn above an active full-screen window
+  and `top` is hidden under it; a `bottom` surface is drawn over a
+  full-output `background` surface (standing in for the wallpaper) and under
+  ordinary windows. Not `background`: that is where desktop shells put the
+  wallpaper, and the order of two surfaces on one layer is up to the
+  compositor (Plasma's wallpaper could end up over the clock). A live change
+  of layer (either setting) **creates a new surface** on the other layer:
+  `set_layer` (layer-shell v2), even committed, does not restack a mapped
+  surface on KWin 5.27 (it does on sway). The old surface stays until the
+  new one has committed its first buffer (same picture, same place), so the
+  switch has no gap.
 * **Anchors and margins** come from `layout::surface_layout` (on top of
   core's `place_axis`): the visible
   clock is placed in physical px, the frame around it is cropped to the
@@ -219,7 +233,47 @@ need (`_NET_WM_STATE` above/sticky/skip-taskbar/skip-pager,
 A managed `ABOVE` window was tried on Mutter: it stays above a focused
 full-screen window just like an override-redirect one (see below), so a
 managed type buys nothing for `over_fullscreen` and costs the per-WM
-special cases Sonolux needed (tiling, focus stealing, show-desktop).
+special cases Sonolux needed (tiling, focus stealing, show-desktop). The
+desktop layer is different: below windows only the window manager can keep
+the clock in order, so there it is managed where that works.
+
+### Desktop layer (`layer = "desktop"`)
+
+The window kind per window manager (`x11/policy.rs`, adapted from Sonolux's
+per-WM rules for its desktop visualizer):
+
+| Window manager (`_NET_SUPPORTING_WM_CHECK` name) | Window |
+|---|---|
+| KWin, Xfwm4, Openbox, Muffin/Marco/Metacity, any other stacking WM | managed, type `NORMAL`, `_NET_WM_STATE_BELOW` |
+| Mutter / GNOME Shell (X11 and XWayland) | managed, type `_NET_WM_WINDOW_TYPE_DESKTOP` (Mutter's desktop layer) |
+| i3, bspwm, awesome, dwm, xmonad, herbstluftwm, qtile and other tiling WMs; no WM | override-redirect, kept at the bottom by us |
+
+* **Managed windows** carry `STICKY`, `SKIP_TASKBAR`, `SKIP_PAGER`,
+  `_KDE_NET_WM_STATE_SKIP_SWITCHER`, `_NET_WM_DESKTOP = all`,
+  `WM_HINTS input = False`, `_NET_WM_USER_TIME = 0` (never focused on map),
+  Motif hints with no decorations, and `WM_NORMAL_HINTS` with user
+  position and size (so the WM keeps our geometry). They are mapped at once:
+  the WM keeps them in their layer, and we never restack them. When a WM
+  reparents or maps one, the shapes are sent again (WMs that copy the
+  client's input shape onto their frame do it on `ShapeNotify`, so the frame
+  stays click-through), and `_NET_WM_STATE_DEMANDS_ATTENTION` is removed
+  (KWin, Xfwm4 and Mutter set it on an unfocused new window). On Mutter
+  the desktop type follows Sonolux: Mutter keeps desktop-type windows in its
+  own bottom layer, under every window whatever gets focused.
+* **Override-redirect, lowered** (tiling WMs, where a managed window would be
+  tiled, and no WM): `stack::decide_lowered` restacks the window to the
+  bottom whenever a viewable managed window is below it, from the same
+  event-driven stack reads as above (no polling).
+* **Switching layers** destroys the window and creates one of the new kind
+  (an override-redirect window cannot become managed in place); the new one
+  is up before the old one goes.
+* **No compositor:** the shaped mode works in every kind (checked on
+  Openbox, i3 and no WM by stopping picom).
+* **KWin on X11, "Show Desktop":** KWin raises the desktop window (Plasma's
+  wallpaper and icons) above every window while it lasts, so the clock is
+  covered until it ends (our window stays mapped). `horalux doctor` says so.
+* **Tiling WMs:** the clock is visible only where no tiled window covers the
+  desktop (an empty workspace, around floating windows).
 
 ### Window contents
 
@@ -264,7 +318,7 @@ stacking order (`QueryTree` + pipelined attribute requests) and applies
   `_NET_CLIENT_LIST` (i3's frames are themselves override-redirect). Other
   unmanaged windows above us (menus, tooltips, screen lockers, other OSDs)
   are left alone, so two always-on-top programs never fight;
-* `over_fullscreen = false`: while the topmost managed window covering our
+* `AboveWindows` (`over_fullscreen = false`): while the topmost managed window covering our
   monitor holds a `_NET_WM_STATE_FULLSCREEN` client, the window is
   **unmapped**, and mapped again when that changes. Restacking *below* the
   full-screen window was tried first and is correct in the X stacking order,
@@ -305,7 +359,8 @@ Mutter 46: the override-redirect ARGB window is placed from XWayland's RandR
 monitor and injected clicks pass through it to a native Wayland window.
 Native Wayland windows are invisible to X11, so on GNOME Wayland the clock
 always stays above full-screen windows (`over_fullscreen = false` is not
-honoured there).
+honoured there). In the desktop layer it is a managed desktop-type window,
+which Mutter stacks with Wayland and X11 windows alike.
 
 ## Verification
 
@@ -332,21 +387,34 @@ Wayland (nested) and X11 (Openbox); the shadow is drawn beside the panel; at
 offset 0 the overhang is cropped (sway/KWin: a 270x110 surface with margins
 0, never negative; X11: a 270x110 window inside the monitor). sway also at
 scale 1.5 with a 35 px shadow (panel still at 45,30 physical px). KWin with
-two outputs: nothing of a cropped frame appears on the neighbour.
+two outputs: nothing of a cropped frame appears on the neighbour. (Without
+an X11 compositor the translucent shadow is cut away by the shape, so that
+check is skipped there.)
 
-| Environment | 9 anchors + offset | Transparency | Above windows (restack) | Over full-screen: on / off | Click-through + control | Other |
-|---|---|---|---|---|---|---|
-| X11 Openbox + picom | ✓ pixels | ✓ blended; shaped when picom stops, back when it starts | ✓ | ✓ / ✓ (unmapped) | ✓ 4/4, control 1/0; ✓ shaped | insets ✓, workspaces ✓, RandR monitors ✓, Xft.dpi 1.5 ✓, opacity ✓, resize ✓, hide ✓ (57/57) |
-| X11 KWin (own compositor) | ✓ | ✓ blended | ✓ (KWin restacks; we re-raise) | ✓ / ✓ | ✓ 4/4, control 1/0 | RandR ✓, Xft.dpi ✓ (42/42) |
-| X11 Mutter (own compositor) | ✓ | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | RandR + primary ✓ (42/42) |
-| X11 Xfwm4 (own compositor) | ✓ | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | (43/43) |
-| X11 i3 + picom | ✓ | ✓ | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | (49/49) |
-| X11 no WM + picom | ✓ | ✓; shaped fallback ✓ | ✓ (client raises: 2 restacks) | n/a | ✓ 4/4, control 1/0 | (43/43) |
-| Wayland sway | ✓ pixels | ✓ blended | ✓ overlay layer | ✓ / ✓ (overlay / top) | ✓ 4/4, control 1/0 (virtual pointer) | insets ✓ (also at 1.5), fractional 1.5 ✓ (360x120 buffer, 1:1), hotplug ✓, atomic resize ✓, idle 0 requests ✓ (52/52) |
-| Wayland KWin 5.27 (virtual) | protocol | | | layer 3 / 2 | protocol: empty input region | fractional 1.5 ✓, KDE output order (primary) ✓, blur: not offered without GL |
-| Wayland KWin 5.27 (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | insets ✓, two outputs at 150 % ✓ |
-| Wayland KWin 6.3.4 (virtual + nested) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4, control 1/0 | insets ✓ at 100 %; 150 % not applicable (see notes) |
-| GNOME: Mutter Wayland + XWayland | ✓ window geometry | not observable (no screenshots) | | ✓ / ✗ (limitation) | ✓ 4/4 to a native Wayland window, control 1/0 | auto → xwayland ✓ (16/16) |
+**Desktop layer** (end of each script): a full-screen "desktop" (a
+`background`-layer surface on Wayland, a `_NET_WM_WINDOW_TYPE_DESKTOP`
+window on X11 stacking WMs, the root window on i3 and without a WM) and an
+ordinary window over half of the clock. Checked: the clock is visible over
+the desktop and covered by the window (pixels; GNOME: the X stacking order);
+clicks on the clock reach the desktop (2/0), a click on the window reaches
+the window; the window kind and hints per WM (above), never focused, empty
+input shape; the clock stays under the window after it is activated and
+lowered (X11); live switches desktop -> above and above -> desktop with the
+window still over it; on X11 the shaped mode (compositor stopped).
+
+| Environment | 9 anchors + offset | Transparency | Above windows (restack) | Over full-screen: on / off | Click-through + control | Desktop layer | Other |
+|---|---|---|---|---|---|---|---|
+| X11 Openbox + picom | ✓ pixels | ✓ blended; shaped when picom stops, back when it starts | ✓ | ✓ / ✓ (unmapped) | ✓ 4/4, control 1/0; ✓ shaped | ✓ `BELOW` (sticky as desktop = all), clicks 2/0, live ✓, shaped ✓ | insets ✓, workspaces ✓, RandR monitors ✓, Xft.dpi 1.5 ✓, opacity ✓, resize ✓, hide ✓ (67/67) |
+| X11 KWin (own compositor) | ✓ | ✓ blended | ✓ (KWin restacks; we re-raise) | ✓ / ✓ | ✓ 4/4, control 1/0 | ✓ `BELOW`, clicks 2/0, live ✓; "Show Desktop" covers it | RandR ✓, Xft.dpi ✓ (56/56, 4 skipped) |
+| X11 Mutter (own compositor) | ✓ | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | ✓ desktop type, clicks 2/0, live ✓ | RandR + primary ✓ (58/58) |
+| X11 Xfwm4 (own compositor) | ✓ | ✓ blended | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | ✓ `BELOW`, clicks 2/0, live ✓ | insets ✓ (59/59) |
+| X11 i3 + picom | ✓ | ✓ | ✓ | ✓ / ✓ | ✓ 4/4, control 1/0 | ✓ lowered override-redirect, live ✓, shaped ✓ | (65/65) |
+| X11 no WM + picom | ✓ | ✓; shaped fallback ✓ | ✓ (client raises: 2 restacks) | n/a | ✓ 4/4, control 1/0 | ✓ lowered override-redirect (re-lowered when a window lowers itself), live ✓, shaped ✓ | (58/58) |
+| Wayland sway | ✓ pixels | ✓ blended | ✓ overlay layer | ✓ / ✓ (overlay / top) | ✓ 4/4, control 1/0 (virtual pointer) | ✓ bottom layer, clicks 2/0, live ✓ | insets ✓ (also at 1.5), fractional 1.5 ✓ (360x120 buffer, 1:1), hotplug ✓, atomic resize ✓, idle 0 requests ✓ (61/61) |
+| Wayland KWin 5.27 (virtual) | protocol | | | layer 3 / 2 | protocol: empty input region | | fractional 1.5 ✓, KDE output order (primary) ✓, blur: not offered without GL |
+| Wayland KWin 5.27 (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | ✓ bottom layer, clicks 2/0, live ✓ | insets ✓, two outputs at 150 % ✓ (55/55, 3 skipped) |
+| Wayland KWin 6.3.4 (virtual + nested) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4, control 1/0 | ✓ bottom layer, clicks 2/0, live ✓ | insets ✓ at 100 %; 150 % not applicable (see notes) (53/53, 4 skipped) |
+| GNOME: Mutter Wayland + XWayland | ✓ window geometry | not observable (no screenshots) | | ✓ / ✗ (limitation) | ✓ 4/4 to a native Wayland window, control 1/0 | ✓ desktop type (X stacking order, not pixels), clicks 2/0, live ✓ | auto → xwayland ✓ (25/25) |
 
 Performance (`scripts/verify-perf.sh`, release build, `overlay_demo`
 presenting a changed 240x80 frame once per second for 60 s; the demo's own
@@ -373,13 +441,25 @@ cargo build -p horalux-platform --examples --release && scripts/verify-perf.sh 6
 
 Each script starts its own servers (displays :50-:69, Wayland sockets
 `wayland-hx-plat-*`, a private `XDG_RUNTIME_DIR`), prints `PASS`/`FAIL`/`SKIP`
-lines and kills what it started. Helpers: `examples/overlay_demo.rs`
-(`--anchor --offset --output --over-fullscreen --seconds --size --tick
---grow --fade --opacity --blur --hide-after --env`), `x11_click_logger`,
-`wl_click_logger`, `wl_virtual_pointer` (gives headless sway a pointer for
+lines and kills what it started (also what outlives its parent, such as the
+bus of `dbus-run-session`: every process carries an `HX_PLAT_RUN` marker in
+its environment). Xfwm4 runs with a private `XDG_CONFIG_HOME`, since a
+`use_compositing = false` saved by an earlier session would silently turn its
+compositor off. Helpers: `examples/overlay_demo.rs`
+(`--anchor --offset --output --over-fullscreen --flip-after --layer
+--layer-after --insets --seconds --size --tick --grow --fade --opacity --blur
+--hide-after --env`), `x11_click_logger` (also as a desktop-type window),
+`wl_click_logger` (also as a `background`-layer surface),
+`wl_virtual_pointer` (gives headless sway a pointer for
 `swaymsg seat - cursor`), `x11_probe` (root background, shape rectangles,
-stacking order, XRes pixmap bytes), `scripts/platform/common.sh`,
-`scripts/platform/mutter_rd.py` (Mutter RemoteDesktop input).
+stacking order, lowering a window, XRes pixmap bytes),
+`scripts/platform/common.sh`, `scripts/platform/mutter_rd.py` (Mutter
+RemoteDesktop input).
+
+The daemon path was checked by hand on headless sway with `WAYLAND_DEBUG`:
+`horalux set position.layer desktop` on a running daemon creates a surface
+on the bottom layer at once (hidden under a full-screen window), and
+`horalux set position.layer above` brings it back on the overlay layer.
 
 Sandbox notes: `kwin_wayland`'s file capability cannot be exec'd in a
 container; a plain copy runs. KWin runs with `--no-lockscreen` (its screen
@@ -413,6 +493,12 @@ screenshot path without PipeWire.
   nothing. Daemon measurements: `docs/dev/performance.md`.
 * KDE blur on Wayland could not be observed (KWin offers the protocol only
   with its OpenGL blur effect).
+* Desktop layer: KWin's "Show Desktop" on X11 covers the clock while it
+  lasts (it raises Plasma's desktop window over everything); on tiling WMs
+  only uncovered desktop shows it; on GNOME Wayland its order against
+  native Wayland windows comes from Mutter's single stack and was checked
+  through the X stacking order only. Real desktop shells (plasmashell,
+  xfdesktop, GNOME's desktop icons) were stood in for by test windows.
 * Not verified anywhere: real GPUs and input devices, a full Plasma or GNOME
   Shell session (plasmashell, panels, effects), Hyprland and COSMIC (same
   protocols as sway), multi-monitor Wayland with mixed scales, real HiDPI

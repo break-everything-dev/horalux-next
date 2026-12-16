@@ -64,11 +64,11 @@ sleep 3
 E="$OUT/virtual.err"
 check "primary output from kde_output_order_v1" grep -q 'EVENT output Virtual-0 .* primary=true' "$OUT/virtual.log"
 check "overlay layer (3), empty input region, no keyboard, exclusive zone 0" bash -c \
-    "grep -qE 'get_layer_surface\(.*, 3, Some\(\"horalux\"\)\)' '$E' && grep -q 'set_input_region(wl_region' '$E' && ! grep -q 'wl_region@[0-9]*\.add' '$E' && grep -q 'set_keyboard_interactivity(0)' '$E' && grep -q 'set_exclusive_zone(0)' '$E'"
+    "grep -qE 'get_layer_surface\(.*, 3, (Some\()?\"horalux\"\)' '$E' && grep -q 'set_input_region(wl_region' '$E' && ! grep -q 'wl_region@[0-9]*\.add' '$E' && grep -q 'set_keyboard_interactivity(0)' '$E' && grep -q 'set_exclusive_zone(0)' '$E'"
 if grep -q 'EVENT output .* scale=1.500' "$OUT/virtual.log"; then
-    check "fractional scale 1.5 from KWin" grep -q 'preferred_scale, (180)' "$E"
+    check "fractional scale 1.5 from KWin" grep -qE 'preferred_scale(, )?\(180\)' "$E"
     check "rendered at 1.5: 360x120 buffer, viewport 240x80" bash -c \
-        "grep -q 'EVENT render scale=1.500' '$OUT/virtual.log' && grep -q 'create_buffer(wl_buffer@[0-9]*, 0, 360, 120, 1440, 0)' '$E' && grep -q 'set_destination(240, 80)' '$E'"
+        "grep -q 'EVENT render scale=1.500' '$OUT/virtual.log' && grep -qE 'create_buffer\((new id )?wl_buffer@[0-9]*, 0, 360, 120, 1440, 0\)' '$E' && grep -q 'set_destination(240, 80)' '$E'"
 else
     skip "fractional scale: this KWin did not apply --scale 1.5 to its output (KWin 6 keeps output scales in its own configuration)"
 fi
@@ -81,7 +81,7 @@ else
 fi
 stop_demo
 WDEBUG=1 demo virtual-top --over-fullscreen false --seconds 2
-check "over_fullscreen = false: top layer (2)" grep -qE 'get_layer_surface\(.*, 2, Some\("horalux"\)\)' "$OUT/virtual-top.err"
+check "over_fullscreen = false: top layer (2)" grep -qE 'get_layer_surface\(.*, 2, (Some\()?"horalux"\)' "$OUT/virtual-top.err"
 stop_demo
 kill_kwin $SOCK
 
@@ -220,7 +220,7 @@ else
     deskdemo desk --layer desktop --layer-after 8 || ko "overlay did not start"
     sleep 1.5; shot desk
     check "desktop layer: the bottom layer (1), still click-through" bash -c \
-        "grep -qE 'get_layer_surface\(.*, 1, Some\(\"horalux\"\)\)' '$OUT/desk.err' && grep -q 'set_input_region(wl_region' '$OUT/desk.err' && ! grep -q 'wl_region@[0-9]*\.add' '$OUT/desk.err'"
+        "grep -qE 'get_layer_surface\(.*, 1, (Some\()?\"horalux\"\)' '$OUT/desk.err' && grep -q 'set_input_region(wl_region' '$OUT/desk.err' && ! grep -q 'wl_region@[0-9]*\.add' '$OUT/desk.err'"
     check "desktop layer: visible over the desktop" near "$(pixel "$OUT/desk.png" "$OUTX" "$MY")" e01010 2
     check "desktop layer: an ordinary window over it covers it" near "$(pixel "$OUT/desk.png" "$IN" "$MY")" 996633 2
     bd=$(clicks "$OUT/desklogger.log"); bc=$(clicks "$OUT/logger-c.log")
@@ -250,7 +250,7 @@ else
     wait_for "$OUT/desk2.log" "EVENT switched" 10; sleep 1.5; shot desk2-after
     check "live above -> desktop: under the window at once, still on the desktop" bash -c \
         "near \$(pixel '$OUT/desk2-before.png' $IN $MY) e01010 2 && near \$(pixel '$OUT/desk2-after.png' $IN $MY) 996633 2 && near \$(pixel '$OUT/desk2-after.png' $OUTX $MY) e01010 2"
-    check "  ... by a new surface on the bottom layer (1)" grep -qE 'get_layer_surface\(.*, 1, Some\("horalux"\)\)' "$OUT/desk2.err"
+    check "  ... by a new surface on the bottom layer (1)" grep -qE 'get_layer_surface\(.*, 1, (Some\()?"horalux"\)' "$OUT/desk2.err"
     stop_demo
 fi
 kill "$LOGGER_C" "$DESK_LOGGER" 2>/dev/null

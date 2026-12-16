@@ -139,8 +139,12 @@ impl EnvironmentInfo {
             );
         }
         if self.x11_wm.as_deref().is_some_and(|w| w.to_ascii_lowercase().contains("kwin")) {
+            // Seen on KWin 5.27: "Show Desktop" raises the desktop window
+            // (Plasma's wallpaper and icons) above every window, ours too.
             self.notes.push(
-                "KWin on X11: with layer = desktop, \"Show Desktop\" hides the clock like any window".into(),
+                "KWin on X11: with layer = desktop, \"Show Desktop\" raises Plasma's desktop over \
+                 the clock until it ends"
+                    .into(),
             );
         }
         if self.session == Some(SessionType::Wayland) {

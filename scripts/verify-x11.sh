@@ -321,7 +321,11 @@ else
 fi
 if [ "$WM" = kwin ]; then
     wmctrl -k on 2>/dev/null; sleep 1.5; shot desk-showdesktop
-    echo "   KWin \"Show Desktop\": clock pixel $(pixel "$OUT/desk-showdesktop.png" 620 360) (e01010 = still shown)"
+    for id in $(xprop -root _NET_CLIENT_LIST_STACKING | sed 's/.*# //; s/,//g'); do
+        xprop -id "$id" WM_NAME | sed 's/.*= //'
+    done >"$OUT/desk-showdesktop-stack.txt" # bottom first
+    echo "   KWin \"Show Desktop\" stacking, bottom first: $(tr '\n' ' ' <"$OUT/desk-showdesktop-stack.txt")"
+    echo "   KWin \"Show Desktop\": clock pixel $(pixel "$OUT/desk-showdesktop.png" 620 360) (e01010 = still shown), window $(xwininfo -id "$WID" | sed -n 's/.*Map State: //p')"
     wmctrl -k off 2>/dev/null; sleep 1
 fi
 wait_for "$OUT/desk.log" "EVENT switched" 15; sleep 1; shot desk-above

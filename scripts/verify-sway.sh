@@ -68,7 +68,7 @@ click() { # then park the pointer in a corner, out of later screenshots' way
 WDEBUG=1 demo proto --anchor top-right --offset 30,20 --seconds 6
 sleep 4
 E="$OUT/proto.err"
-check "layer surface on the overlay layer (3), namespace horalux" grep -qE 'get_layer_surface\(.*, 3, Some\("horalux"\)\)' "$E"
+check "layer surface on the overlay layer (3), namespace horalux" grep -qE 'get_layer_surface\(.*, 3, (Some\()?"horalux"\)' "$E"
 check "exclusive zone 0, keyboard interactivity none" bash -c \
     "grep -q 'set_exclusive_zone(0)' '$E' && grep -q 'set_keyboard_interactivity(0)' '$E'"
 check "empty input region (created, no rectangles added)" bash -c \
@@ -76,7 +76,7 @@ check "empty input region (created, no rectangles added)" bash -c \
 check "anchor top|right (9), margins 20/30, logical size 240x80" bash -c \
     "grep -q 'set_anchor(9)' '$E' && grep -q 'set_margin(20, 30, 0, 0)' '$E' && grep -q 'set_size(240, 80)' '$E'"
 check "buffer attached after the first configure, viewport 240x80" bash -c \
-    "grep -q 'wp_viewport@[0-9]*.set_destination(240, 80)' '$E' && grep -q 'create_buffer(wl_buffer@[0-9]*, 0, 240, 80, 960, 0)' '$E'"
+    "grep -q 'wp_viewport@[0-9]*.set_destination(240, 80)' '$E' && grep -qE 'create_buffer\((new id )?wl_buffer@[0-9]*, 0, 240, 80, 960, 0\)' '$E'"
 check "no frame callbacks requested" bash -c "! grep -q 'wl_surface@[0-9]*\.frame(' '$E'"
 n1=$(grep -c ' -> ' "$E")
 sleep 2
@@ -84,7 +84,7 @@ n2=$(grep -c ' -> ' "$E")
 expect "idle: no requests while nothing changes (2 s)" $((n2 - n1)) 0
 stop_demo
 WDEBUG=1 demo proto-top --over-fullscreen false --seconds 2
-check "over_fullscreen = false uses the top layer (2)" grep -qE 'get_layer_surface\(.*, 2, Some\("horalux"\)\)' "$OUT/proto-top.err"
+check "over_fullscreen = false uses the top layer (2)" grep -qE 'get_layer_surface\(.*, 2, (Some\()?"horalux"\)' "$OUT/proto-top.err"
 stop_demo
 
 # -------------------------------------------------------------- placement
@@ -194,10 +194,10 @@ swaymsg -q output HEADLESS-1 scale 1.5 bg "#$BG" solid_color; sleep 1
 WDEBUG=1 demo frac --anchor top-right --offset 30,20 --seconds 30 || ko "overlay did not start"
 sleep 1.5
 shot frac
-check "compositor's preferred scale 1.5 received" grep -q 'preferred_scale, (180)' "$OUT/frac.err"
+check "compositor's preferred scale 1.5 received" grep -qE 'preferred_scale(, )?\(180\)' "$OUT/frac.err"
 check "rendered at 1.5 (directly, or after a scale-changed event)" grep -q 'EVENT render scale=1.500' "$OUT/frac.log"
 check "360x120 buffer shown through a 240x80 viewport" bash -c \
-    "grep -q 'create_buffer(wl_buffer@[0-9]*, 0, 360, 120, 1440, 0)' '$OUT/frac.err' && grep -q 'set_destination(240, 80)' '$OUT/frac.err'"
+    "grep -qE 'create_buffer\((new id )?wl_buffer@[0-9]*, 0, 360, 120, 1440, 0\)' '$OUT/frac.err' && grep -q 'set_destination(240, 80)' '$OUT/frac.err'"
 # sway's pixman renderer filters edge rows by up to 3 levels at 1.5: compare with a 2 % fuzz.
 expect "placement in physical px (offset 30,20 logical = 45,30)" "$(bbox "$OUT/frac.png" 00c000 2%)" "360x120+$((SW - 45 - 360))+30"
 # Border 3 logical = 5 px (875..879), red block from 90 logical = 135 px (1010..).
@@ -236,7 +236,7 @@ sleep 1
 WDEBUG=1 demo desk --layer desktop --anchor center --offset 0,0 --size 400x200 --seconds 60 --layer-after 6 ||
     ko "overlay did not start"
 sleep 1.5; shot desk
-check "desktop layer: the bottom layer (1)" grep -qE 'get_layer_surface\(.*, 1, Some\("horalux"\)\)' "$OUT/desk.err"
+check "desktop layer: the bottom layer (1)" grep -qE 'get_layer_surface\(.*, 1, (Some\()?"horalux"\)' "$OUT/desk.err"
 check "desktop layer: visible over the desktop" near "$(pixel "$OUT/desk.png" 620 360)" e01010 2
 check "desktop layer: an ordinary window over it covers it" near "$(pixel "$OUT/desk.png" 660 360)" 996633 2
 bd=$(clicks "$OUT/desklogger.log"); bc=$(clicks "$OUT/logger-c.log")
