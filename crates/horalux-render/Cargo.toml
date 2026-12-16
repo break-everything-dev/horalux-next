@@ -13,6 +13,7 @@ publish = false
 horalux-core.workspace = true
 jiff.workspace = true
 tracing.workspace = true
+thiserror.workspace = true
 # Rasterising paths (anti-aliased fills, strokes, gradients). BSD-3-Clause.
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
 # Shaping (kerning, tabular figures, ligatures). MIT.

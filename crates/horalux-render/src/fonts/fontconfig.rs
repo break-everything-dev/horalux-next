@@ -79,19 +79,35 @@ struct Api {
     char_set_destroy: unsafe extern "C" fn(*mut FcCharSet),
 }
 
+/// Why fontconfig could not be used.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LoadError {
+    /// The library is not installed.
+    #[error("fontconfig not available: {0}")]
+    Library(#[source] libloading::Error),
+    /// The library lacks a function we need (a very old version).
+    #[error("fontconfig: {name} missing: {source}")]
+    Symbol {
+        /// The C function.
+        name: &'static str,
+        /// The loader's error.
+        source: libloading::Error,
+    },
+}
+
 impl Api {
-    fn load() -> Result<Self, String> {
+    fn load() -> Result<Self, LoadError> {
         // SAFETY: loading fontconfig runs its (well-behaved) library
         // constructors only; it has no initialisation-order requirements.
         let lib = unsafe { Library::new("libfontconfig.so.1") }
             .or_else(|_| unsafe { Library::new("libfontconfig.so") })
-            .map_err(|e| format!("fontconfig not available: {e}"))?;
+            .map_err(LoadError::Library)?;
         macro_rules! sym {
             ($name:literal) => {{
                 // SAFETY: the symbol has the C signature declared in the
                 // field this initialises (fontconfig.h, stable since 2.x).
                 let s = unsafe { lib.get(concat!($name, "\0").as_bytes()) };
-                *s.map_err(|e| format!("fontconfig: {}: {e}", $name))?
+                *s.map_err(|source| LoadError::Symbol { name: $name, source })?
             }};
         }
         Ok(Self {

@@ -54,6 +54,111 @@ pub(crate) struct Binary {
     ampm: Option<[(f32, f32); 2]>,
 }
 
+/// What the grid layouts need to know.
+struct GridParams {
+    dot: f32,
+    pitch: f32,
+    units: u8,
+    h12: bool,
+    labels: bool,
+    /// Widths of the widest bit label ("8") and unit label ("M"), px.
+    label_8: f32,
+    label_m: f32,
+}
+
+/// A laid-out grid of dots and labels.
+struct Grid {
+    dots: Vec<Dot>,
+    labels: Vec<Label>,
+    width: f32,
+    grid_h: f32,
+    /// The rows of dots (without labels): top and height.
+    rows_top: f32,
+    rows_h: f32,
+}
+
+/// One column of up to four dots per decimal digit, the units in groups.
+fn bcd_grid(p: &GridParams) -> Grid {
+    let (dot, pitch) = (p.dot, p.pitch);
+    let group_gap = dot * 0.9;
+    let left = if p.labels { p.label_8 + dot * 0.6 } else { 0.0 };
+    let (mut dots, mut labels) = (Vec::new(), Vec::new());
+    let mut x = left;
+    for unit in 0..p.units {
+        let tens_bits = match (unit, p.h12) {
+            (0, true) => 1,
+            (0, false) => 2,
+            _ => 3,
+        };
+        let group_start = x;
+        for (tens, bits) in [(true, tens_bits), (false, 4)] {
+            for bit in 0..bits {
+                let y = f32::from(3 - bit) * pitch + dot / 2.0;
+                dots.push(Dot { x: x + dot / 2.0, y, unit, tens: Some(tens), bit });
+            }
+            x += pitch;
+        }
+        if p.labels {
+            let cx = group_start + pitch / 2.0 + dot / 2.0;
+            labels.push(Label { text: ["H", "M", "S"][unit as usize].into(), x: cx, y: 0.0, right: false });
+        }
+        x += group_gap;
+    }
+    let rows_h = 3.0 * pitch + dot;
+    let mut grid_h = rows_h;
+    if p.labels {
+        for (i, v) in ["8", "4", "2", "1"].iter().enumerate() {
+            let y = i as f32 * pitch + dot / 2.0;
+            labels.push(Label { text: (*v).into(), x: left - dot * 0.6, y, right: true });
+        }
+        for l in labels.iter_mut().filter(|l| !l.right) {
+            l.y = rows_h + dot * 0.9;
+        }
+        grid_h = rows_h + dot * 1.5;
+    }
+    Grid { dots, labels, width: x - group_gap - (pitch - dot), grid_h, rows_top: 0.0, rows_h }
+}
+
+/// One row per unit, the least significant bit on the right.
+fn rows_grid(p: &GridParams) -> Grid {
+    let (dot, pitch) = (p.dot, p.pitch);
+    let left = if p.labels { p.label_m + dot * 0.7 } else { 0.0 };
+    let top = if p.labels { dot * 1.2 } else { 0.0 };
+    let (mut dots, mut labels) = (Vec::new(), Vec::new());
+    let column = |bit: u8| left + f32::from(5 - bit) * pitch + dot / 2.0;
+    for unit in 0..p.units {
+        let bits = match (unit, p.h12) {
+            (0, true) => 4,
+            (0, false) => 5,
+            _ => 6,
+        };
+        let y = top + f32::from(unit) * pitch + dot / 2.0;
+        for bit in 0..bits {
+            dots.push(Dot { x: column(bit), y, unit, tens: None, bit });
+        }
+        if p.labels {
+            labels.push(Label {
+                text: ["H", "M", "S"][unit as usize].into(),
+                x: left - dot * 0.7,
+                y,
+                right: true,
+            });
+        }
+    }
+    if p.labels {
+        for bit in 0..6u8 {
+            labels.push(Label {
+                text: (1u32 << bit).to_string(),
+                x: column(bit),
+                y: dot * 0.35,
+                right: false,
+            });
+        }
+    }
+    let rows_h = f32::from(p.units - 1) * pitch + dot;
+    Grid { dots, labels, width: left + 5.0 * pitch + dot, grid_h: top + rows_h, rows_top: top, rows_h }
+}
+
 impl Binary {
     /// Lay out the dots.
     pub fn new(ctx: &mut Ctx<'_>, now: Timestamp) -> Self {
@@ -61,10 +166,8 @@ impl Binary {
         let st = &s.style;
         let dot = (st.text.size * ctx.k * 0.36).round().max(3.0);
         let pitch = dot * (1.0 + st.binary.gap);
-        let group_gap = dot * 0.9;
         let h12 = s.clock.time == TimeFormat::H12;
         let units: u8 = if s.clock.seconds { 3 } else { 2 };
-        let labels_on = s.clock.binary.labels;
         let mut label_style = s.letters(s.secondary());
         label_style.size = (dot * 0.8 / ctx.k).max(label_style.size * 0.75);
         label_style.transform = TextTransform::None;
@@ -75,97 +178,20 @@ impl Binary {
         if w32 > pitch * 0.8 {
             label_style.size *= pitch * 0.8 / w32;
         }
-        let label_w = |ctx: &mut Ctx<'_>, t: &str| ctx.shaper.layout(ctx.db, t, &label_style, ctx.k).width;
-        let mut dots = Vec::new();
-        let mut labels = Vec::new();
-        let (width, grid_h);
-        match s.clock.binary.layout {
-            BinaryLayout::Bcd => {
-                let left = if labels_on { label_w(ctx, "8").ceil() + dot * 0.6 } else { 0.0 };
-                let mut x = left;
-                for unit in 0..units {
-                    let tens_bits = match (unit, h12) {
-                        (0, true) => 1,
-                        (0, false) => 2,
-                        _ => 3,
-                    };
-                    let group_start = x;
-                    for (tens, bits) in [(true, tens_bits), (false, 4)] {
-                        for bit in 0..bits {
-                            let y = (3 - bit) as f32 * pitch + dot / 2.0;
-                            dots.push(Dot { x: x + dot / 2.0, y, unit, tens: Some(tens), bit });
-                        }
-                        x += pitch;
-                    }
-                    if labels_on {
-                        let cx = group_start + pitch / 2.0 + dot / 2.0;
-                        labels.push(Label {
-                            text: ["H", "M", "S"][unit as usize].into(),
-                            x: cx,
-                            y: 0.0,
-                            right: false,
-                        });
-                    }
-                    x += group_gap;
-                }
-                width = x - group_gap - (pitch - dot);
-                let rows_h = 3.0 * pitch + dot;
-                if labels_on {
-                    for (i, v) in ["8", "4", "2", "1"].iter().enumerate() {
-                        let y = i as f32 * pitch + dot / 2.0;
-                        labels.push(Label { text: (*v).into(), x: left - dot * 0.6, y, right: true });
-                    }
-                    let ly = rows_h + dot * 0.9;
-                    for l in labels.iter_mut().filter(|l| !l.right) {
-                        l.y = ly;
-                    }
-                    grid_h = rows_h + dot * 1.5;
-                } else {
-                    grid_h = rows_h;
-                }
-            }
-            BinaryLayout::Binary => {
-                let left = if labels_on { label_w(ctx, "M").ceil() + dot * 0.7 } else { 0.0 };
-                let top = if labels_on { dot * 1.2 } else { 0.0 };
-                for unit in 0..units {
-                    let bits = match (unit, h12) {
-                        (0, true) => 4,
-                        (0, false) => 5,
-                        _ => 6,
-                    };
-                    let y = top + f32::from(unit) * pitch + dot / 2.0;
-                    for bit in 0..bits {
-                        let x = left + f32::from(5 - bit) * pitch + dot / 2.0;
-                        dots.push(Dot { x, y, unit, tens: None, bit });
-                    }
-                    if labels_on {
-                        let text = ["H", "M", "S"][unit as usize].into();
-                        labels.push(Label { text, x: left - dot * 0.7, y, right: true });
-                    }
-                }
-                if labels_on {
-                    for bit in 0..6u8 {
-                        let x = left + f32::from(5 - bit) * pitch + dot / 2.0;
-                        labels.push(Label {
-                            text: (1u32 << bit).to_string(),
-                            x,
-                            y: dot * 0.35,
-                            right: false,
-                        });
-                    }
-                }
-                width = left + 5.0 * pitch + dot;
-                grid_h = top + f32::from(units - 1) * pitch + dot;
-            }
-        }
-        // 12-hour mode: AM above PM beside the dots, the current one lit.
-        let (rows_top, rows_h) = match s.clock.binary.layout {
-            BinaryLayout::Bcd => (0.0, 3.0 * pitch + dot),
-            BinaryLayout::Binary => {
-                let top = if labels_on { dot * 1.2 } else { 0.0 };
-                (top, f32::from(units - 1) * pitch + dot)
-            }
+        let params = GridParams {
+            dot,
+            pitch,
+            units,
+            h12,
+            labels: s.clock.binary.labels,
+            label_8: ctx.shaper.layout(ctx.db, "8", &label_style, ctx.k).width.ceil(),
+            label_m: ctx.shaper.layout(ctx.db, "M", &label_style, ctx.k).width.ceil(),
         };
+        let Grid { mut dots, mut labels, width, grid_h, rows_top, rows_h } = match s.clock.binary.layout {
+            BinaryLayout::Bcd => bcd_grid(&params),
+            BinaryLayout::Binary => rows_grid(&params),
+        };
+        // 12-hour mode: AM above PM beside the dots, the current one lit.
         let mut width = width;
         let mut ampm = None;
         if h12 {

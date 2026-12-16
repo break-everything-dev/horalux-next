@@ -297,6 +297,7 @@ impl FontDb {
             // SAFETY: font files are read-only system or user files; if one
             // is truncated while mapped, reading it could fault, which every
             // font-using program accepts (FreeType mmaps fonts the same way).
+            #[allow(unsafe_code)]
             let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
             Blob::Shared(Arc::new(map))
         };
