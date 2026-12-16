@@ -52,10 +52,14 @@ With the default prefix `~/.local` (or the `PREFIX` you chose):
 |---|---|
 | Programs | `bin/horalux`, `bin/horalux-gui` |
 | Application menu entry | `share/applications/io.github.break_everything_dev.horalux.desktop` |
-| Icon | `share/icons/hicolor/scalable/apps/io.github.break_everything_dev.horalux.svg` |
+| Icon | `share/icons/hicolor/scalable/apps/io.github.break_everything_dev.horalux.svg`, `share/icons/hicolor/128x128/apps/io.github.break_everything_dev.horalux.png` |
 | Software-centre description | `share/metainfo/io.github.break_everything_dev.horalux.metainfo.xml` |
 | Man pages | `share/man/man1/horalux.1`, `horalux-*.1` |
 | Completions | `share/bash-completion/completions/horalux`, `share/zsh/site-functions/_horalux`, `share/fish/vendor_completions.d/horalux.fish` |
+
+Outside `/usr` and `/usr/local`, the menu entry runs the programs by their
+full path, so it works even when `~/.local/bin` is not on your session's
+`PATH`.
 
 Your settings live in `~/.config/horalux/` and are never touched by the
 installer. `horalux autostart enable` adds `~/.config/systemd/user/horalux.service`
@@ -94,13 +98,13 @@ them too.
 
 ```text
 cargo build --release --locked
-DESTDIR="$pkgdir" PREFIX=/usr scripts/install.sh --no-build
+DESTDIR="$pkgdir" PREFIX=/usr scripts/install.sh --no-build --systemd-unit
 ```
 
 stages everything under `DESTDIR` (man pages and completions are generated
-by the built program). In addition you may ship the systemd user unit:
-`dist/horalux.service` with `@HORALUX_BIN@` replaced by `/usr/bin/horalux`,
-installed to `/usr/lib/systemd/user/horalux.service` (users then run
+by the built program; `PREFIX` is required with `DESTDIR`). `--systemd-unit`
+adds the systemd user unit as `/usr/lib/systemd/user/horalux.service`, from
+`dist/horalux.service` with the program's path filled in (users then run
 `systemctl --user enable --now horalux`, or `horalux autostart enable`, which
 writes its own copy). `desktop-file-validate` and
 `appstreamcli validate` pass on the files in `dist/`.

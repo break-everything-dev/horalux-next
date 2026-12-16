@@ -33,6 +33,31 @@
     <name>Horalux contributors</name>
   </developer>
   <content_rating type="oars-1.1"/>
+  <branding>
+    <color type="primary" scheme_preference="light">#7df9ff</color>
+    <color type="primary" scheme_preference="dark">#2b3566</color>
+  </branding>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Choose the clock: digital, analog, binary or words</caption>
+      <image>https://raw.githubusercontent.com/break-everything-dev/horalux/main/docs/_static/gui/clock-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Pick a style and a font</caption>
+      <image>https://raw.githubusercontent.com/break-everything-dev/horalux/main/docs/_static/gui/style-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Place it on any corner or edge of any monitor</caption>
+      <image>https://raw.githubusercontent.com/break-everything-dev/horalux/main/docs/_static/gui/position-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Show it always, or flash the time every few minutes</caption>
+      <image>https://raw.githubusercontent.com/break-everything-dev/horalux/main/docs/_static/gui/behaviour-light.png</image>
+    </screenshot>
+  </screenshots>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
   <provides>
     <binary>horalux</binary>
     <binary>horalux-gui</binary>

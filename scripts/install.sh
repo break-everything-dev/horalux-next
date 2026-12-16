@@ -7,30 +7,37 @@
 #   scripts/install.sh --uninstall         remove what an install put there
 #
 # Options:
-#   --prefix DIR   same as PREFIX=DIR (default: ~/.local)
-#   --no-build     install what is already built in target/release
-#   --uninstall    remove the installed files (your settings stay)
-#   -h, --help     this text
+#   --prefix DIR     same as PREFIX=DIR (default: ~/.local)
+#   --no-build       install what is already built in target/release
+#   --systemd-unit   also install the systemd user unit into
+#                    PREFIX/lib/systemd/user (for packages; users run
+#                    `horalux autostart enable` instead)
+#   --uninstall      remove the installed files (your settings stay)
+#   -h, --help       this text
 #
 # Packagers: DESTDIR=/tmp/pkg PREFIX=/usr scripts/install.sh --no-build
-# stages everything under DESTDIR; the systemd user unit can then be
-# generated from dist/horalux.service (replace @HORALUX_BIN@).
+# --systemd-unit stages everything under DESTDIR (PREFIX is required then).
 set -eu
+# No pathname expansion anywhere: paths may hold any character.
+set -f
 
 APP_ID=io.github.break_everything_dev.horalux
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+PREFIX_GIVEN=${PREFIX:+yes}
 PREFIX=${PREFIX:-$HOME/.local}
 DESTDIR=${DESTDIR:-}
 BUILD=1
+UNIT=0
 MODE=install
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case $1 in
-        --prefix) [ $# -ge 2 ] || { echo "--prefix needs a directory" >&2; exit 2; }; PREFIX=$2; shift ;;
-        --prefix=*) PREFIX=${1#--prefix=} ;;
+        --prefix) [ $# -ge 2 ] || { echo "--prefix needs a directory" >&2; exit 2; }; PREFIX=$2; PREFIX_GIVEN=yes; shift ;;
+        --prefix=*) PREFIX=${1#--prefix=}; PREFIX_GIVEN=yes ;;
         --no-build) BUILD=0 ;;
+        --systemd-unit) UNIT=1 ;;
         --uninstall) MODE=uninstall ;;
         -h | --help) usage; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
@@ -38,23 +45,65 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+case $PREFIX in
+    /*) ;;
+    *) echo "PREFIX must be an absolute path (got '$PREFIX')" >&2; exit 2 ;;
+esac
+if [ -n "$DESTDIR" ] && [ -z "$PREFIX_GIVEN" ]; then
+    # Staging for a package into ~/.local of whoever builds it is never right.
+    echo "DESTDIR needs PREFIX too (for example DESTDIR=$DESTDIR PREFIX=/usr)" >&2
+    exit 2
+fi
+if [ "$UNIT" = 1 ]; then
+    case $PREFIX in
+        *[\ \"\\%\$]*) echo "the systemd unit needs a PREFIX without spaces, quotes, \\, % or \$" >&2; exit 2 ;;
+    esac
+fi
+
 BIN=$DESTDIR$PREFIX/bin
 SHARE=$DESTDIR$PREFIX/share
 MAN=$SHARE/man/man1
-FILES="
-$BIN/horalux
-$BIN/horalux-gui
-$SHARE/applications/$APP_ID.desktop
-$SHARE/icons/hicolor/scalable/apps/$APP_ID.svg
-$SHARE/metainfo/$APP_ID.metainfo.xml
-$SHARE/bash-completion/completions/horalux
-$SHARE/zsh/site-functions/_horalux
-$SHARE/fish/vendor_completions.d/horalux.fish
-"
+UNIT_FILE=$DESTDIR$PREFIX/lib/systemd/user/horalux.service
+
+# Every file an install puts in place, one per line (never word-split).
+installed_files() {
+    printf '%s\n' \
+        "$BIN/horalux" \
+        "$BIN/horalux-gui" \
+        "$SHARE/applications/$APP_ID.desktop" \
+        "$SHARE/icons/hicolor/scalable/apps/$APP_ID.svg" \
+        "$SHARE/icons/hicolor/128x128/apps/$APP_ID.png" \
+        "$SHARE/metainfo/$APP_ID.metainfo.xml" \
+        "$SHARE/bash-completion/completions/horalux" \
+        "$SHARE/zsh/site-functions/_horalux" \
+        "$SHARE/fish/vendor_completions.d/horalux.fish" \
+        "$UNIT_FILE"
+}
+
+# The installed programs as the desktop entry should run them: by name for
+# system prefixes (on every PATH), else by absolute path, quoted per the
+# desktop entry spec, so a ~/.local install works where ~/.local/bin is not
+# on the session's PATH. A path the spec cannot quote simply stays a name.
+exec_name() {
+    case $PREFIX in
+        /usr | /usr/local) printf '%s' "$1" ;;
+        *[\"\`\$\\%]*) printf '%s' "$1" ;;
+        *' '*) printf '"%s"' "$PREFIX/bin/$1" ;;
+        *) printf '%s' "$PREFIX/bin/$1" ;;
+    esac
+}
+
+# `sed` replacement text for a literal string (escape \, & and the |
+# delimiter).
+sed_escape() {
+    printf '%s' "$1" | sed 's/[\\&|]/\\&/g'
+}
 
 refresh_caches() {
     [ -n "$DESTDIR" ] && return 0
-    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$SHARE/applications" 2>/dev/null || true
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q "$SHARE/applications" 2>/dev/null || true
+    fi
     # Only where a cache exists (system prefixes): a user-level cache is
     # not needed and would only go stale.
     if [ -e "$SHARE/icons/hicolor/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
@@ -68,12 +117,18 @@ if [ "$MODE" = uninstall ]; then
         "$BIN/horalux" --quiet autostart disable >/dev/null 2>&1 || true
         "$BIN/horalux" --quiet stop >/dev/null 2>&1 || true
     fi
-    for f in $FILES; do
-        [ -e "$f" ] && rm -f "$f" && echo "removed $f"
+    installed_files | while IFS= read -r f; do
+        if [ -e "$f" ]; then
+            rm -f -- "$f"
+            echo "removed $f"
+        fi
     done
+    # The man pages are many (one per subcommand); globbing only here.
+    set +f
     for f in "$MAN"/horalux.1 "$MAN"/horalux-*.1; do
-        [ -e "$f" ] && rm -f "$f"
+        if [ -e "$f" ]; then rm -f -- "$f"; fi
     done
+    set -f
     echo "removed the man pages from $MAN"
     refresh_caches
     echo "Horalux is uninstalled. Your settings stay in ~/.config/horalux (delete it to forget them)."
@@ -97,9 +152,19 @@ if [ -x "$TARGET/horalux-gui" ]; then
 else
     echo "note: $TARGET/horalux-gui is missing; the settings window is not installed" >&2
 fi
-install -Dm644 "$ROOT/dist/$APP_ID.desktop" "$SHARE/applications/$APP_ID.desktop"
+mkdir -p "$SHARE/applications"
+sed -e "s|^Exec=horalux-gui|Exec=$(sed_escape "$(exec_name horalux-gui)")|" \
+    -e "s|^Exec=horalux |Exec=$(sed_escape "$(exec_name horalux)") |" \
+    "$ROOT/dist/$APP_ID.desktop" >"$SHARE/applications/$APP_ID.desktop"
+chmod 644 "$SHARE/applications/$APP_ID.desktop"
 install -Dm644 "$ROOT/dist/$APP_ID.svg" "$SHARE/icons/hicolor/scalable/apps/$APP_ID.svg"
+install -Dm644 "$ROOT/dist/$APP_ID.png" "$SHARE/icons/hicolor/128x128/apps/$APP_ID.png"
 install -Dm644 "$ROOT/dist/$APP_ID.metainfo.xml" "$SHARE/metainfo/$APP_ID.metainfo.xml"
+if [ "$UNIT" = 1 ]; then
+    mkdir -p "$(dirname -- "$UNIT_FILE")"
+    sed "s|@HORALUX_BIN@|$(sed_escape "$PREFIX/bin/horalux")|g" "$ROOT/dist/horalux.service" >"$UNIT_FILE"
+    chmod 644 "$UNIT_FILE"
+fi
 
 # Man pages and completions come from the program itself.
 mkdir -p "$MAN"

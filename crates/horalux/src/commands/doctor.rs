@@ -1,7 +1,6 @@
 //! `horalux doctor`: what Horalux sees of the session, and what to do about
 //! problems. Adapted from Sonolux's `doctor` (MIT, same owner).
 
-
 use anyhow::Result;
 use horalux_core::ipc::{Request, Response};
 use horalux_core::paths;
