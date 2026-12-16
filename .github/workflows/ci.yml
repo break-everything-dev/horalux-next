@@ -70,3 +70,46 @@ jobs:
           python-version: "3.13"
       - run: pip install -r docs/requirements.txt
       - run: sphinx-build -W --keep-going -b html docs docs/_build/html
+
+  shell:
+    name: shell scripts (shellcheck)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -S warning -x scripts/*.sh scripts/platform/*.sh tests/e2e/*.sh
+
+  e2e-headless:
+    name: end-to-end tests (headless daemon and CLI)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run-time libraries and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1 fonts-dejavu-core
+      - uses: dtolnay/rust-toolchain@1.97
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p horalux -p horalux-gui
+      - run: HX_QA_NO_DISPLAY=1 tests/e2e/run-all.sh
+      - name: Install script (into a staging root)
+        run: |
+          DESTDIR="$RUNNER_TEMP/stage" PREFIX=/usr scripts/install.sh --no-build
+          test -x "$RUNNER_TEMP/stage/usr/bin/horalux"
+          test -x "$RUNNER_TEMP/stage/usr/bin/horalux-gui"
+
+  desktop:
+    name: overlays on real compositors (Xvfb + Openbox + picom, sway)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Display servers and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb x11-utils x11-xserver-utils xdotool wmctrl imagemagick \
+            openbox picom sway grim libfontconfig1 fonts-dejavu-core
+      - uses: dtolnay/rust-toolchain@1.97
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p horalux-platform --examples
+      - run: scripts/verify-x11.sh openbox 51
+      - run: scripts/verify-sway.sh
