@@ -24,6 +24,32 @@ and [`ARCHITECTURE.md`](ARCHITECTURE.md)), 15 December 2026.
 At head: **147 e2e checks pass, 17 fail** (all of them open bugs below),
 0 skipped; Rust QA tests: 3 pass, 3 ignored (open bugs).
 
+## Status after the fix round (16 December 2026)
+
+Every bug below was fixed by its owner after this report, then re-checked
+with the end-to-end tests at `cddf141` and later. Three checks were outdated
+rather than failing (`set` now *refuses* NaN and bad overrides instead of
+warning, and a stopped daemon may linger as an unreaped zombie in a
+container); they were updated to test the new, stricter behaviour.
+
+| Bug | Severity | Fixed in |
+|---|---|---|
+| BUG-1 IPC listener spins when descriptors run out | High | `7db61df`, `c6d4f12` (32-client cap, 250 ms accept back-off, one descriptor per client) |
+| BUG-2 frame cap does not work | Medium | `7d4f70c` (scale reduced to fit, planned before allocating) |
+| BUG-3 unsaved GUI edits lost on outside change | Medium | `05793c6` (per-setting three-way merge) |
+| BUG-4 deleted socket / runtime directory | Medium | `7db61df` (re-created via inotify, or the daemon gives way) |
+| BUG-5 live `over_fullscreen` on layer-shell | Medium | `4e0e400` |
+| BUG-6 unsavable changes reported as saved | Low/Medium | `7db61df` |
+| BUG-7 unknown backend exits 75 | Low | `7db61df` (exit 78, excluded from restarts) |
+| BUG-8 `status` says hidden during a flash | Low | `7db61df` |
+| BUG-9 CRLF line endings lost | Low | `47c40ea` |
+| BUG-10 NaN and wrongly typed overrides | Low | `47c40ea` |
+| BUG-11 embedded newlines in warnings | Low | `4087f57` |
+| BUG-12 seven-segment word face | Low | `06d2c86` |
+| BUG-13 missing style reported twice | Low | `7db61df` |
+| BUG-14 `config check` misses style problems | Low | `7db61df` |
+| BUG-15 memory above the documented figures | Low | `e58471e`, `66caadf`, `473e60d` (10–11 MB RSS; see `docs/performance.md`) |
+
 ## Test matrix
 
 Environments: **HL** headless backend · **OB** X11 Openbox + picom (and

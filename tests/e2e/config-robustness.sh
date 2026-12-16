@@ -110,10 +110,16 @@ out=$(msg clock.analog.size -1)
 check "set clock.analog.size -1: message about the range, not 'invalid type: string' [BUG-10]" \
     bash -c "! grep -q 'invalid type: string' <<<'$out'"
 out=$(msg appearance.scale nan)
-check "set appearance.scale nan: refused or warned, not silently 1.0 [BUG-10]" \
-    bash -c "! '$HX' get appearance.scale | grep -qx '1.0' || grep -qi 'warn\|invalid' <<<'$out'"
+check "set appearance.scale nan: refused, not silently stored as 1.0 [BUG-10]" \
+    bash -c "! '$HX' set appearance.scale nan >/dev/null 2>&1"
+check "  ... with a message that says why" bash -c "grep -qi 'not a number' <<<'$out'"
 check "set appearance.override.text.size abc: refused (wrong type for a style key) [BUG-10]" \
     bash -c "! '$HX' set appearance.override.text.size abc >/dev/null 2>&1"
+# `set` now refuses a bad override, so write one by hand, as a user editing
+# the file would, and check that `config check` reports it.
+cp "$CFG" "$CFG.keep" 2>/dev/null || : >"$CFG.keep"
+printf '\n[appearance.override.text]\nsize = "abc"\n' >>"$CFG"
 check "config check names the failing override" bash -c "'$HX' config check 2>&1 | grep -q 'override'"
+mv "$CFG.keep" "$CFG"
 
 summary

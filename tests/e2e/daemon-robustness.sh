@@ -46,7 +46,9 @@ took=$(($(date +%s) - start))
 check "  ... start does not hang for the full timeout (${took} s) [BUG-4]" test "$took" -lt 5
 hx stop >/dev/null 2>&1
 sleep 0.5
-check "  ... stop stops it [BUG-4]" bash -c "! kill -0 $P 2>/dev/null"
+# A zombie (exited, not yet reaped: PID 1 in a container may never reap it)
+# counts as stopped.
+check "  ... stop stops it [BUG-4]" bash -c "! kill -0 $P 2>/dev/null || grep -q '^Z' <(ps -o stat= -p $P)"
 kill "$P" 2>/dev/null
 
 # ------------------------------------------------ fd exhaustion (EMFILE)
