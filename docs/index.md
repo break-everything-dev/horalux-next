@@ -54,4 +54,6 @@ performance
 dev/ARCHITECTURE
 dev/platform
 dev/performance
+dev/qa-report
+dev/code-review
 ```
