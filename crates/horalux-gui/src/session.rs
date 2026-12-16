@@ -18,6 +18,8 @@
 //! application carries them out (requests on the IPC worker, or writing the
 //! file in offline mode). That keeps every rule here unit-testable.
 
+mod merge;
+
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -62,7 +64,7 @@ pub enum Effect {
 }
 
 /// What happened when the daemon reported a configuration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {
     /// It was our own change coming back; nothing to do.
     Echo,
@@ -70,8 +72,12 @@ pub enum Incoming {
     /// the window now shows them.
     Followed,
     /// Someone else changed the settings while the window had unsaved
-    /// changes; the daemon's settings won and the user should be told.
-    Replaced,
+    /// edits: the window now shows the new settings with the user's edits
+    /// on top (and puts them back on screen). The user should be told.
+    Merged {
+        /// Settings changed on both sides (dotted keys); the user's edit won.
+        conflicts: Vec<String>,
+    },
 }
 
 /// The editing session. See the [module docs](self).
@@ -224,10 +230,15 @@ impl Session {
         }
     }
 
-    /// The save requested by [`Session::apply`] succeeded.
-    pub fn save_succeeded(&mut self) {
-        if let Some(config) = self.saving.take() {
-            self.saved = config;
+    /// The save requested by [`Session::apply`] succeeded. Returns false
+    /// when an outside change overtook it (see [`Session::config_event`]).
+    pub fn save_succeeded(&mut self) -> bool {
+        match self.saving.take() {
+            Some(config) => {
+                self.saved = config;
+                true
+            }
+            None => false,
         }
     }
 
@@ -306,10 +317,17 @@ impl Session {
     /// The daemon announced a configuration change (`ConfigChanged`).
     ///
     /// Our own pushes come back as echoes and are ignored. Anything else came
-    /// from the command line, a reload or another client; the daemon is the
-    /// single source of truth, so the window adopts it (and reports whether
-    /// unsaved edits were replaced).
-    pub fn config_event(&mut self, config: Config) -> Incoming {
+    /// from the command line, a reload or another client, and is what the
+    /// daemon has saved and shows: a saved change discards a transient
+    /// preview. The window takes it as its new baseline. Unsaved edits are
+    /// kept on top of it ([`merge::three_way`]: settings the user did not
+    /// touch take the new value) and go back on screen within
+    /// [`LIVE_DEBOUNCE`].
+    ///
+    /// A save still in flight is overtaken: its answer no longer says what
+    /// is saved, so it is ignored ([`Session::save_succeeded`] then returns
+    /// false) and whatever the merge leaves unsaved stays unsaved.
+    pub fn config_event(&mut self, config: Config, now: Instant) -> Incoming {
         if let Some(i) = self.echoes.iter().position(|c| *c == config) {
             self.echoes.drain(..=i);
             return Incoming::Echo;
@@ -317,12 +335,24 @@ impl Session {
         if self.live.as_ref() == Some(&config) {
             return Incoming::Echo;
         }
+        self.saving = None;
         let had_edits = self.is_dirty();
+        let merged = had_edits.then(|| merge::three_way(&self.saved, &self.draft, &config));
         self.saved = config.clone();
-        self.draft = config.clone();
-        self.live = Some(config);
+        self.live = Some(config.clone());
         self.live_due = None;
-        if had_edits { Incoming::Replaced } else { Incoming::Followed }
+        match merged {
+            Some(m) if m.config != config => {
+                self.draft = m.config;
+                self.schedule_live(now);
+                Incoming::Merged { conflicts: m.conflicts }
+            }
+            // No edits, or the edits are exactly what changed elsewhere.
+            _ => {
+                self.draft = config;
+                Incoming::Followed
+            }
+        }
     }
 
     /// The daemon answered a transient `SetConfig` with the configuration it

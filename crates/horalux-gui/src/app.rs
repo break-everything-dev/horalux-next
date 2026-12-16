@@ -332,10 +332,16 @@ impl HoraluxApp {
     }
 
     fn save_succeeded(&mut self) {
-        self.session.save_succeeded();
-        self.saved_at = Some(Instant::now());
+        if self.session.save_succeeded() {
+            self.saved_at = Some(Instant::now());
+        }
         if self.closing == Closing::AfterSave {
-            self.closing = Closing::Confirmed;
+            if self.session.is_dirty() {
+                // An outside change overtook the save: save the merged edits.
+                self.apply();
+            } else {
+                self.closing = Closing::Confirmed;
+            }
         }
     }
 
@@ -407,14 +413,15 @@ impl HoraluxApp {
     fn on_event(&mut self, event: Event) {
         match event {
             Event::ConfigChanged { config } => {
-                if self.session.config_event(*config) == Incoming::Replaced {
-                    self.toast(
-                        "The settings were changed outside this window, so your unsaved changes were replaced.",
-                        ToastKind::Info,
-                    );
+                let before = self.session.draft().clone();
+                if let Incoming::Merged { conflicts } = self.session.config_event(*config, Instant::now()) {
+                    self.toast(merge_message(&conflicts), ToastKind::Info);
                 }
-                self.ui.style.sync_override = true;
-                self.ui.clock.sync_custom = true;
+                // Reload the text fields only when what they show changed.
+                if *self.session.draft() != before {
+                    self.ui.style.sync_override = true;
+                    self.ui.clock.sync_custom = true;
+                }
             }
             Event::VisibilityChanged { visible, paused } => {
                 if let Some(s) = &mut self.daemon.status {
@@ -592,5 +599,28 @@ impl eframe::App for HoraluxApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_prefs();
+    }
+}
+
+/// The toast after settings changed elsewhere while the window had edits.
+pub fn merge_message(conflicts: &[String]) -> String {
+    let lead = "The settings were changed elsewhere; your unsaved edits are kept";
+    match conflicts {
+        [] => format!("{lead}."),
+        [one] => format!("{lead}, including {one}, which was changed there too."),
+        many => format!("{lead}, including {}, which were changed there too.", many.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_messages_name_conflicts() {
+        assert!(merge_message(&[]).ends_with("edits are kept."));
+        assert!(merge_message(&["position.offset".into()]).contains("including position.offset, which was"));
+        let two = merge_message(&["a.b".into(), "c.d".into()]);
+        assert!(two.contains("a.b, c.d, which were"), "{two}");
     }
 }

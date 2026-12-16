@@ -165,25 +165,81 @@ fn own_changes_come_back_as_echoes() {
     s.edit(scaled(1.2), t0 + LIVE_DEBOUNCE);
     s.poll(t0 + LIVE_DEBOUNCE * 2);
     // Events can lag behind: an older echo is still recognised.
-    assert_eq!(s.config_event(scaled(1.1)), Incoming::Echo);
-    assert_eq!(s.config_event(scaled(1.2)), Incoming::Echo);
+    assert_eq!(s.config_event(scaled(1.1), t0), Incoming::Echo);
+    assert_eq!(s.config_event(scaled(1.2), t0), Incoming::Echo);
     assert!(s.is_dirty(), "echoes do not touch the baseline");
 }
 
 #[test]
-fn outside_changes_are_followed_or_replace_edits() {
-    let (mut s, _) = online(Config::default());
-    assert_eq!(s.config_event(scaled(5.0)), Incoming::Followed);
+fn a_clean_window_follows_outside_changes() {
+    let (mut s, t0) = online(Config::default());
+    assert_eq!(s.config_event(scaled(5.0), t0), Incoming::Followed);
     assert_eq!(s.draft(), &scaled(5.0));
     assert!(!s.is_dirty());
+    assert_eq!(s.next_deadline(), None, "nothing to push");
+}
 
+#[test]
+fn outside_changes_keep_unsaved_edits_on_top() {
+    // QA BUG-3: an offset nudged in the window, then `horalux set clock.face
+    // analog` from a terminal.
+    let (mut s, t0) = online(Config::default());
+    s.update(t0, |c| c.position.offset = [19, 24]);
+    s.poll(t0 + LIVE_DEBOUNCE); // the nudged clock is on screen
+    let mut from_cli = Config::default();
+    from_cli.clock.face = Face::Analog;
+    let t1 = t0 + LIVE_DEBOUNCE * 2;
+    assert_eq!(s.config_event(from_cli.clone(), t1), Incoming::Merged { conflicts: vec![] });
+    assert_eq!(s.saved(), &from_cli, "the new settings are the baseline");
+    assert_eq!(s.draft().clock.face, Face::Analog, "their change is shown");
+    assert_eq!(s.draft().position.offset, [19, 24], "my edit is kept");
+    assert!(s.is_dirty(), "and still waits for Apply");
+    // The daemon dropped the preview for the saved change: it goes back on screen.
+    let mut expected = from_cli;
+    expected.position.offset = [19, 24];
+    assert_eq!(s.poll(t1 + LIVE_DEBOUNCE), Some(Effect::Preview(Box::new(expected.clone()))));
+    // Apply saves both.
+    assert_eq!(s.apply(), vec![Effect::Save]);
+    s.save_succeeded();
+    assert_eq!(s.saved(), &expected);
+}
+
+#[test]
+fn conflicting_edits_keep_mine_and_are_named() {
     let (mut s, t0) = online(Config::default());
     s.edit(scaled(1.5), t0);
-    s.poll(t0 + LIVE_DEBOUNCE);
-    assert_eq!(s.config_event(scaled(6.0)), Incoming::Replaced);
-    assert_eq!(s.draft(), &scaled(6.0));
+    assert_eq!(
+        s.config_event(scaled(6.0), t0),
+        Incoming::Merged { conflicts: vec!["appearance.scale".to_owned()] }
+    );
+    assert_eq!(s.draft(), &scaled(1.5));
+    assert_eq!(s.saved(), &scaled(6.0));
+}
+
+#[test]
+fn edits_equal_to_the_outside_change_are_simply_saved() {
+    let (mut s, t0) = online(Config::default());
+    s.edit(scaled(2.0), t0);
+    assert_eq!(s.config_event(scaled(2.0), t0), Incoming::Followed);
     assert!(!s.is_dirty());
-    assert_eq!(s.next_deadline(), None, "the replaced edit is not pushed again");
+    assert_eq!(s.poll(t0 + LIVE_DEBOUNCE), None);
+}
+
+#[test]
+fn an_outside_change_overtakes_a_save_in_flight() {
+    // Apply sent (preview + save), but the daemon saw a CLI `set` first: it
+    // saved its own settings, not the window's. The save's answer must not
+    // mark the window's edits saved.
+    let (mut s, t0) = online(Config::default());
+    s.update(t0, |c| c.position.offset = [1, 2]);
+    s.apply();
+    let mut from_cli = Config::default();
+    from_cli.clock.face = Face::Word;
+    assert!(matches!(s.config_event(from_cli.clone(), t0), Incoming::Merged { .. }));
+    assert!(!s.save_succeeded(), "overtaken");
+    assert_eq!(s.saved(), &from_cli);
+    assert!(s.is_dirty());
+    assert_eq!(s.draft().position.offset, [1, 2]);
 }
 
 #[test]
@@ -192,7 +248,7 @@ fn the_daemon_normalising_a_preview_is_not_an_outside_change() {
     s.edit(scaled(1.5), t0);
     s.poll(t0 + LIVE_DEBOUNCE);
     s.preview_applied(scaled(1.25));
-    assert_eq!(s.config_event(scaled(1.25)), Incoming::Echo);
+    assert_eq!(s.config_event(scaled(1.25), t0), Incoming::Echo);
     assert!(s.is_dirty());
 }
 
@@ -214,23 +270,4 @@ fn defaults_load_into_the_draft_only() {
     assert!(s.load_defaults(t0));
     assert!(s.is_dirty());
     assert_eq!(s.saved(), &scaled(3.0));
-}
-
-#[test]
-fn a_saved_change_from_the_cli_discards_the_preview_like_the_daemon() {
-    // The daemon (since 7313a5d): `set` applies on top of the *saved*
-    // settings, shows exactly that, and announces it.
-    let saved = Config::default();
-    let (mut s, t0) = online(saved.clone());
-    s.edit(scaled(1.5), t0);
-    s.poll(t0 + LIVE_DEBOUNCE); // the preview is on screen
-    s.edit(scaled(1.75), t0 + LIVE_DEBOUNCE); // another edit, not sent yet
-    let mut from_cli = saved;
-    from_cli.clock.face = Face::Analog;
-    assert_eq!(s.config_event(from_cli.clone()), Incoming::Replaced);
-    assert_eq!(s.draft(), &from_cli, "the window shows what the daemon shows");
-    assert_eq!(s.saved(), &from_cli, "and knows it is saved");
-    assert!(!s.is_dirty());
-    assert!(!s.live_differs());
-    assert_eq!(s.poll(t0 + LIVE_DEBOUNCE * 3), None, "the unsent edit must not undo the CLI change");
 }
