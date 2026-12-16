@@ -2,7 +2,7 @@
 //!
 //! * [`pattern_for`] builds the pattern of the digital face from the time,
 //!   seconds, date and date position settings (or returns `custom`).
-//! * [`Formatter`] formats a pattern at an instant: chrono's strftime with
+//! * [`Formatter`] formats a pattern at an instant: strftime (chrono's specifiers) with
 //!   localised month and day names, plus Horalux's `%{...}` extensions (see
 //!   below). It never panics, whatever the pattern; [`validate`] reports what
 //!   is wrong with a pattern for the CLI and the GUI.
@@ -28,14 +28,20 @@
 //! A newline separates lines; the two characters `\n` typed literally (for
 //! example on a command line) count as a newline too.
 
+mod strftime;
 pub mod words;
 
 use std::fmt::Write as _;
 
-use chrono::format::{Fixed, Item, Numeric, StrftimeItems};
-use chrono::{DateTime, Datelike, Local, Locale, NaiveDateTime, TimeZone, Timelike, Utc};
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+/// A locale for month and day names (glibc's locale data, compiled in).
+pub use pure_rust_locales::Locale;
 
+use self::strftime::{BadSpec, Item, Moment};
 use crate::config::{ClockConfig, DateFormat, DatePosition, Face, TimeFormat, WordPrecision};
+use crate::tz::ZoneError;
 
 /// How often the picture of a clock changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,10 +63,10 @@ impl Tick {
 
     /// The first tick boundary strictly after `now` (the next whole second or
     /// minute; minute boundaries are the same in every modern time zone).
-    pub fn next_after(self, now: DateTime<Utc>) -> DateTime<Utc> {
+    pub fn next_after(self, now: Timestamp) -> Timestamp {
         let step = self.seconds();
-        let next = (now.timestamp().div_euclid(step) + 1) * step;
-        DateTime::from_timestamp(next, 0).unwrap_or(now)
+        let next = (now.as_second().div_euclid(step) + 1) * step;
+        Timestamp::from_second(next).unwrap_or(now)
     }
 }
 
@@ -184,11 +190,8 @@ fn unescape(p: &str) -> String {
 }
 
 fn has_am_pm(locale: Locale) -> bool {
-    let noon = chrono::NaiveDate::from_ymd_opt(2000, 1, 1).and_then(|d| d.and_hms_opt(15, 0, 0));
-    let Some(noon) = noon else { return true };
-    let mut s = String::new();
-    let items = StrftimeItems::new_with_locale("%p", locale);
-    write!(s, "{}", noon.and_utc().format_localized_with_items(items, locale)).is_ok() && !s.trim().is_empty()
+    let am_pm: &[&str] = pure_rust_locales::locale_match!(locale => LC_TIME::AM_PM);
+    am_pm.get(1).is_some_and(|pm| !pm.trim().is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -254,43 +257,56 @@ pub fn parse_locale(name: &str) -> Option<Locale> {
     Locale::try_from(format!("{lang}_{region}").as_str()).ok()
 }
 
-/// A time zone: the system's local zone, or a named IANA zone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A time zone: the system's local zone, or a named IANA zone read from the
+/// system's tz database ([`crate::tz`]). Cheap to clone; build it once per
+/// configuration, not per tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Zone {
     /// The system's zone (`TZ`, else `/etc/localtime`), re-read when it changes.
     Local,
-    /// A fixed IANA zone.
-    Named(chrono_tz::Tz),
+    /// A fixed IANA zone (UTC when the system has no tz database).
+    Named(TimeZone),
 }
 
 impl Zone {
-    /// `"local"` (or empty) or an IANA name; unknown names give [`Zone::Local`].
+    /// `"local"` (or empty) or an IANA name; unknown names give
+    /// [`Zone::Local`]. Without a tz database a name gives UTC (the
+    /// configuration check warns about it).
     pub fn from_setting(s: &str) -> Self {
         let s = s.trim();
         if s.is_empty() || s.eq_ignore_ascii_case("local") {
             return Self::Local;
         }
-        s.parse().map_or(Self::Local, Self::Named)
+        match crate::tz::load(s) {
+            Ok(zone) => Self::Named(zone),
+            Err(ZoneError::NoDatabase(_)) => Self::Named(TimeZone::UTC),
+            Err(_) => Self::Local,
+        }
+    }
+
+    /// The zone itself (the system's zone for [`Zone::Local`]).
+    pub fn time_zone(&self) -> TimeZone {
+        match self {
+            Self::Local => TimeZone::system(),
+            Self::Named(tz) => tz.clone(),
+        }
     }
 
     /// The wall-clock date and time in this zone at `now`.
-    pub fn wall_time(self, now: DateTime<Utc>) -> NaiveDateTime {
+    pub fn wall_time(&self, now: Timestamp) -> DateTime {
         match self {
-            Self::Local => now.with_timezone(&Local).naive_local(),
-            Self::Named(tz) => now.with_timezone(&tz).naive_local(),
+            Self::Local => TimeZone::system().to_datetime(now),
+            Self::Named(tz) => tz.to_datetime(now),
         }
     }
 }
 
-/// The IANA name of the local zone, for `%Z` abbreviations ("CET").
-fn local_named_zone() -> Option<chrono_tz::Tz> {
-    if let Ok(tz) = std::env::var("TZ") {
-        let tz = tz.trim().trim_start_matches(':');
-        if !tz.is_empty() {
-            return tz.parse().ok();
-        }
+/// A zone for `%{tz:NAME}`: from the database, or UTC without one.
+fn token_zone(name: &str) -> Result<TimeZone, ZoneError> {
+    match crate::tz::load(name) {
+        Err(ZoneError::NoDatabase(_)) => Ok(TimeZone::UTC),
+        other => other,
     }
-    iana_time_zone::get_timezone().ok()?.parse().ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -299,12 +315,12 @@ fn local_named_zone() -> Option<chrono_tz::Tz> {
 
 #[derive(Debug, Clone)]
 enum Segment {
-    Strftime(Vec<Item<'static>>),
+    Strftime(Vec<Item>),
     Ext(Ext),
     Literal(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Ext {
     Unix,
     Hex,
@@ -314,7 +330,7 @@ enum Ext {
     Fuzzy,
     Doy,
     Week,
-    Tz(chrono_tz::Tz),
+    Tz(TimeZone),
     DayPercent,
 }
 
@@ -333,7 +349,8 @@ impl Ext {
             "day%" => Self::DayPercent,
             _ => match name.strip_prefix("tz:") {
                 Some(zone) => Self::Tz(
-                    zone.trim().parse().map_err(|_| format!("%{{{name}}}: unknown time zone {zone:?}"))?,
+                    token_zone(zone)
+                        .map_err(|_| format!("%{{{name}}}: unknown time zone {:?}", zone.trim()))?,
                 ),
                 None => {
                     return Err(format!(
@@ -345,8 +362,10 @@ impl Ext {
         })
     }
 
-    fn needs_seconds(self) -> bool {
-        matches!(self, Self::Unix | Self::Hex | Self::Beat)
+    /// Whether the token `name` changes every second (without reading any
+    /// zone: this runs on every tick).
+    fn needs_seconds(name: &str) -> bool {
+        matches!(name.trim(), "unix" | "hex" | "beat")
     }
 }
 
@@ -397,15 +416,14 @@ fn split(pattern: &str) -> Vec<Piece<'_>> {
     pieces
 }
 
-/// Check a pattern: every strftime specifier must be known to chrono, every
-/// `%{...}` token must exist (and name a real zone for `tz:`).
+/// Check a pattern: every strftime specifier must be known (see
+/// `docs/formats.md`), every `%{...}` token must exist (and name a real zone
+/// for `tz:`).
 pub fn validate(pattern: &str) -> Result<(), String> {
     for piece in split(pattern) {
         match piece {
             Piece::Text(t) => {
-                if StrftimeItems::new(&t).parse().is_err() {
-                    return Err(bad_strftime(&t));
-                }
+                strftime::parse(&t, Locale::POSIX).map_err(bad_strftime)?;
             }
             Piece::Ext(name) => {
                 Ext::parse(name)?;
@@ -416,49 +434,18 @@ pub fn validate(pattern: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn bad_strftime(text: &str) -> String {
-    // Find the first specifier chrono rejects, for a precise message.
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if c != '%' {
-            continue;
-        }
-        let mut end = text.len();
-        let mut spec = String::from("%");
-        for (j, d) in chars.by_ref() {
-            spec.push(d);
-            if d.is_ascii_alphabetic() || d == '%' || d == '+' {
-                end = j + d.len_utf8();
-                break;
-            }
-        }
-        if StrftimeItems::new(&text[i..end]).parse().is_err() {
-            return format!("unknown or incomplete specifier {spec:?} (see `docs/formats.md`)");
-        }
-    }
-    format!("invalid pattern {text:?}")
+fn bad_strftime(BadSpec(spec): BadSpec) -> String {
+    format!("unknown or incomplete specifier {spec:?} (see `docs/formats.md`)")
 }
 
 /// Whether `pattern` shows seconds (or anything that changes every second),
 /// so the daemon must tick every second.
 pub fn needs_seconds(pattern: &str) -> bool {
     split(pattern).iter().any(|piece| match piece {
-        Piece::Text(t) => StrftimeItems::new(t).any(|item| {
-            matches!(
-                item,
-                Item::Numeric(Numeric::Second | Numeric::Nanosecond | Numeric::Timestamp, _)
-                    | Item::Fixed(
-                        Fixed::Nanosecond
-                            | Fixed::Nanosecond3
-                            | Fixed::Nanosecond6
-                            | Fixed::Nanosecond9
-                            | Fixed::RFC2822
-                            | Fixed::RFC3339
-                            | Fixed::Internal(_)
-                    )
-            )
-        }),
-        Piece::Ext(name) => Ext::parse(name).is_ok_and(Ext::needs_seconds),
+        Piece::Text(t) => {
+            strftime::parse(t, Locale::POSIX).is_ok_and(|items| items.iter().any(Item::shows_seconds))
+        }
+        Piece::Ext(name) => Ext::needs_seconds(name),
         Piece::Unterminated(_) => false,
     })
 }
@@ -475,7 +462,6 @@ pub struct Formatter {
     locale: Locale,
     precision: WordPrecision,
     hour12: bool,
-    wants_zone_name: bool,
     needs_seconds: bool,
 }
 
@@ -486,15 +472,10 @@ impl Formatter {
     pub fn new(pattern: &str, clock: &ClockConfig) -> Self {
         let locale = resolve_locale(&clock.locale);
         let mut segments = Vec::new();
-        let mut wants_zone_name = false;
         for piece in split(pattern) {
             match piece {
-                Piece::Text(t) => match StrftimeItems::new_with_locale(&t, locale).parse_to_owned() {
-                    Ok(items) => {
-                        wants_zone_name |=
-                            items.iter().any(|i| matches!(i, Item::Fixed(Fixed::TimezoneName)));
-                        segments.push(Segment::Strftime(items));
-                    }
+                Piece::Text(t) => match strftime::parse(&t, locale) {
+                    Ok(items) => segments.push(Segment::Strftime(items)),
                     Err(_) => segments.push(Segment::Literal(t.replace("%%", "%"))),
                 },
                 Piece::Ext(name) => match Ext::parse(name) {
@@ -510,7 +491,6 @@ impl Formatter {
             locale,
             precision: clock.word.precision,
             hour12: clock.time == TimeFormat::H12,
-            wants_zone_name,
             needs_seconds: needs_seconds(pattern),
         }
     }
@@ -521,8 +501,8 @@ impl Formatter {
     }
 
     /// The zone the formatter shows.
-    pub fn zone(&self) -> Zone {
-        self.zone
+    pub fn zone(&self) -> &Zone {
+        &self.zone
     }
 
     /// The locale used for names.
@@ -531,14 +511,23 @@ impl Formatter {
     }
 
     /// Format `now`. Each line is trimmed at both ends.
-    pub fn format(&self, now: DateTime<Utc>) -> String {
+    pub fn format(&self, now: Timestamp) -> String {
+        let tz = self.zone.time_zone();
+        let info = tz.to_offset_info(now);
+        let offset = info.offset();
+        let moment = Moment {
+            dt: offset.to_datetime(now),
+            unix: now.as_second(),
+            offset: offset.seconds(),
+            abbreviation: info.abbreviation(),
+        };
         let mut out = String::new();
-        match self.zone {
-            Zone::Named(tz) => self.format_in(&now.with_timezone(&tz), &mut out),
-            Zone::Local => match self.wants_zone_name.then(local_named_zone).flatten() {
-                Some(tz) => self.format_in(&now.with_timezone(&tz), &mut out),
-                None => self.format_in(&now.with_timezone(&Local), &mut out),
-            },
+        for seg in &self.segments {
+            match seg {
+                Segment::Strftime(items) => strftime::format(items, &moment, self.locale, &mut out),
+                Segment::Literal(t) => out.push_str(t),
+                Segment::Ext(ext) => self.extension(ext, moment.unix, moment.dt, &mut out),
+            }
         }
         if out.lines().any(|l| l.trim() != l) {
             out = out.split('\n').map(str::trim).collect::<Vec<_>>().join("\n");
@@ -546,43 +535,24 @@ impl Formatter {
         out
     }
 
-    fn format_in<Tz: TimeZone>(&self, dt: &DateTime<Tz>, out: &mut String)
-    where
-        Tz::Offset: std::fmt::Display,
-    {
-        let wall = dt.naive_local();
-        for seg in &self.segments {
-            match seg {
-                Segment::Strftime(items) => {
-                    let before = out.len();
-                    if write!(out, "{}", dt.format_localized_with_items(items.iter(), self.locale)).is_err() {
-                        // Cannot happen for pre-parsed items; keep the output sane anyway.
-                        out.truncate(before);
-                    }
-                }
-                Segment::Literal(t) => out.push_str(t),
-                Segment::Ext(ext) => self.extension(*ext, dt.timestamp(), wall, out),
-            }
-        }
-    }
-
-    fn extension(&self, ext: Ext, unix: i64, wall: NaiveDateTime, out: &mut String) {
-        let (h, m, s) = (wall.hour(), wall.minute(), wall.second());
+    fn extension(&self, ext: &Ext, unix: i64, wall: DateTime, out: &mut String) {
+        let (h, m, s) = (i32::from(wall.hour()), i32::from(wall.minute()), i32::from(wall.second()));
         let since_midnight = h * 3600 + m * 60 + s;
+        let (hu, mu) = (h.unsigned_abs(), m.unsigned_abs());
         // Writing to a String cannot fail.
         let _ = match ext {
             Ext::Unix => write!(out, "{unix}"),
             Ext::Hex => write!(out, "0x{since_midnight:X}"),
-            Ext::Bin if self.hour12 => write!(out, "{:04b}:{m:06b}", (h + 11) % 12 + 1),
-            Ext::Bin => write!(out, "{h:05b}:{m:06b}"),
+            Ext::Bin if self.hour12 => write!(out, "{:04b}:{mu:06b}", (hu + 11) % 12 + 1),
+            Ext::Bin => write!(out, "{hu:05b}:{mu:06b}"),
             Ext::Beat => write!(out, "@{:03}", (unix + 3600).rem_euclid(86_400) * 10 / 864),
-            Ext::Words => write!(out, "{}", words::time_in_words(h, m)),
-            Ext::Fuzzy => write!(out, "{}", words::Phrase::new(h, m, self.precision).sentence()),
-            Ext::Doy => write!(out, "{}", wall.ordinal()),
-            Ext::Week => write!(out, "{}", wall.iso_week().week()),
+            Ext::Words => write!(out, "{}", words::time_in_words(hu, mu)),
+            Ext::Fuzzy => write!(out, "{}", words::Phrase::new(hu, mu, self.precision).sentence()),
+            Ext::Doy => write!(out, "{}", wall.day_of_year()),
+            Ext::Week => write!(out, "{}", wall.date().iso_week_date().week()),
             Ext::DayPercent => write!(out, "{}%", since_midnight * 100 / 86_400),
             Ext::Tz(tz) => {
-                let other = DateTime::from_timestamp(unix, 0).unwrap_or_default().with_timezone(&tz);
+                let other = tz.to_datetime(Timestamp::from_second(unix).unwrap_or(Timestamp::UNIX_EPOCH));
                 write!(out, "{:02}:{:02}", other.hour(), other.minute())
             }
         };
@@ -591,7 +561,7 @@ impl Formatter {
 
 /// Format `pattern` at `now` with the settings of `clock` (a one-off
 /// [`Formatter`]).
-pub fn format(pattern: &str, clock: &ClockConfig, now: DateTime<Utc>) -> String {
+pub fn format(pattern: &str, clock: &ClockConfig, now: Timestamp) -> String {
     Formatter::new(pattern, clock).format(now)
 }
 

@@ -4,11 +4,11 @@
 //! the stand-ins below (unit tests); `integration.rs` provides the real ones
 //! on top of `horalux-render` and `horalux-platform`.
 
-use chrono::{DateTime, Utc};
 use horalux_core::config::{Config, Position};
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
 use horalux_core::style::StyleRegistry;
+use jiff::Timestamp;
 
 /// Renders the clock.
 pub trait Painter {
@@ -17,7 +17,7 @@ pub trait Painter {
     fn configure(&mut self, config: &Config, styles: &StyleRegistry) -> Vec<String>;
 
     /// The picture at `now`, at `scale`.
-    fn render(&mut self, now: DateTime<Utc>, scale: Scale) -> Frame;
+    fn render(&mut self, now: Timestamp, scale: Scale) -> Frame;
 
     /// Whether the current picture uses the desktop's accent colour (then
     /// the daemon watches for accent changes and calls `configure` again).
@@ -156,7 +156,7 @@ impl Painter for BoxPainter {
         Vec::new()
     }
 
-    fn render(&mut self, now: DateTime<Utc>, scale: Scale) -> Frame {
+    fn render(&mut self, now: Timestamp, scale: Scale) -> Frame {
         let text = self.formatter.as_ref().map(|f| f.format(now)).unwrap_or_default();
         let lines = u32::try_from(text.lines().count().max(1)).unwrap_or(1);
         let chars = u32::try_from(text.lines().map(|l| l.chars().count()).max().unwrap_or(1)).unwrap_or(1);
@@ -183,7 +183,7 @@ mod tests {
         let mut p = BoxPainter::default();
         p.configure(&Config::default(), &StyleRegistry::default());
         let mut d = std::rc::Rc::new(std::cell::RefCell::new(NullDisplay::default()));
-        let now = Utc::now();
+        let now = Timestamp::now();
         d.present(&Position::default(), &mut |s| p.render(now, s));
         assert!(d.borrow().visible);
         assert_eq!(d.showing_on(), ["HEADLESS-1"]);

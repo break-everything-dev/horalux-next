@@ -4,7 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use horalux_core::config::{
     BinaryLayout, Config, DateFormat, DatePosition, Face, Numerals, Ticks, TimeFormat, WordLayout,
     WordPrecision,
@@ -13,18 +12,19 @@ use horalux_core::frame::{Frame, Scale};
 use horalux_core::style::{Style, StyleRegistry};
 use horalux_render::{Renderer, Scene, encode_png, list_font_families};
 
-fn day() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, 15, 0, 0, 0).unwrap()
+fn day() -> jiff::Timestamp {
+    jiff::tz::TimeZone::UTC.to_timestamp(jiff::civil::date(2026, 12, 15).at(0, 0, 0, 0)).unwrap()
 }
 
 /// Times across the day: every 97 minutes plus the edges where widths change.
-fn times() -> Vec<DateTime<Utc>> {
-    let mut v: Vec<DateTime<Utc>> =
-        (0..15).map(|i| day() + Duration::minutes(i * 97) + Duration::seconds(i * 7)).collect();
+fn times() -> Vec<jiff::Timestamp> {
+    let mut v: Vec<jiff::Timestamp> = (0..15)
+        .map(|i| day() + jiff::SignedDuration::from_mins(i * 97) + jiff::SignedDuration::from_secs(i * 7))
+        .collect();
     for (h, m, s) in
         [(0, 0, 0), (9, 59, 59), (10, 0, 0), (11, 58, 0), (12, 0, 0), (12, 59, 9), (13, 0, 0), (23, 59, 59)]
     {
-        v.push(Utc.with_ymd_and_hms(2026, 12, 15, h, m, s).unwrap());
+        v.push(jiff::tz::TimeZone::UTC.to_timestamp(jiff::civil::date(2026, 12, 15).at(h, m, s, 0)).unwrap());
     }
     v
 }
@@ -217,7 +217,7 @@ fn png_encoding() {
 fn hostile_configurations_never_panic() {
     let reg = StyleRegistry::builtin();
     let mut r = Renderer::new();
-    let now = Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap();
+    let now = jiff::tz::TimeZone::UTC.to_timestamp(jiff::civil::date(2026, 3, 29).at(1, 30, 0, 0)).unwrap();
     let mut cases: Vec<Config> = Vec::new();
     for custom in [
         "",

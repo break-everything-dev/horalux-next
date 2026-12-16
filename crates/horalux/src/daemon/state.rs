@@ -13,13 +13,14 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use chrono::{DateTime, Utc};
 use horalux_core::config::persist;
 use horalux_core::config::{Config, Mode};
 use horalux_core::format::{self, Zone};
 use horalux_core::ipc::{Event, StatusInfo};
 use horalux_core::schedule;
 use horalux_core::style::StyleRegistry;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 
 use super::backend::{Detached, Display, DisplayEvent, Painter};
 use super::ipc::Server;
@@ -32,8 +33,8 @@ use super::watch::{WatchKind, Watcher};
 const SAVE_DELAY_MS: i64 = 500;
 /// Time between opacity steps while fading.
 const FADE_STEP_MS: i64 = 25;
-/// `chrono::Local` re-reads `/etc/localtime` at most once a second; repaint
-/// this long after a time-zone change was noticed.
+/// After a time-zone change is noticed, wait this long (the file is often
+/// replaced in steps), forget jiff's cached zones and repaint.
 const TZ_RECHECK_MS: i64 = 1_100;
 /// Desktops write their settings in bursts: rebuild once, this long after
 /// the last accent-file event.
@@ -52,29 +53,29 @@ pub type Reopen = Box<dyn FnMut() -> anyhow::Result<Box<dyn Display>>>;
 struct Reconnect {
     since: Instant,
     attempts: usize,
-    next_at: DateTime<Utc>,
+    next_at: Timestamp,
 }
 
 /// The daemon's wall clock: the real one, or shifted for tests
 /// (`horalux daemon --fake-time`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Clock {
-    offset: chrono::Duration,
+    offset: SignedDuration,
 }
 
 impl Clock {
     /// A clock that reads `fake` right now and runs at normal speed.
-    pub fn starting_at(fake: DateTime<Utc>) -> Self {
-        Self { offset: fake - Utc::now() }
+    pub fn starting_at(fake: Timestamp) -> Self {
+        Self { offset: fake.duration_since(Timestamp::now()) }
     }
 
     /// The current time.
-    pub fn now(self) -> DateTime<Utc> {
-        Utc::now() + self.offset
+    pub fn now(self) -> Timestamp {
+        Timestamp::now() + self.offset
     }
 
     /// The real instant at which this clock reads `t` (for the timer).
-    pub fn to_real(self, t: DateTime<Utc>) -> DateTime<Utc> {
+    pub fn to_real(self, t: Timestamp) -> Timestamp {
         t - self.offset
     }
 }
@@ -148,11 +149,14 @@ pub struct Daemon {
     started: Instant,
     /// The font setting last checked, and its warning.
     font_checked: Option<((String, bool), Option<String>)>,
-    save_at: Option<DateTime<Utc>>,
-    tz_recheck_at: Option<DateTime<Utc>>,
-    accent_recheck_at: Option<DateTime<Utc>>,
+    save_at: Option<Timestamp>,
+    tz_recheck_at: Option<Timestamp>,
+    accent_recheck_at: Option<Timestamp>,
     shown: Shown,
     announced: Option<(bool, bool)>,
+    /// `clock.timezone`, read from tzdata when the configuration is applied
+    /// (not on every tick).
+    zone: Zone,
     /// Set when the loop should end, with the exit status.
     pub exit: Option<i32>,
 }
@@ -197,6 +201,7 @@ impl Daemon {
             accent_recheck_at: None,
             shown: Shown::default(),
             announced: None,
+            zone: Zone::Local,
             exit: None,
         }
     }
@@ -213,6 +218,7 @@ impl Daemon {
     }
 
     fn configure_painter(&mut self) {
+        self.zone = Zone::from_setting(&self.configs.live.clock.timezone);
         let mut warnings = crate::settings::check(&self.configs.live, &self.styles);
         warnings.extend(self.painter.configure(&self.configs.live, &self.styles));
         warnings.extend(self.font_warning());
@@ -255,10 +261,10 @@ impl Daemon {
             match kind {
                 WatchKind::TimeZone => {
                     tracing::info!("the system time zone changed");
-                    self.tz_recheck_at = Some(now + chrono::Duration::milliseconds(TZ_RECHECK_MS));
+                    self.tz_recheck_at = Some(now + SignedDuration::from_millis(TZ_RECHECK_MS));
                 }
                 WatchKind::Accent => {
-                    self.accent_recheck_at = Some(now + chrono::Duration::milliseconds(ACCENT_RECHECK_MS));
+                    self.accent_recheck_at = Some(now + SignedDuration::from_millis(ACCENT_RECHECK_MS));
                 }
             }
         }
@@ -296,7 +302,7 @@ impl Daemon {
 
     fn schedule_save(&mut self) {
         if self.configs.persistent != self.configs.on_disk {
-            self.save_at = Some(self.clock.now() + chrono::Duration::milliseconds(SAVE_DELAY_MS));
+            self.save_at = Some(self.clock.now() + SignedDuration::from_millis(SAVE_DELAY_MS));
         } else {
             self.save_at = None;
         }
@@ -376,7 +382,10 @@ impl Daemon {
         }
         if self.tz_recheck_at.is_some_and(|t| t <= now) {
             self.tz_recheck_at = None;
-            self.shown.dirty = true;
+            // Forget cached zones (jiff keeps the system's for minutes) and
+            // read named ones again too: a tzdata update rewrites /etc/localtime.
+            horalux_core::tz::reset();
+            self.configure_painter();
         }
         if self.accent_recheck_at.is_some_and(|t| t <= now) {
             self.accent_recheck_at = None;
@@ -412,14 +421,14 @@ impl Daemon {
                 // inside its own callback.
                 self.dead_display = Some(std::mem::replace(&mut self.display, Box::new(Detached)));
                 self.shown = Shown::default();
-                let next_at = self.clock.now() + chrono::Duration::milliseconds(RECONNECT_DELAYS_MS[0]);
+                let next_at = self.clock.now() + SignedDuration::from_millis(RECONNECT_DELAYS_MS[0]);
                 self.reconnect = Some(Reconnect { since: Instant::now(), attempts: 0, next_at });
             }
         }
         self.reconcile();
     }
 
-    fn try_reconnect(&mut self, now: DateTime<Utc>) {
+    fn try_reconnect(&mut self, now: Timestamp) {
         let Some(mut r) = self.reconnect else { return };
         r.attempts += 1;
         match (self.reopen)() {
@@ -439,7 +448,7 @@ impl Daemon {
             Err(e) => {
                 let delay = RECONNECT_DELAYS_MS[r.attempts.min(RECONNECT_DELAYS_MS.len() - 1)];
                 tracing::debug!("reconnect attempt {} failed: {e:#}; next in {delay} ms", r.attempts);
-                r.next_at = now + chrono::Duration::milliseconds(delay);
+                r.next_at = now + SignedDuration::from_millis(delay);
                 self.reconnect = Some(r);
             }
         }
@@ -460,15 +469,11 @@ impl Daemon {
         }
     }
 
-    fn zone(&self) -> Zone {
-        Zone::from_setting(&self.configs.live.clock.timezone)
-    }
-
-    fn view(&self, now: DateTime<Utc>) -> View {
+    fn view(&self, now: Timestamp) -> View {
         let behavior = &self.configs.live.behavior;
-        match self.zone() {
-            Zone::Local => self.vis.view(&chrono::Local, behavior, now),
-            Zone::Named(tz) => self.vis.view(&tz, behavior, now),
+        match &self.zone {
+            Zone::Local => self.vis.view(&TimeZone::system(), behavior, now),
+            Zone::Named(tz) => self.vis.view(tz, behavior, now),
         }
     }
 
@@ -482,7 +487,7 @@ impl Daemon {
         if let Some(r) = self.reconnect {
             // Nothing to draw on: wake only to try again (or to save).
             let pending = [self.save_at, self.tz_recheck_at, self.accent_recheck_at];
-            let next = pending.into_iter().flatten().fold(r.next_at, DateTime::min);
+            let next = pending.into_iter().flatten().fold(r.next_at, std::cmp::min);
             self.timer.arm(Some(self.clock.to_real(next)));
             return;
         }
@@ -508,7 +513,7 @@ impl Daemon {
         self.announce(&view);
 
         let mut next = view.next_change;
-        let mut earliest = |t: Option<DateTime<Utc>>| {
+        let mut earliest = |t: Option<Timestamp>| {
             if let Some(t) = t
                 && next.is_none_or(|n| t < n)
             {
@@ -519,7 +524,7 @@ impl Daemon {
             earliest(Some(schedule::next_tick(now, std::time::Duration::from_millis(step.unsigned_abs()))));
         }
         if view.fading {
-            earliest(Some(now + chrono::Duration::milliseconds(FADE_STEP_MS)));
+            earliest(Some(now + SignedDuration::from_millis(FADE_STEP_MS)));
         }
         earliest(self.save_at);
         earliest(self.tz_recheck_at);

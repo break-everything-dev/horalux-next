@@ -2,10 +2,10 @@
 //! validation and preview, ready-made examples, and the token cheat-sheet
 //! (every token with its meaning and its value right now).
 
-use chrono::Utc;
 use eframe::egui::{self, Align2, Rect, RichText, Role, Sense, Ui, WidgetInfo, vec2};
 use horalux_core::config::{ClockConfig, Config};
 use horalux_core::format;
+use jiff::Timestamp;
 
 use crate::app::HoraluxApp;
 use crate::format_help;
@@ -52,7 +52,7 @@ impl HoraluxApp {
         ui.horizontal(|ui| match &result {
             Ok(()) => {
                 let clock = ClockConfig { custom: st.custom_text.clone(), ..config.clock.clone() };
-                let text = format::format(&format::pattern_for(&clock), &clock, Utc::now());
+                let text = format::format(&format::pattern_for(&clock), &clock, Timestamp::now());
                 paint_status(ui, tokens, true);
                 ui.label(RichText::new(text).font(font::mono()).color(tokens.text));
             }
@@ -95,7 +95,7 @@ fn paint_status(ui: &mut Ui, tokens: &Tokens, ok: bool) {
 /// The cheat-sheet: every token with its meaning and its value right now.
 /// Clicking a token appends it to the pattern.
 fn token_sheet(ui: &mut Ui, tokens: &Tokens, clock: &ClockConfig, text: &mut String, custom: &mut String) {
-    let now = Utc::now();
+    let now = Timestamp::now();
     for group in format_help::GROUPS {
         ui.add_space(space::S);
         ui.label(RichText::new(group.title).font(font::label_small()).color(tokens.text_dim));

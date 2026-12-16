@@ -13,7 +13,6 @@
 
 use std::time::Instant;
 
-use chrono::{Duration, TimeZone, Utc};
 use horalux_core::config::{Config, DateFormat, Face, WordLayout};
 use horalux_core::frame::Scale;
 use horalux_core::style::StyleRegistry;
@@ -41,9 +40,9 @@ fn rss_only(style: &str) {
     c.appearance.style = style.into();
     let (scene, _) = Scene::new(&c, &reg);
     let mut r = Renderer::new();
-    let start = Utc::now();
+    let start = jiff::Timestamp::now();
     for i in 0..120 {
-        std::hint::black_box(r.render(&scene, start + Duration::seconds(i), Scale::ONE));
+        std::hint::black_box(r.render(&scene, start + jiff::SignedDuration::from_secs(i), Scale::ONE));
     }
     println!("style {style}: RSS {rss0} kB before the first frame, {} kB after 120 frames", rss_kb());
     if std::env::var_os("HORALUX_SMAPS").is_some() {
@@ -74,7 +73,8 @@ fn main() {
     }
     let frames: u32 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(300);
     let reg = StyleRegistry::builtin();
-    let start = Utc.with_ymd_and_hms(2026, 12, 15, 10, 9, 0).unwrap();
+    let start =
+        jiff::tz::TimeZone::UTC.to_timestamp(jiff::civil::date(2026, 12, 15).at(10, 9, 0, 0)).unwrap();
     let rss0 = rss_kb();
     let mut r = Renderer::new();
     let cases: Vec<(&str, Edit)> = vec![
@@ -129,7 +129,7 @@ fn main() {
         let first = t0.elapsed().as_secs_f64() * 1e3;
         let t1 = Instant::now();
         for i in 1..=frames {
-            let f = r.render(&scene, start + Duration::seconds(i64::from(i)), Scale::ONE);
+            let f = r.render(&scene, start + jiff::SignedDuration::from_secs(i64::from(i)), Scale::ONE);
             std::hint::black_box(&f);
         }
         let tick = t1.elapsed().as_secs_f64() * 1e3 / f64::from(frames);

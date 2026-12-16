@@ -9,7 +9,7 @@
 //!
 //! let (scene, warnings) = Scene::new(&Config::default(), &StyleRegistry::builtin());
 //! let mut renderer = Renderer::new();
-//! let frame = renderer.render(&scene, chrono::Utc::now(), Scale::ONE);
+//! let frame = renderer.render(&scene, jiff::Timestamp::now(), Scale::ONE);
 //! std::fs::write("clock.png", horalux_render::encode_png(&frame)).ok();
 //! ```
 //!

@@ -193,7 +193,8 @@ the default with a warning (a typo must never stop the clock from starting).
 ### Formats (`horalux_core::format`)
 
 The digital face shows `time` and `date` (or `custom`) through one formatter:
-**strftime** (chrono's specifiers, localised month/day names) plus Horalux
+**strftime** (chrono's specifier set, implemented in `format/strftime.rs`; month
+and day names from glibc's locale data via `pure-rust-locales`) plus Horalux
 extensions written `%{name}`:
 
 | Token | Meaning | Example |

@@ -5,12 +5,12 @@
 
 use std::f32::consts::TAU;
 
-use chrono::{DateTime, Timelike, Utc};
 use horalux_core::color::{Color, Paint};
 use horalux_core::config::{Numerals, Ticks};
 use horalux_core::format::Zone;
 use horalux_core::placement::Align;
 use horalux_core::style::{HandShape, TextTransform};
+use jiff::Timestamp;
 use tiny_skia::LineCap;
 
 use super::{Ctx, DateLine, draw_line};
@@ -40,7 +40,7 @@ fn polar(c: (f32, f32), turns: f32, r: f32) -> (f32, f32) {
 
 impl Analog {
     /// Measure the face.
-    pub fn new(ctx: &mut Ctx<'_>, now: DateTime<Utc>) -> Self {
+    pub fn new(ctx: &mut Ctx<'_>, now: Timestamp) -> Self {
         let s = ctx.scene;
         let a = &s.style.analog;
         let base = s.base();
@@ -56,7 +56,7 @@ impl Analog {
             hour: a.hour_hand.unwrap_or(base),
             minute: a.minute_hand.or(a.hour_hand).unwrap_or(base),
             second: a.second_hand.unwrap_or(base),
-            zone: s.formatter.zone(),
+            zone: s.formatter.zone().clone(),
         }
     }
 
@@ -75,7 +75,7 @@ impl Analog {
     }
 
     /// Dial, rim, ticks, numerals, date.
-    pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
+    pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: Timestamp) -> Layer {
         let s = ctx.scene;
         let a = &s.style.analog;
         let cfg = &s.clock.analog;
@@ -180,12 +180,12 @@ impl Analog {
     }
 
     /// Hands.
-    pub fn dynamic_layer(&self, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
+    pub fn dynamic_layer(&self, origin: (f32, f32), now: Timestamp) -> Layer {
         let mut layer = Layer::default();
         let c = self.center(origin);
         let r = self.radius;
         let t = self.zone.wall_time(now);
-        let (h, m, sec) = (t.hour() as f32, t.minute() as f32, t.second() as f32);
+        let (h, m, sec) = (f32::from(t.hour()), f32::from(t.minute()), f32::from(t.second()));
         let secs = if self.seconds { sec } else { 0.0 };
         let hour_turn = ((h % 12.0) + m / 60.0 + secs / 3600.0) / 12.0;
         let minute_turn = (m + secs / 60.0) / 60.0;

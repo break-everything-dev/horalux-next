@@ -77,11 +77,11 @@ fn the_interval_schedule_is_observable() {
     let s = env.status();
     assert_eq!(s.mode, Mode::Interval);
     assert!(!s.visible, "{s:?}");
-    let next = chrono::DateTime::parse_from_rfc3339("2026-12-15T12:05:00Z").unwrap().timestamp_millis();
+    let next = "2026-12-15T12:05:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
     assert_eq!(s.next_show_unix_ms, Some(next));
     env.wait_until("the clock appears", || env.status().visible);
     let s = env.status();
-    let after = chrono::DateTime::parse_from_rfc3339("2026-12-15T12:10:00Z").unwrap().timestamp_millis();
+    let after = "2026-12-15T12:10:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
     assert_eq!(s.next_show_unix_ms, Some(after), "while visible: the appearance after this one");
     env.wait_until("the clock disappears", || !env.status().visible);
     assert_eq!(env.status().next_show_unix_ms, Some(after));

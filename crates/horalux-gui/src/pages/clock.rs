@@ -2,13 +2,13 @@
 //! format or a custom pattern with a token cheat-sheet, the face's own
 //! options, and the time zone and language.
 
-use chrono::Utc;
 use eframe::egui::{self, Align2, Color32, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 use horalux_core::config::{
     BinaryLayout, ClockConfig, Config, DateFormat, DatePosition, Face, Numerals, Ticks, TimeFormat,
     WordLayout, WordPrecision,
 };
 use horalux_core::format;
+use jiff::Timestamp;
 
 use crate::app::HoraluxApp;
 use crate::paint;
@@ -33,6 +33,9 @@ pub struct ClockUi {
     pub tokens_open: bool,
     /// Time zone search.
     pub tz_query: String,
+    /// The zones of the system's tz database with their UTC offsets, read
+    /// when the picker opens and again each minute (offsets change at DST).
+    tz_list: Option<(i64, Vec<(String, String)>)>,
     /// Language search.
     pub locale_query: String,
     synced: bool,
@@ -184,7 +187,7 @@ impl HoraluxApp {
 
     /// Date preset, custom date pattern and (for the digital face) position.
     fn date_rows(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config, with_position: bool) {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let example = |date: DateFormat| {
             let clock =
                 ClockConfig { date, time: TimeFormat::None, custom: String::new(), ..config.clock.clone() };
@@ -350,7 +353,7 @@ impl HoraluxApp {
     }
 
     fn word_settings(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config) {
-        let example = format::format("%{fuzzy}", &config.clock, Utc::now());
+        let example = format::format("%{fuzzy}", &config.clock, Timestamp::now());
         let w = &mut config.clock.word;
         setting_row(
             ui,
@@ -376,24 +379,17 @@ impl HoraluxApp {
     }
 
     fn zone_settings(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config) {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let tz = config.clock.timezone.clone();
         let local = tz.eq_ignore_ascii_case("local");
         let current = if local { "Local time".to_owned() } else { tz.replace('_', " ") };
         let offset_of = |name: &str| -> String {
-            match format::Zone::from_setting(name) {
-                format::Zone::Local => {
-                    utc_offset(now.with_timezone(&chrono::Local).offset().local_minus_utc())
-                }
-                format::Zone::Named(z) => {
-                    use chrono::Offset as _;
-                    utc_offset(now.with_timezone(&z).offset().fix().local_minus_utc())
-                }
-            }
+            utc_offset(format::Zone::from_setting(name).time_zone().to_offset(now).seconds())
         };
         let width = ui.available_width().min(300.0);
         let clock_now = format::format("%H:%M", &config.clock, now);
         let zone_help = format!("Now {clock_now} ({})", offset_of(&tz));
+        let tz_list = &mut self.ui.clock.tz_list;
         setting_row(ui, tokens, "Time zone", &zone_help, Some("clock.timezone"), |ui| {
             let chosen = pickers::search_picker(
                 ui,
@@ -412,13 +408,20 @@ impl HoraluxApp {
                             detail: offset_of("local"),
                         });
                     }
-                    for z in chrono_tz::TZ_VARIANTS {
-                        let name = z.name();
+                    let minute = now.as_second().div_euclid(60);
+                    if tz_list.as_ref().is_none_or(|(m, _)| *m != minute) {
+                        let zones = horalux_core::tz::zone_names().into_iter().map(|n| {
+                            let off = offset_of(&n);
+                            (n, off)
+                        });
+                        *tz_list = Some((minute, zones.collect()));
+                    }
+                    for (name, offset) in tz_list.iter().flat_map(|(_, l)| l) {
                         if pickers::matches(q, &name.replace(['_', '/'], " ")) || pickers::matches(q, name) {
                             items.push(PickItem {
-                                value: name.into(),
+                                value: name.clone(),
                                 label: name.replace('_', " "),
-                                detail: offset_of(name),
+                                detail: offset.clone(),
                             });
                         }
                     }

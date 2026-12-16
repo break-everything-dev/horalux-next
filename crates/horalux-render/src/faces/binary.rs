@@ -3,12 +3,12 @@
 //! seconds; the least significant bit on the right), with optional labels
 //! and the date below. Unlit dots are static; lit dots are redrawn.
 
-use chrono::{DateTime, Timelike, Utc};
 use horalux_core::color::{Color, Paint};
 use horalux_core::config::{BinaryLayout, TimeFormat};
 use horalux_core::format::Zone;
 use horalux_core::placement::Align;
 use horalux_core::style::{DotShape, TextTransform};
+use jiff::Timestamp;
 
 use super::{Ctx, DateLine, draw_line};
 use crate::paint::{self, Item, Layer};
@@ -56,7 +56,7 @@ pub(crate) struct Binary {
 
 impl Binary {
     /// Lay out the dots.
-    pub fn new(ctx: &mut Ctx<'_>, now: DateTime<Utc>) -> Self {
+    pub fn new(ctx: &mut Ctx<'_>, now: Timestamp) -> Self {
         let s = ctx.scene;
         let st = &s.style;
         let dot = (st.text.size * ctx.k * 0.36).round().max(3.0);
@@ -207,7 +207,7 @@ impl Binary {
             off,
             fill: st.text.fill.clone(),
             h12,
-            zone: s.formatter.zone(),
+            zone: s.formatter.zone().clone(),
             ampm,
         }
     }
@@ -234,7 +234,7 @@ impl Binary {
     }
 
     /// Unlit dots, labels, date.
-    pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
+    pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: Timestamp) -> Layer {
         let mut layer = Layer::default();
         for d in &self.dots {
             if let Some(p) = self.dot_path(origin.0 + d.x, origin.1 + d.y) {
@@ -275,10 +275,11 @@ impl Binary {
     }
 
     /// Lit dots (and the lit AM/PM label).
-    pub fn dynamic_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
+    pub fn dynamic_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: Timestamp) -> Layer {
         let t = self.zone.wall_time(now);
-        let h = if self.h12 { (t.hour() + 11) % 12 + 1 } else { t.hour() };
-        let values = [h, t.minute(), t.second()];
+        let unit = |v: i8| u32::from(v.unsigned_abs());
+        let h = if self.h12 { (unit(t.hour()) + 11) % 12 + 1 } else { unit(t.hour()) };
+        let values = [h, unit(t.minute()), unit(t.second())];
         let bbox = paint::rect(origin.0, origin.1, self.width, self.grid_h);
         let mut layer = Layer::default();
         for d in &self.dots {

@@ -113,7 +113,7 @@ impl HoraluxApp {
 
         // The clock's size: from the rendered preview, else a typical size.
         let clock =
-            self.renders.main(config, chrono::Utc::now(), ui.ctx().pixels_per_point()).map(|r| r.size);
+            self.renders.main(config, jiff::Timestamp::now(), ui.ctx().pixels_per_point()).map(|r| r.size);
         let clock = clock.unwrap_or(vec2(150.0, 56.0));
         let size = (clock.x.round().max(1.0) as u32, clock.y.round().max(1.0) as u32);
         let mut clock_rects = Vec::new();
@@ -159,7 +159,8 @@ impl HoraluxApp {
         let dragging = response.dragged();
         // The clock itself, drawn at the diagram's scale inside a highlight
         // that stays big enough to see and grab.
-        let rendered = self.renders.main(config, chrono::Utc::now(), ui.ctx().pixels_per_point()).cloned();
+        let rendered =
+            self.renders.main(config, jiff::Timestamp::now(), ui.ctx().pixels_per_point()).cloned();
         let hover = response.hover_pos();
         for (c, monitor) in clock_rects.iter().zip(&monitors_with_clock) {
             // A handle at least 44×24 around the clock (which is often only a

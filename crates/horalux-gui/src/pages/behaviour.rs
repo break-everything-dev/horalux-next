@@ -133,8 +133,8 @@ impl HoraluxApp {
             Some(s) => {
                 let next = s
                     .next_show_unix_ms
-                    .and_then(chrono::DateTime::from_timestamp_millis)
-                    .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string());
+                    .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+                    .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string());
                 (
                     tokens.text_dim,
                     next.map_or("Not on screen right now.".to_owned(), |t| {

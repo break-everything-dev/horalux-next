@@ -61,7 +61,7 @@ impl Mock {
     fn status(&self) -> StatusInfo {
         let next = (self.config.behavior.mode == Mode::Interval).then(|| {
             let every = i64::try_from(self.config.behavior.every.get().as_millis()).unwrap_or(300_000).max(1);
-            let now = chrono::Utc::now().timestamp_millis();
+            let now = jiff::Timestamp::now().as_millisecond();
             (now / every + 1) * every
         });
         StatusInfo {

@@ -24,7 +24,7 @@ pub fn preview(out: &Out, style: Option<&str>, path: &Path, scale: f64) -> Resul
     }
     let mut painter = crate::daemon::integration::painter();
     out.warnings(&painter.configure(&config, &styles));
-    let frame = painter.render(chrono::Utc::now(), Scale::from_f64(scale));
+    let frame = painter.render(jiff::Timestamp::now(), Scale::from_f64(scale));
     if frame.is_empty() {
         bail!("the clock rendered as an empty image");
     }

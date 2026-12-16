@@ -6,8 +6,9 @@
 //! converts the result to premultiplied ARGB. The frame size depends only on
 //! the scene, the scale and the day, so it is stable from tick to tick.
 
-use chrono::{DateTime, NaiveDate, Utc};
 use horalux_core::frame::{BlurRegion, Frame, Scale};
+use jiff::Timestamp;
+use jiff::civil::Date;
 use tiny_skia::{Pixmap, Rect};
 
 use crate::effects::{self, Effects, Scratch, Sides};
@@ -25,7 +26,7 @@ const MAX_SCALES: usize = 4;
 #[derive(Debug)]
 struct Cached {
     scale: Scale,
-    day: NaiveDate,
+    day: Date,
     k: f32,
     layout: FaceLayout,
     geometry: Geometry,
@@ -76,7 +77,7 @@ impl Renderer {
     /// Render `scene` at `now` for an output with the given scale. The
     /// result has the same size for every `now` of a local day (it may change
     /// at midnight, when the date's width changes).
-    pub fn render(&mut self, scene: &Scene, now: DateTime<Utc>, scale: Scale) -> Frame {
+    pub fn render(&mut self, scene: &Scene, now: Timestamp, scale: Scale) -> Frame {
         if scene.id() != self.scene_id {
             self.scene_id = scene.id();
             // Nothing sized for the old scene survives (a scale-8 frame is tens of MB).
@@ -92,7 +93,7 @@ impl Renderer {
         frame
     }
 
-    fn render_cached(&mut self, scene: &Scene, now: DateTime<Utc>, scale: Scale, day: NaiveDate) -> Frame {
+    fn render_cached(&mut self, scene: &Scene, now: Timestamp, scale: Scale, day: Date) -> Frame {
         let idx = match self.caches.iter().position(|c| c.scale == scale && c.day == day) {
             Some(i) => i,
             None => {
@@ -140,7 +141,7 @@ impl Renderer {
         Frame::new(0, 0, scale)
     }
 
-    fn build(&mut self, scene: &Scene, now: DateTime<Utc>, scale: Scale, day: NaiveDate) -> Option<Cached> {
+    fn build(&mut self, scene: &Scene, now: Timestamp, scale: Scale, day: Date) -> Option<Cached> {
         let mut k = scene.scale * scale.as_f32();
         let mut ctx = Ctx { db: &mut self.db, shaper: &mut self.shaper, scene, k };
         let mut layout = FaceLayout::new(&mut ctx, now);
@@ -157,7 +158,7 @@ impl Renderer {
 }
 
 /// Lay out the frame around the face and draw the static parts.
-fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: DateTime<Utc>) -> Option<(Geometry, Pixmap)> {
+fn base_layer(ctx: &mut Ctx<'_>, layout: &FaceLayout, now: Timestamp) -> Option<(Geometry, Pixmap)> {
     let k = ctx.k;
     let style = &ctx.scene.style;
     let (cw, ch) = layout.size();
@@ -275,7 +276,7 @@ mod tests {
         let mut c = horalux_core::config::Config::default();
         c.appearance.scale = 8.0;
         let (big, _) = Scene::new(&c, &reg);
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let mut r = Renderer::new();
         let f = r.render(&big, now, Scale::ONE);
         assert!(f.width() > 1000, "{f:?}");

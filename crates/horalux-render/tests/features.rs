@@ -6,14 +6,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use horalux_core::config::{Config, DateFormat, Face};
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::style::{Style, StyleRegistry};
 use horalux_render::{Renderer, Scene};
 
-fn at(h: u32, m: u32, s: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, 15, h, m, s).unwrap()
+fn at(h: i8, m: i8, s: i8) -> jiff::Timestamp {
+    jiff::tz::TimeZone::UTC.to_timestamp(jiff::civil::date(2026, 12, 15).at(h, m, s, 0)).unwrap()
 }
 
 fn style(toml_text: &str) -> Style {
@@ -133,7 +132,7 @@ fn split_flap_tiles() {
         assert!((1..=4).contains(&hinge_rows), "{split}: {hinge_rows} hinge rows");
         // Size and insets stay put all day.
         for i in 0..48 {
-            let g = r.render(&scene, at(0, 0, 0) + Duration::minutes(i * 30 + 7), Scale::ONE);
+            let g = r.render(&scene, at(0, 0, 0) + jiff::SignedDuration::from_mins(i * 30 + 7), Scale::ONE);
             assert_eq!(
                 (g.width(), g.height(), g.insets()),
                 (f.width(), f.height(), f.insets()),

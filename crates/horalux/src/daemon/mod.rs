@@ -53,7 +53,7 @@ pub struct DaemonOptions {
     /// `auto`, `layer-shell`, `x11` or `none`.
     pub backend: String,
     /// Pretend the wall clock reads this at start (tests).
-    pub fake_time: Option<chrono::DateTime<chrono::Utc>>,
+    pub fake_time: Option<jiff::Timestamp>,
 }
 
 /// Run the daemon in the foreground until it is told to stop. Returns the

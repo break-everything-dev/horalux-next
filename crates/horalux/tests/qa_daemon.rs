@@ -16,7 +16,7 @@ use std::time::Duration;
 use common::Env;
 
 fn utc_ms(s: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp_millis()
+    s.parse::<jiff::Timestamp>().unwrap().as_millisecond()
 }
 
 /// Context switches (voluntary and involuntary) of process `pid` so far.

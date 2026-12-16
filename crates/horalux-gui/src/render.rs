@@ -19,12 +19,13 @@ use std::hash::{Hash, Hasher};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use chrono::{DateTime, NaiveTime, TimeZone as _, Utc};
 use eframe::egui::{self, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use horalux_core::config::{Config, Face};
 use horalux_core::format::Zone;
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::style::StyleRegistry;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 /// Most thumbnails kept in memory before the oldest are dropped.
 const MAX_THUMBS: usize = 360;
@@ -88,7 +89,7 @@ impl std::fmt::Debug for Rendered {
 
 struct Job {
     config: Config,
-    now: DateTime<Utc>,
+    now: Timestamp,
     scale: f32,
 }
 
@@ -222,8 +223,8 @@ impl Renders {
     /// The main preview of `config` at `now`, rendered at `scale` (the
     /// window's pixels per point). Requests a new render when the inputs
     /// changed; until it arrives the previous one is returned.
-    pub fn main(&mut self, config: &Config, now: DateTime<Utc>, scale: f32) -> Option<&Rendered> {
-        let key = hash_of(&(config.to_toml_string(), now.timestamp(), scale.to_bits()));
+    pub fn main(&mut self, config: &Config, now: Timestamp, scale: f32) -> Option<&Rendered> {
+        let key = hash_of(&(config.to_toml_string(), now.as_second(), scale.to_bits()));
         if self.main_key != Some(key) {
             self.main_key = Some(key);
             let mut q = lock(&self.shared);
@@ -260,7 +261,7 @@ impl Renders {
         basis: u64,
         make: impl FnOnce() -> Config,
     ) -> Option<&Rendered> {
-        let today = chrono::Local::now().date_naive();
+        let today = TimeZone::system().to_datetime(Timestamp::now()).date();
         let group = hash_of(&(basis, today));
         let measured = self.measured.get(&(kind.clone(), group)).cloned();
         let scale = match &measured {
@@ -320,20 +321,11 @@ pub fn config_hash(config: &Config) -> u64 {
 /// The time shown on thumbnails: 10:09:30 today in the clock's time zone
 /// (the classic watch-advert time: both hands clear of the numerals), so
 /// thumbnails stay valid all day.
-pub fn sample_time(config: &Config) -> DateTime<Utc> {
-    let now = Utc::now();
-    let t = NaiveTime::from_hms_opt(10, 9, 30).unwrap_or_default();
-    let (date, local) = match Zone::from_setting(&config.clock.timezone) {
-        Zone::Local => {
-            let d = chrono::Local::now().date_naive();
-            (d, chrono::Local.from_local_datetime(&d.and_time(t)).earliest().map(|dt| dt.with_timezone(&Utc)))
-        }
-        Zone::Named(tz) => {
-            let d = now.with_timezone(&tz).date_naive();
-            (d, tz.from_local_datetime(&d.and_time(t)).earliest().map(|dt| dt.with_timezone(&Utc)))
-        }
-    };
-    local.unwrap_or_else(|| date.and_time(t).and_utc())
+pub fn sample_time(config: &Config) -> Timestamp {
+    let tz = Zone::from_setting(&config.clock.timezone).time_zone();
+    let wall = tz.to_datetime(Timestamp::now()).date().at(10, 9, 30, 0);
+    // 10:09:30 exists everywhere; should it not, the next valid instant.
+    tz.to_timestamp(wall).unwrap_or_else(|_| Timestamp::now())
 }
 
 fn render_loop(shared: &Shared, registry: &StyleRegistry, out: &Sender<Done>, ctx: &egui::Context) {
@@ -409,11 +401,11 @@ pub fn scale_for(pixels_per_point: f32) -> Scale {
 
 /// The bridge to `horalux-render`.
 mod backend {
-    use chrono::{DateTime, Utc};
     use horalux_core::config::Config;
     use horalux_core::frame::Frame;
     use horalux_core::style::StyleRegistry;
     use horalux_render::{BUILTIN_FAMILIES, Renderer, Scene, list_font_families};
+    use jiff::Timestamp;
 
     use super::FontChoice;
 
@@ -423,7 +415,7 @@ mod backend {
         renderer: &mut Renderer,
         config: &Config,
         registry: &StyleRegistry,
-        now: DateTime<Utc>,
+        now: Timestamp,
         scale: f32,
     ) -> (Option<Frame>, Vec<String>) {
         let (scene, warnings) = Scene::new(config, registry);
@@ -488,7 +480,8 @@ mod tests {
     fn sample_time_is_ten_past_ten_in_the_clock_zone() {
         let mut config = Config::default();
         config.clock.timezone = "Asia/Tokyo".into();
-        let t = sample_time(&config).with_timezone(&chrono_tz::Asia::Tokyo);
-        assert_eq!(t.format("%H:%M:%S").to_string(), "10:09:30");
+        let tokyo = horalux_core::tz::load("Asia/Tokyo").unwrap();
+        let t = sample_time(&config).to_zoned_datetime(tokyo);
+        assert_eq!(t.strftime("%H:%M:%S").to_string(), "10:09:30");
     }
 }

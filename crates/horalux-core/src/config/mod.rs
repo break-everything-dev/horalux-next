@@ -657,9 +657,20 @@ impl Config {
         let tz = self.clock.timezone.trim();
         if tz.is_empty() || tz.eq_ignore_ascii_case("local") {
             self.clock.timezone = "local".into();
-        } else if tz.parse::<chrono_tz::Tz>().is_err() {
-            w.push(format!("clock.timezone {tz:?} is not a known time zone; using local time"));
-            self.clock.timezone = "local".into();
+        } else {
+            match crate::tz::load(tz) {
+                Ok(_) => {}
+                // Keep the setting: it becomes right once tzdata is installed.
+                Err(crate::tz::ZoneError::NoDatabase(dir)) => w.push(format!(
+                    "clock.timezone {tz:?}: no time zone database (tzdata) in {}; showing UTC until it is \
+                     installed",
+                    dir.display()
+                )),
+                Err(_) => {
+                    w.push(format!("clock.timezone {tz:?} is not a known time zone; using local time"));
+                    self.clock.timezone = "local".into();
+                }
+            }
         }
         if self.clock.locale.trim().is_empty() {
             self.clock.locale = "auto".into();

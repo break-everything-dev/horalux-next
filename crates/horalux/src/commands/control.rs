@@ -2,7 +2,6 @@
 //! `flash`, and the summary printed by a bare `horalux`.
 
 use anyhow::Result;
-use chrono::TimeZone as _;
 use horalux_core::config::{Config, Mode};
 use horalux_core::ipc::transport::unexpected;
 use horalux_core::ipc::{Request, Response, StatusInfo};
@@ -70,10 +69,10 @@ fn fetch_status(c: &mut horalux_core::ipc::transport::Client) -> Result<(StatusI
 }
 
 fn local_time(unix_ms: i64) -> String {
-    chrono::Local
-        .timestamp_millis_opt(unix_ms)
-        .single()
-        .map_or_else(String::new, |t| t.format("%H:%M:%S").to_string())
+    jiff::Timestamp::from_millisecond(unix_ms).map_or_else(
+        |_| String::new(),
+        |t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M:%S").to_string(),
+    )
 }
 
 fn print_status(out: &Out, s: &StatusInfo, config: &Config) {

@@ -17,7 +17,7 @@ use std::os::fd::OwnedFd;
 use anyhow::{Context, Result};
 use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rustix::time::{Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec};
 
 /// Why the timer woke us.
@@ -33,7 +33,7 @@ pub enum Wake {
 #[derive(Debug)]
 pub struct RealtimeTimer {
     fd: OwnedFd,
-    armed: Option<DateTime<Utc>>,
+    armed: Option<Timestamp>,
 }
 
 impl RealtimeTimer {
@@ -73,20 +73,20 @@ impl RealtimeTimer {
 
     /// The deadline currently armed (real time).
     #[cfg(test)]
-    pub fn armed(&self) -> Option<DateTime<Utc>> {
+    pub fn armed(&self) -> Option<Timestamp> {
         self.armed
     }
 
     /// Arm the timer for `at` (wall-clock instant), or disarm it with `None`.
     /// A deadline in the past fires immediately. Re-arming with the same
     /// deadline is a no-op.
-    pub fn arm(&mut self, at: Option<DateTime<Utc>>) {
+    pub fn arm(&mut self, at: Option<Timestamp>) {
         if at == self.armed {
             return;
         }
         let value = match at {
-            Some(t) if t.timestamp() > 0 => {
-                Timespec { tv_sec: t.timestamp(), tv_nsec: t.timestamp_subsec_nanos().into() }
+            Some(t) if t.as_second() > 0 => {
+                Timespec { tv_sec: t.as_second(), tv_nsec: t.subsec_nanosecond().into() }
             }
             // Not a real deadline: fire at once (an all-zero value would disarm).
             Some(_) => Timespec { tv_sec: 0, tv_nsec: 1 },
@@ -132,7 +132,7 @@ mod tests {
         .unwrap();
         let mut data = Data { wakes: vec![], timer: Some(timer) };
         let start = Instant::now();
-        let deadline = Utc::now() + chrono::Duration::milliseconds(60);
+        let deadline = Timestamp::now() + jiff::SignedDuration::from_millis(60);
         data.timer.as_mut().unwrap().arm(Some(deadline));
         assert_eq!(data.timer.as_ref().unwrap().armed(), Some(deadline));
         while data.wakes.is_empty() && start.elapsed() < Duration::from_secs(2) {
@@ -140,12 +140,12 @@ mod tests {
         }
         assert_eq!(data.wakes, [Wake::Deadline]);
         assert!(start.elapsed() >= Duration::from_millis(55), "{:?}", start.elapsed());
-        assert!(Utc::now() >= deadline);
+        assert!(Timestamp::now() >= deadline);
         // A past deadline fires at once; disarming stops it.
-        data.timer.as_mut().unwrap().arm(Some(Utc::now() - chrono::Duration::seconds(1)));
+        data.timer.as_mut().unwrap().arm(Some(Timestamp::now() - jiff::SignedDuration::from_secs(1)));
         event_loop.dispatch(Some(Duration::from_millis(500)), &mut data).unwrap();
         assert_eq!(data.wakes.len(), 2);
-        data.timer.as_mut().unwrap().arm(Some(Utc::now() + chrono::Duration::milliseconds(30)));
+        data.timer.as_mut().unwrap().arm(Some(Timestamp::now() + jiff::SignedDuration::from_millis(30)));
         data.timer.as_mut().unwrap().arm(None);
         event_loop.dispatch(Some(Duration::from_millis(100)), &mut data).unwrap();
         assert_eq!(data.wakes.len(), 2, "disarmed");

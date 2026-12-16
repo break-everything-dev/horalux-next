@@ -26,8 +26,12 @@ horalux-render = { path = "crates/horalux-render", version = "0.1.0" }
 horalux-platform = { path = "crates/horalux-platform", version = "0.1.0" }
 
 anyhow = "1"
-chrono = { version = "0.4.42", default-features = false, features = ["clock", "std", "serde", "unstable-locales"] }
-chrono-tz = "0.10"
+# Instants, civil times and time zones. No bundled tz database: on Linux jiff
+# reads the system's tzdata (`TZDIR`, /usr/share/zoneinfo). Unlicense OR MIT.
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# Month and day names from glibc's locale data (what chrono's
+# `unstable-locales` used). MIT OR Apache-2.0.
+pure-rust-locales = "0.8"
 clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
 directories = "6"
 rustix = { version = "1", features = ["fs", "process", "net", "time", "event", "pipe"] }

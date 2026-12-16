@@ -45,9 +45,14 @@ fn check_key(config: &Config, key: &str, raw: &str, styles: &StyleRegistry) -> R
         }
         "clock.timezone" => {
             let tz = raw.trim();
-            if !tz.is_empty() && !tz.eq_ignore_ascii_case("local") && tz.parse::<chrono_tz::Tz>().is_err() {
-                let names = chrono_tz::TZ_VARIANTS.iter().map(|z| z.name());
-                let hint = suggestion(tz, names);
+            let known = || match horalux_core::tz::load(tz) {
+                // Without tzdata nothing can be checked; the daemon shows UTC and warns.
+                Ok(_) | Err(horalux_core::tz::ZoneError::NoDatabase(_)) => true,
+                Err(_) => false,
+            };
+            if !tz.is_empty() && !tz.eq_ignore_ascii_case("local") && !known() {
+                let names = horalux_core::tz::zone_names();
+                let hint = suggestion(tz, names.iter().map(String::as_str));
                 return Err(invalid(
                     key,
                     format!("{tz:?} is not a known time zone{hint} (e.g. \"Europe/Berlin\")"),

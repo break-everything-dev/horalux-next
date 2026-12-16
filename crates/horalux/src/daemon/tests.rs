@@ -7,10 +7,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use calloop::EventLoop;
-use chrono::{DateTime, Utc};
 use horalux_core::config::{Config, Mode};
 use horalux_core::duration::Dur;
 use horalux_core::style::StyleRegistry;
+use jiff::{SignedDuration, Timestamp};
 
 use super::backend::{BoxPainter, NullDisplay};
 use super::ipc::Server;
@@ -33,9 +33,7 @@ fn rig(name: &str, config: Config, fake_now: Option<&str>) -> Rig {
     let listener = std::os::unix::net::UnixListener::bind(dir.join("s.sock")).unwrap();
     listener.set_nonblocking(true).unwrap();
     let display = Rc::new(RefCell::new(NullDisplay::default()));
-    let clock = fake_now
-        .map(|t| Clock::starting_at(DateTime::parse_from_rfc3339(t).unwrap().with_timezone(&Utc)))
-        .unwrap_or_default();
+    let clock = fake_now.map(|t| Clock::starting_at(t.parse().unwrap())).unwrap_or_default();
     let parts = Parts {
         server: Server::listen(&handle, listener).unwrap(),
         timer: RealtimeTimer::register(&handle, |w, d: &mut Daemon| d.on_wake(w)).unwrap(),
@@ -89,10 +87,10 @@ fn always_mode_renders_once_per_tick_and_sleeps_when_paused() {
     assert_eq!(r.display.borrow().presents, 1);
     // The only deadline is the next minute.
     let armed = r.daemon.timer.armed().unwrap();
-    let wait = armed - Utc::now();
-    assert!(wait > chrono::Duration::zero() && wait <= chrono::Duration::seconds(60), "{wait:?}");
-    assert_eq!(armed.timestamp_subsec_nanos(), 0);
-    assert_eq!(armed.timestamp() % 60, 0, "a whole minute");
+    let wait = armed.duration_since(Timestamp::now());
+    assert!(wait > SignedDuration::ZERO && wait <= SignedDuration::from_secs(60), "{wait:?}");
+    assert_eq!(armed.subsec_nanosecond(), 0);
+    assert_eq!(armed.as_second() % 60, 0, "a whole minute");
     // A settings change renders at once.
     let mut c = r.daemon.config().clone();
     c.clock.seconds = true;
@@ -100,7 +98,10 @@ fn always_mode_renders_once_per_tick_and_sleeps_when_paused() {
     r.daemon.reconcile();
     assert_eq!(r.display.borrow().presents, 2);
     let armed = r.daemon.timer.armed().unwrap();
-    assert!(armed - Utc::now() <= chrono::Duration::seconds(1), "seconds shown: next whole second");
+    assert!(
+        armed.duration_since(Timestamp::now()) <= SignedDuration::from_secs(1),
+        "seconds shown: next whole second"
+    );
     r.run_until("the next second is drawn", |d| d.presents >= 3);
     // Paused: hidden and no timer at all.
     r.daemon.vis.hide();
@@ -119,19 +120,19 @@ fn interval_mode_follows_the_clock() {
     assert!(!r.display.borrow().visible);
     // Hidden: one timer, for the appearance (300 ms of real time away).
     let armed = r.daemon.timer.armed().unwrap();
-    let real_wait = armed - Utc::now();
-    assert!(real_wait <= chrono::Duration::milliseconds(300), "{real_wait:?}");
+    let real_wait = armed.duration_since(Timestamp::now());
+    assert!(real_wait <= SignedDuration::from_millis(300), "{real_wait:?}");
     r.run_until("the clock appears", |d| d.visible);
     // It fades in: the opacity starts low and reaches 1.
     r.run_until("the fade-in completes", |d| (d.opacity - 1.0).abs() < f32::EPSILON);
     r.run_until("the clock disappears", |d| !d.visible);
     let status = r.daemon.status();
     assert!(!status.visible);
-    let next = DateTime::parse_from_rfc3339("2026-12-15T12:10:00Z").unwrap().timestamp_millis();
+    let next = "2026-12-15T12:10:00Z".parse::<Timestamp>().unwrap().as_millisecond();
     assert_eq!(status.next_show_unix_ms, Some(next));
     // Only the next appearance is armed (about five minutes away).
-    let wait = r.daemon.timer.armed().unwrap() - Utc::now();
-    assert!(wait > chrono::Duration::minutes(4), "{wait:?}");
+    let wait = r.daemon.timer.armed().unwrap().duration_since(Timestamp::now());
+    assert!(wait > SignedDuration::from_mins(4), "{wait:?}");
 }
 
 #[test]
@@ -144,8 +145,8 @@ fn a_lost_display_is_reopened_with_backoff() {
     assert!(r.daemon.exit.is_none(), "no exit: reconnecting");
     assert!(r.daemon.status().warnings.iter().any(|w| w.contains("reconnecting")));
     // Only the next attempt is armed (no ticks while there is no display).
-    let wait = r.daemon.timer.armed().unwrap() - Utc::now();
-    assert!(wait <= chrono::Duration::milliseconds(250), "{wait:?}");
+    let wait = r.daemon.timer.armed().unwrap().duration_since(Timestamp::now());
+    assert!(wait <= SignedDuration::from_millis(250), "{wait:?}");
     let presents = r.display.borrow().presents;
     r.run_until("the display is back", |d| d.reopen_attempts == 3 && d.presents > presents);
     // 250 + 500 + 1000 ms of backoff.

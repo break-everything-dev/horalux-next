@@ -1,18 +1,23 @@
-use chrono::{NaiveDate, TimeZone as _};
+use jiff::civil::date;
 
 use super::*;
 use crate::config::{AnalogConfig, WordConfig};
 
 /// 2026-12-15 (a Tuesday) at h:m:s UTC.
-fn utc(h: u32, m: u32, s: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, 15, h, m, s).unwrap()
+fn utc(h: i8, m: i8, s: i8) -> Timestamp {
+    at(2026, 12, 15, h, m, s)
+}
+
+/// An instant given in UTC.
+fn at(y: i16, mo: i8, d: i8, h: i8, m: i8, s: i8) -> Timestamp {
+    TimeZone::UTC.to_timestamp(date(y, mo, d).at(h, m, s, 0)).unwrap()
 }
 
 fn clock() -> ClockConfig {
     ClockConfig { timezone: "UTC".into(), locale: "en_GB".into(), ..ClockConfig::default() }
 }
 
-fn fmt(pattern: &str, c: &ClockConfig, now: DateTime<Utc>) -> String {
+fn fmt(pattern: &str, c: &ClockConfig, now: Timestamp) -> String {
     assert_eq!(validate(pattern), Ok(()), "{pattern}");
     format(pattern, c, now)
 }
@@ -129,7 +134,7 @@ fn locale_parsing() {
 fn every_extension() {
     let c = ClockConfig { word: WordConfig::default(), ..clock() };
     let now = utc(10, 23, 45);
-    assert_eq!(fmt("%{unix}", &c, now), now.timestamp().to_string());
+    assert_eq!(fmt("%{unix}", &c, now), now.as_second().to_string());
     assert_eq!(fmt("%{hex}", &c, now), format!("0x{:X}", 10 * 3600 + 23 * 60 + 45));
     assert_eq!(fmt("%{bin}", &c, now), "01010:010111");
     assert_eq!(fmt("%{beat}", &c, utc(0, 0, 0)), "@041");
@@ -203,21 +208,21 @@ fn named_zones_and_dst() {
     c.timezone = "Europe/Berlin".into();
     let p = "%H:%M %Z";
     // Spring forward on 2026-03-29: 02:00 CET becomes 03:00 CEST at 01:00 UTC.
-    let before = Utc.with_ymd_and_hms(2026, 3, 29, 0, 59, 0).unwrap();
-    let after = Utc.with_ymd_and_hms(2026, 3, 29, 1, 0, 0).unwrap();
+    let before = at(2026, 3, 29, 0, 59, 0);
+    let after = at(2026, 3, 29, 1, 0, 0);
     assert_eq!(fmt(p, &c, before), "01:59 CET");
     assert_eq!(fmt(p, &c, after), "03:00 CEST");
     // Fall back on 2026-10-25: 03:00 CEST becomes 02:00 CET at 01:00 UTC.
-    let before = Utc.with_ymd_and_hms(2026, 10, 25, 0, 59, 0).unwrap();
-    let after = Utc.with_ymd_and_hms(2026, 10, 25, 1, 0, 0).unwrap();
+    let before = at(2026, 10, 25, 0, 59, 0);
+    let after = at(2026, 10, 25, 1, 0, 0);
     assert_eq!(fmt(p, &c, before), "02:59 CEST");
     assert_eq!(fmt(p, &c, after), "02:00 CET");
     // Seconds since midnight follow the wall clock on a short day.
-    assert_eq!(fmt("%{day%}", &c, Utc.with_ymd_and_hms(2026, 3, 29, 10, 0, 0).unwrap()), "50%");
+    assert_eq!(fmt("%{day%}", &c, at(2026, 3, 29, 10, 0, 0)), "50%");
     // New York, US DST change on 2026-03-08.
     c.timezone = "America/New_York".into();
-    assert_eq!(fmt(p, &c, Utc.with_ymd_and_hms(2026, 3, 8, 6, 59, 0).unwrap()), "01:59 EST");
-    assert_eq!(fmt(p, &c, Utc.with_ymd_and_hms(2026, 3, 8, 7, 0, 0).unwrap()), "03:00 EDT");
+    assert_eq!(fmt(p, &c, at(2026, 3, 8, 6, 59, 0)), "01:59 EST");
+    assert_eq!(fmt(p, &c, at(2026, 3, 8, 7, 0, 0)), "03:00 EDT");
     // Unknown zones fall back to local time without panicking.
     assert_eq!(Zone::from_setting("Nowhere/Land"), Zone::Local);
     assert_eq!(Zone::from_setting("local"), Zone::Local);
@@ -227,7 +232,7 @@ fn named_zones_and_dst() {
 fn wall_time_in_zones() {
     let z = Zone::from_setting("Australia/Darwin");
     let wall = z.wall_time(utc(20, 0, 0));
-    assert_eq!(wall.date(), NaiveDate::from_ymd_opt(2026, 12, 16).unwrap());
+    assert_eq!(wall.date(), date(2026, 12, 16));
     assert_eq!((wall.hour(), wall.minute()), (5, 30));
 }
 
@@ -278,6 +283,6 @@ fn next_tick_boundaries() {
     assert_eq!(Tick::Second.next_after(now), utc(10, 23, 46));
     assert_eq!(Tick::Minute.next_after(now), utc(10, 24, 0));
     assert_eq!(Tick::Minute.next_after(utc(10, 24, 0)), utc(10, 25, 0));
-    let frac = now + chrono::Duration::milliseconds(300);
+    let frac = now + jiff::SignedDuration::from_millis(300);
     assert_eq!(Tick::Second.next_after(frac), utc(10, 23, 46));
 }

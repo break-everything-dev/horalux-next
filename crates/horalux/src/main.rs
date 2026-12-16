@@ -82,7 +82,7 @@ fn plain_daemon_args(args: &[OsString]) -> Option<daemon::DaemonOptions> {
         }
     }
     let fake_time = match fake_time {
-        Some(t) => Some(chrono::DateTime::parse_from_rfc3339(&t).ok()?.with_timezone(&chrono::Utc)),
+        Some(t) => Some(t.parse::<jiff::Timestamp>().ok()?),
         None => None,
     };
     Some(daemon::DaemonOptions { backend: backend.unwrap_or_else(|| "auto".into()), fake_time })
@@ -126,8 +126,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse_from(args);
     if let Some(Command::Daemon(a)) = &cli.command {
         init_logging(true);
-        let fake_time = match a.fake_time.as_deref().map(chrono::DateTime::parse_from_rfc3339).transpose() {
-            Ok(t) => t.map(|t| t.with_timezone(&chrono::Utc)),
+        let fake_time = match a.fake_time.as_deref().map(str::parse::<jiff::Timestamp>).transpose() {
+            Ok(t) => t,
             Err(e) => return finish(Err(anyhow::anyhow!("--fake-time: {e}"))),
         };
         return finish(daemon::run(&daemon::DaemonOptions { backend: a.backend.clone(), fake_time }));

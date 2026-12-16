@@ -2,8 +2,8 @@
 //! large and the others at the secondary size, stacked with tight
 //! (ink-based) line boxes so panels hug the text.
 
-use chrono::{DateTime, Utc};
 use horalux_core::placement::Align;
+use jiff::Timestamp;
 
 use horalux_core::style::Tiles;
 use tiny_skia::LineCap;
@@ -32,7 +32,7 @@ pub(crate) struct Digital {
 
 impl Digital {
     /// Measure every line over the day.
-    pub fn new(ctx: &mut Ctx<'_>, now: DateTime<Utc>) -> Self {
+    pub fn new(ctx: &mut Ctx<'_>, now: Timestamp) -> Self {
         let scene = ctx.scene;
         let samples = day_samples(&scene.formatter, &scene.pattern, now);
         let lines = samples.iter().map(|s| s.split('\n').count()).max().unwrap_or(1);
@@ -74,12 +74,7 @@ impl Digital {
 
     /// The text at `now`; `None` if a line outgrew its slot (the slot has
     /// grown; lay the frame out again).
-    pub fn dynamic_layer(
-        &mut self,
-        ctx: &mut Ctx<'_>,
-        origin: (f32, f32),
-        now: DateTime<Utc>,
-    ) -> Option<Layer> {
+    pub fn dynamic_layer(&mut self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: Timestamp) -> Option<Layer> {
         let text = ctx.scene.formatter.format(now);
         let mut grew = false;
         let mut lines = Vec::with_capacity(self.slots.len());

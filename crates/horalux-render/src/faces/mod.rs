@@ -13,10 +13,10 @@ mod word;
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Duration, Timelike, Utc};
 use horalux_core::config::Face;
 use horalux_core::format::Formatter;
 use horalux_core::placement::Align;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::fonts::FontDb;
 use crate::paint::{self, Item, Layer};
@@ -43,7 +43,7 @@ pub(crate) enum FaceLayout {
 
 impl FaceLayout {
     /// Measure the face for the day of `now`.
-    pub fn new(ctx: &mut Ctx<'_>, now: DateTime<Utc>) -> Self {
+    pub fn new(ctx: &mut Ctx<'_>, now: Timestamp) -> Self {
         match ctx.scene.face() {
             Face::Digital => Self::Digital(digital::Digital::new(ctx, now)),
             Face::Analog => Self::Analog(analog::Analog::new(ctx, now)),
@@ -76,7 +76,7 @@ impl FaceLayout {
     }
 
     /// What does not change during the day.
-    pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
+    pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: Timestamp) -> Layer {
         match self {
             Self::Digital(_) => Layer::default(),
             Self::Analog(f) => f.static_layer(ctx, origin, now),
@@ -87,12 +87,7 @@ impl FaceLayout {
 
     /// What changes every tick. Returns `None` when the content no longer
     /// fits the box (the digital face then grows it; re-measure and retry).
-    pub fn dynamic_layer(
-        &mut self,
-        ctx: &mut Ctx<'_>,
-        origin: (f32, f32),
-        now: DateTime<Utc>,
-    ) -> Option<Layer> {
+    pub fn dynamic_layer(&mut self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: Timestamp) -> Option<Layer> {
         match self {
             Self::Digital(f) => f.dynamic_layer(ctx, origin, now),
             Self::Analog(f) => Some(f.dynamic_layer(origin, now)),
@@ -110,16 +105,17 @@ pub(crate) fn canonical(s: &str) -> String {
 
 /// The distinct (digit-canonical) outputs of `f` over the local day of
 /// `now` (and a little beyond, to cover 25-hour days).
-pub(crate) fn day_samples(f: &Formatter, pattern_hint: &str, now: DateTime<Utc>) -> Vec<String> {
+pub(crate) fn day_samples(f: &Formatter, pattern_hint: &str, now: Timestamp) -> Vec<String> {
     let wall = f.zone().wall_time(now);
-    let start = now - Duration::seconds(i64::from(wall.num_seconds_from_midnight()));
+    let into_day = i64::from(wall.hour()) * 3600 + i64::from(wall.minute()) * 60 + i64::from(wall.second());
+    let start = now - SignedDuration::from_secs(into_day);
     let fine = ["%{words}", "%{fuzzy}", "%{hex}"].iter().any(|t| pattern_hint.contains(t));
     let step = if fine { 60 } else { 900 };
     let mut set = BTreeSet::new();
     set.insert(canonical(&f.format(now)));
     let mut t = 0;
     while t <= 25 * 3600 {
-        set.insert(canonical(&f.format(start + Duration::seconds(t))));
+        set.insert(canonical(&f.format(start + SignedDuration::from_secs(t))));
         t += step;
     }
     set.into_iter().collect()
@@ -192,7 +188,7 @@ pub(crate) struct DateLine {
 
 impl DateLine {
     /// Measure the scene's date line for the day, if it has one.
-    pub fn new(ctx: &mut Ctx<'_>, now: DateTime<Utc>) -> Option<Self> {
+    pub fn new(ctx: &mut Ctx<'_>, now: Timestamp) -> Option<Self> {
         let f = ctx.scene.date.clone()?;
         let style = ctx.scene.secondary();
         let hint = horalux_core::format::date_pattern(&ctx.scene.clock).unwrap_or_default();
@@ -217,7 +213,7 @@ impl DateLine {
         origin: (f32, f32),
         box_w: f32,
         top: f32,
-        now: DateTime<Utc>,
+        now: Timestamp,
         align: Align,
     ) {
         let Some(f) = ctx.scene.date.clone() else { return };
@@ -234,7 +230,6 @@ impl DateLine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone as _;
     use horalux_core::config::ClockConfig;
 
     #[test]
@@ -243,7 +238,7 @@ mod tests {
         c.time = horalux_core::config::TimeFormat::H12;
         let p = horalux_core::format::pattern_for(&c);
         let f = Formatter::new(&p, &c);
-        let now = Utc.with_ymd_and_hms(2026, 12, 15, 9, 30, 0).unwrap();
+        let now: Timestamp = "2026-12-15T09:30:00Z".parse().unwrap();
         let s = day_samples(&f, &p, now);
         assert_eq!(s, ["00:00 AM", "00:00 PM", "0:00 AM", "0:00 PM"]);
         let f = Formatter::new("%{fuzzy}", &c);

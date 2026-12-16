@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Frame, Margin, Rect, Role, Sense, Stroke, StrokeKind, Ui,
     WidgetInfo, pos2, vec2,
@@ -139,7 +138,7 @@ impl HoraluxApp {
         }
         painter.rect_stroke(rect, corner, Stroke::new(1.0_f32, tokens.line), StrokeKind::Inside);
 
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         let config = self.session.draft().clone();
         let ppp = ui.ctx().pixels_per_point();
         let inner = rect.shrink2(vec2(24.0, 14.0));
@@ -243,7 +242,7 @@ impl HoraluxApp {
 
         // Tick: redraw when the picture next changes.
         let next = format::tick_for(&config.clock).next_after(now);
-        let wait = (next - now).to_std().unwrap_or(Duration::from_millis(200));
+        let wait = Duration::try_from(next.duration_since(now)).unwrap_or(Duration::from_millis(200));
         ui.ctx().request_repaint_after(wait + Duration::from_millis(5));
     }
 }

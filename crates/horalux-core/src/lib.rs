@@ -12,6 +12,7 @@
 //! * [`placement`]: anchor + offset maths.
 //! * [`ipc`]: the daemon's control protocol.
 //! * [`paths`]: XDG locations.
+//! * [`tz`]: time zones from the system's tz database.
 //!
 //! See `docs/dev/ARCHITECTURE.md` for how the pieces fit together.
 
@@ -27,6 +28,7 @@ pub mod paths;
 pub mod placement;
 pub mod schedule;
 pub mod style;
+pub mod tz;
 
 /// The application name used for paths, the socket and log messages.
 pub const APP_NAME: &str = "horalux";

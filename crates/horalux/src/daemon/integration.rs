@@ -3,13 +3,13 @@
 //! `doctor` and `font list` take from them.
 
 use calloop::LoopHandle;
-use chrono::{DateTime, Utc};
 use horalux_core::config::{Config, Position};
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
 use horalux_core::style::StyleRegistry;
 use horalux_platform::{BackendChoice, EnvironmentInfo, Overlay, OverlayOptions, PlatformEvent, Target};
 use horalux_render::{Renderer, Scene};
+use jiff::Timestamp;
 
 use super::backend::{Display, DisplayEvent, Painter};
 use super::state::Daemon;
@@ -28,7 +28,7 @@ impl Painter for RenderPainter {
         warnings
     }
 
-    fn render(&mut self, now: DateTime<Utc>, scale: Scale) -> Frame {
+    fn render(&mut self, now: Timestamp, scale: Scale) -> Frame {
         match &self.scene {
             Some(scene) => self.renderer.render(scene, now, scale),
             None => Frame::new(0, 0, scale),

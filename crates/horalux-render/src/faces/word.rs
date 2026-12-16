@@ -5,13 +5,13 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Timelike, Utc};
 use horalux_core::color::{Color, Paint};
 use horalux_core::config::{WordLayout, WordPrecision};
 use horalux_core::format::Zone;
 use horalux_core::format::words::{GRID, GRID_COLUMNS, Phrase};
 use horalux_core::placement::Align;
 use horalux_core::style::TextTransform;
+use jiff::Timestamp;
 use tiny_skia::PathBuilder;
 
 use super::{Ctx, DateLine, align_x, draw_line, measure};
@@ -47,7 +47,7 @@ fn every_phrase(precision: WordPrecision) -> impl Iterator<Item = Phrase> {
 
 impl Word {
     /// Measure the face.
-    pub fn new(ctx: &mut Ctx<'_>, now: DateTime<Utc>) -> Self {
+    pub fn new(ctx: &mut Ctx<'_>, now: Timestamp) -> Self {
         let s = ctx.scene;
         let precision = s.clock.word.precision;
         let mut style = s.primary();
@@ -111,7 +111,7 @@ impl Word {
             precision,
             dim: s.style.word.dim.unwrap_or_else(|| base.with_alpha_factor(0.16)),
             align: s.align(),
-            zone: s.formatter.zone(),
+            zone: s.formatter.zone().clone(),
             lower,
             panel: s.style.panel.is_some(),
             style,
@@ -166,7 +166,7 @@ impl Word {
     }
 
     /// Unlit grid letters and dots, the date.
-    pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
+    pub fn static_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: Timestamp) -> Layer {
         let mut layer = Layer::default();
         if let Mode::Grid { .. } = self.mode {
             let all: Vec<(usize, usize)> =
@@ -186,13 +186,14 @@ impl Word {
     }
 
     /// The words of the moment.
-    pub fn dynamic_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: DateTime<Utc>) -> Layer {
+    pub fn dynamic_layer(&self, ctx: &mut Ctx<'_>, origin: (f32, f32), now: Timestamp) -> Layer {
         let t = self.zone.wall_time(now);
         let mut layer = Layer::default();
         let Some(bbox) = paint::rect(origin.0, origin.1, self.width, self.body_h) else { return layer };
         match &self.mode {
             Mode::Sentence { extents, baselines } => {
-                let lines = Phrase::new(t.hour(), t.minute(), self.precision).lines();
+                let (h, m) = (t.hour().unsigned_abs().into(), t.minute().unsigned_abs().into());
+                let lines = Phrase::new(h, m, self.precision).lines();
                 let laid: Vec<_> =
                     lines.iter().map(|l| ctx.shaper.layout(ctx.db, l, &self.style, ctx.k)).collect();
                 // Centred in a panel (even padding), aligned to the anchor without one.
@@ -216,7 +217,8 @@ impl Word {
                 }
             }
             Mode::Grid { .. } => {
-                let phrase = Phrase::for_grid(t.hour(), t.minute(), self.precision);
+                let (h, m) = (t.hour().unsigned_abs().into(), t.minute().unsigned_abs().into());
+                let phrase = Phrase::for_grid(h, m, self.precision);
                 let cells: Vec<(usize, usize)> = phrase
                     .grid_cells()
                     .iter()

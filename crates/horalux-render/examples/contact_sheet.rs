@@ -11,7 +11,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chrono::{TimeZone, Utc};
 use horalux_core::config::{Config, DateFormat, Face, Numerals, Ticks, WordLayout, WordPrecision};
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::style::{Style, StyleRegistry};
@@ -139,7 +138,7 @@ fn label(renderer: &mut Renderer, text: &str) -> Frame {
     style.font.weight = 600;
     style.text.fill = horalux_core::color::Color::rgb(230, 230, 230).into();
     let (scene, _) = Scene::with_style(&c, style);
-    renderer.render(&scene, Utc::now(), Scale::ONE)
+    renderer.render(&scene, jiff::Timestamp::now(), Scale::ONE)
 }
 
 fn main() {
@@ -149,7 +148,7 @@ fn main() {
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out");
     std::fs::create_dir_all(&out).unwrap();
     let reg = StyleRegistry::builtin();
-    let now = Utc.with_ymd_and_hms(2026, 12, 15, 10, 9, 37).unwrap();
+    let now = jiff::tz::TimeZone::UTC.to_timestamp(jiff::civil::date(2026, 12, 15).at(10, 9, 37, 0)).unwrap();
     let mut r = Renderer::new();
     let ids: Vec<String> = reg
         .list()
