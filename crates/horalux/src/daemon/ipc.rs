@@ -11,9 +11,10 @@
 //! Clients of another user are refused (`SO_PEERCRED`).
 
 use std::collections::BTreeMap;
-use std::io::{BufReader, Write as _};
-use std::os::fd::OwnedFd;
+use std::io::{BufReader, Read, Write as _};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
@@ -26,14 +27,14 @@ use horalux_core::ipc::{
 /// Most bytes queued for one slow client before it is dropped.
 pub const MAX_QUEUED: usize = 4 << 20;
 /// Most clients at once (the CLI and the GUI need a handful; each costs
-/// three descriptors and up to 5 MiB of buffers).
+/// one descriptor and up to 5 MiB of buffers).
 pub const MAX_CLIENTS: usize = 32;
 /// When full, a client that is not subscribed and has said nothing for this
 /// long makes room for a new one.
 const IDLE_EVICT: Duration = Duration::from_secs(10);
 /// After `EMFILE`/`ENFILE`, stop accepting for this long instead of waking
 /// up again at once (the listener stays readable).
-const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
+const ACCEPT_PAUSE: Duration = Duration::from_millis(250);
 
 /// Identifies a connected client.
 pub type ClientId = u64;
@@ -46,9 +47,27 @@ pub trait IpcHost: Sized + 'static {
     fn handle_request(&mut self, client: ClientId, request: Request) -> Response;
 }
 
+/// A client's socket, shared by its reader, its writer and its loop
+/// registration: one descriptor per client, and no `dup` that could fail
+/// when descriptors run short.
+#[derive(Clone)]
+struct Shared(Rc<UnixStream>);
+
+impl Read for Shared {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+impl AsFd for Shared {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
 struct Client {
-    reader: LineReader<BufReader<UnixStream>>,
-    writer: UnixStream,
+    reader: LineReader<BufReader<Shared>>,
+    writer: Shared,
     out: Vec<u8>,
     token: Option<RegistrationToken>,
     writable_interest: bool,
@@ -66,6 +85,8 @@ pub struct Server<D: 'static> {
     paused: bool,
     /// The "too many clients" warning was logged (once per episode).
     warned_full: bool,
+    /// The "cannot accept" warning was logged (once per episode).
+    warned_accept: bool,
 }
 
 impl<D> std::fmt::Debug for Server<D> {
@@ -84,6 +105,7 @@ impl<D: IpcHost> Server<D> {
             listener: None,
             paused: false,
             warned_full: false,
+            warned_accept: false,
         };
         server.replace_listener(listener)?;
         Ok(server)
@@ -115,7 +137,15 @@ impl<D: IpcHost> Server<D> {
         if self.paused {
             return;
         }
-        tracing::warn!("cannot accept IPC connections ({error}); pausing for {} s", ACCEPT_PAUSE.as_secs());
+        if self.warned_accept {
+            tracing::debug!("still cannot accept IPC connections ({error})");
+        } else {
+            tracing::warn!(
+                "cannot accept IPC connections ({error}); trying again every {} ms until it works",
+                ACCEPT_PAUSE.as_millis()
+            );
+            self.warned_accept = true;
+        }
         self.paused = true;
         if self.handle.disable(&token).is_err() {
             return;
@@ -229,7 +259,7 @@ impl<D: IpcHost> Server<D> {
     fn flush(&mut self, id: ClientId) {
         let Some(c) = self.clients.get_mut(&id) else { return };
         while !c.out.is_empty() {
-            match (&c.writer).write(&c.out) {
+            match (&*c.writer.0).write(&c.out) {
                 Ok(0) => break,
                 Ok(n) => {
                     c.out.drain(..n);
@@ -254,9 +284,10 @@ impl<D: IpcHost> Server<D> {
             if c.out.is_empty() {
                 continue;
             }
-            let _ = c.writer.set_nonblocking(false);
-            let _ = c.writer.set_write_timeout(Some(std::time::Duration::from_millis(200)));
-            let _ = c.writer.write_all(&c.out);
+            let stream = &*c.writer.0;
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(200)));
+            let _ = (&mut &*stream).write_all(&c.out);
             c.out.clear();
         }
     }
@@ -276,14 +307,7 @@ impl<D: IpcHost> Server<D> {
         if let Some(t) = c.token.take() {
             self.handle.remove(t);
         }
-        let polled: OwnedFd = match c.writer.try_clone() {
-            Ok(s) => s.into(),
-            Err(e) => {
-                tracing::warn!("IPC client {id}: {e}");
-                self.close(id);
-                return;
-            }
-        };
+        let polled = c.writer.clone();
         let interest = if writable { Interest::BOTH } else { Interest::READ };
         let source = Generic::new(polled, interest, Mode::Level);
         let inserted = self.handle.insert_source(source, move |readiness, _, data: &mut D| {
@@ -336,18 +360,16 @@ impl<D: IpcHost> Server<D> {
                 return;
             }
         }
-        let reader = match stream.set_nonblocking(true).and_then(|()| stream.try_clone()) {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::warn!("cannot set up an IPC client: {e}");
-                return;
-            }
-        };
+        if let Err(e) = stream.set_nonblocking(true) {
+            tracing::warn!("cannot set up an IPC client: {e}");
+            return;
+        }
+        let shared = Shared(Rc::new(stream));
         let id = self.next_id;
         self.next_id += 1;
         let client = Client {
-            reader: LineReader::new(BufReader::new(reader)),
-            writer: stream,
+            reader: LineReader::new(BufReader::new(shared.clone())),
+            writer: shared,
             out: Vec::new(),
             token: None,
             writable_interest: false,
@@ -363,7 +385,15 @@ fn accept_all<D: IpcHost>(listener: &UnixListener, data: &mut D) {
     loop {
         match listener.accept() {
             Ok((stream, _)) => data.server().add(stream),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+            // Every waiting connection is in: healthy again.
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                let server = data.server();
+                if server.warned_accept {
+                    tracing::info!("accepting IPC connections again");
+                    server.warned_accept = false;
+                }
+                return;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => {
                 // EMFILE, ENFILE, ENOBUFS ...: the connection stays queued and
