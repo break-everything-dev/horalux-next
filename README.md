@@ -17,8 +17,9 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
 
 > **Status: early preview (0.1), under active development.** It builds and runs
 > on X11 and Wayland and has been tested extensively in virtual sessions
-> (KWin, Mutter, sway, Openbox, Xfwm4, i3), but not yet on many real desktops.
-> Reports are very welcome.
+> (KWin 5.27 and 6.3, Mutter, sway, Openbox, Xfwm4, i3), but not yet on many
+> real desktops. See [Compatibility](docs/compatibility.md). Reports are very
+> welcome.
 
 ## Highlights
 
@@ -103,6 +104,7 @@ edits as you make them; **Apply** keeps them, **Revert** goes back.
 - [Style gallery](docs/styles.md)
 - [Custom styles](docs/custom-styles.md)
 - [Starting at login](docs/autostart.md)
+- [Compatibility](docs/compatibility.md) and [Performance](docs/performance.md)
 - [Contributing](CONTRIBUTING.md) and [Architecture](docs/dev/ARCHITECTURE.md) (for contributors)
 
 ## Licence
