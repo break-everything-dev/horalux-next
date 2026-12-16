@@ -12,25 +12,66 @@
 //! percent opacity, `"accent/60"`; `"accent/0.6"` works too). The style
 //! registry substitutes the colour before reading the style
 //! ([`crate::style::substitute_accent`]).
+//!
+//! **Cost.** Looking the accent up reads a file and may run `gsettings`
+//! (at most [`GSETTINGS_TIMEOUT`]). [`accent`] caches the answer and looks
+//! again only when one of [`accent_sources`] has a new modification time, or
+//! after [`refresh_accent`]; a cache hit costs two `stat` calls. To avoid
+//! even that (a UI thread, a tight loop), resolve the accent once and pass it
+//! to [`crate::style::StyleRegistry::resolve_with_accent`], which does no I/O.
 
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::color::Color;
 
 /// The accent used when the desktop has none: KDE Breeze blue.
 pub const DEFAULT_ACCENT: Color = Color::rgb(0x3d, 0xae, 0xe9);
 
-/// The desktop's accent colour, if it has one.
+/// How long `gsettings` may take before the GNOME accent is given up.
+pub const GSETTINGS_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// The cached accent and the modification times of its sources then.
+static CACHE: Mutex<Option<(Color, Vec<Option<SystemTime>>)>> = Mutex::new(None);
+
+fn source_stamps() -> Vec<Option<SystemTime>> {
+    accent_sources().iter().map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()).collect()
+}
+
+/// The desktop's accent colour, or [`DEFAULT_ACCENT`]: cached, and looked up
+/// again only when a source file changed (see the module documentation).
+pub fn accent() -> Color {
+    let stamps = source_stamps();
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((color, seen)) = cache.as_ref()
+        && *seen == stamps
+    {
+        return *color;
+    }
+    let color = accent_color().unwrap_or(DEFAULT_ACCENT);
+    *cache = Some((color, stamps));
+    color
+}
+
+/// Forget the cached accent, so the next [`accent`] looks it up again (for
+/// changes the modification times cannot show, such as a new session).
+pub fn refresh_accent() {
+    *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// The desktop's accent colour, if it has one, looked up now (uncached).
 pub fn accent_color() -> Option<Color> {
     let gnome_first =
         std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_ascii_lowercase().contains("gnome"));
     if gnome_first { gnome_accent().or_else(kde_accent) } else { kde_accent().or_else(gnome_accent) }
 }
 
-/// The desktop's accent colour, or [`DEFAULT_ACCENT`].
+/// The same as [`accent`] (cached).
 pub fn accent_or_default() -> Color {
-    accent_color().unwrap_or(DEFAULT_ACCENT)
+    accent()
 }
 
 /// Files whose changes may change the accent (watch them and rebuild scenes
@@ -90,18 +131,35 @@ fn parse_kde_color(v: &str) -> Option<Color> {
     }
 }
 
-/// The GNOME accent through `gsettings`, if GNOME has one.
+/// The GNOME accent through `gsettings` (given up after
+/// [`GSETTINGS_TIMEOUT`]), if GNOME has one.
 pub fn gnome_accent() -> Option<Color> {
-    let out = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "accent-color"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    gnome_named_accent(String::from_utf8_lossy(&out.stdout).trim().trim_matches('\''))
+    let mut cmd = Command::new("gsettings");
+    cmd.args(["get", "org.gnome.desktop.interface", "accent-color"]);
+    let out = output_within(&mut cmd, GSETTINGS_TIMEOUT)?;
+    gnome_named_accent(out.trim().trim_matches('\''))
+}
+
+/// Run a command and return its standard output if it succeeds within
+/// `timeout`; a command that takes longer is killed.
+fn output_within(cmd: &mut Command, timeout: Duration) -> Option<String> {
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut out = String::new();
+    // The output is a few bytes; it fits the pipe, so the child never blocked.
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    status.success().then_some(out)
 }
 
 /// GNOME's named accent colours (GNOME 47).
@@ -163,8 +221,28 @@ mod tests {
         for no in ["#ffffff", "accented", "accent/", "accent/x", "Accent"] {
             assert_eq!(accent_ref(no), None, "{no}");
         }
-        // Whatever the desktop, a colour comes out.
-        let _ = accent_or_default();
         assert!(accent_sources()[0].ends_with("kdeglobals"));
+    }
+
+    #[test]
+    fn the_accent_is_cached() {
+        let a = accent();
+        let t = Instant::now();
+        for _ in 0..100 {
+            assert_eq!(accent(), a);
+        }
+        assert!(t.elapsed() < Duration::from_millis(100), "cache hits are cheap");
+        refresh_accent();
+        assert_eq!(accent(), a, "same desktop, same accent");
+    }
+
+    #[test]
+    fn slow_commands_are_given_up() {
+        let t = Instant::now();
+        assert_eq!(output_within(Command::new("sleep").arg("5"), Duration::from_millis(100)), None);
+        assert!(t.elapsed() < Duration::from_secs(2));
+        let out = output_within(Command::new("echo").arg("'blue'"), Duration::from_secs(5));
+        assert_eq!(out.as_deref().map(str::trim), Some("'blue'"));
+        assert_eq!(output_within(&mut Command::new("false"), Duration::from_secs(5)), None);
     }
 }

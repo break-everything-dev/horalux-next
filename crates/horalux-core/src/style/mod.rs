@@ -187,8 +187,11 @@ impl StyleRegistry {
         self.resolve_with_accent(appearance, None)
     }
 
-    /// Like [`StyleRegistry::resolve`] with a given accent colour (`None`:
-    /// ask the desktop, only if the style uses the accent).
+    /// Like [`StyleRegistry::resolve`] with a given accent colour. With
+    /// `Some(accent)` this does no I/O at all (resolve the accent once, then
+    /// call this as often as needed); with `None` it asks
+    /// [`crate::desktop::accent`] (cached), and only if the style uses the
+    /// accent.
     pub fn resolve_with_accent(
         &self,
         appearance: &Appearance,
@@ -203,7 +206,7 @@ impl StyleRegistry {
             return (Style::default(), warnings);
         };
         let mut resolved_accent = accent;
-        let mut get_accent = || *resolved_accent.get_or_insert_with(crate::desktop::accent_or_default);
+        let mut get_accent = || *resolved_accent.get_or_insert_with(crate::desktop::accent);
         let mut base = entry.table.clone();
         let base_accent = substitute_accent(&mut base, &mut get_accent);
         let (mut style, uses_accent) = if appearance.style_override.is_empty() {
