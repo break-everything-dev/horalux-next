@@ -64,7 +64,10 @@ has workspaces).
    real pointer clicks possible: every click on the clock reached the window
    behind it. This is KWin's own Wayland server, but not a full Plasma
    desktop on real hardware. Glass styles ask KWin to blur behind the panel;
-   that could not be observed (KWin's blur needs a GPU).
+   that could not be observed (KWin's blur needs a GPU). Horalux follows the
+   blur protocol coming and going at run time (the Blur effect switched on or
+   off, or the GPU appearing or vanishing); that path could not be exercised
+   here either, because KWin in this sandbox never offers the protocol.
 2. GNOME's compositor has no layer-shell protocol, so the clock is an X11
    window through XWayland there. Its position was checked from the window
    geometry; headless GNOME offers no screenshots, so transparency was not

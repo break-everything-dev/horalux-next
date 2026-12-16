@@ -183,6 +183,11 @@ commit                                                  # no buffer yet
 * **KDE extras.** `org_kde_kwin_blur` behind `Frame::blur_behind()` (region
   converted to surface coordinates, rounded corners approximated by stepped
   rectangles); KWin only advertises it when its OpenGL blur effect runs.
+  The global is followed at run time (`BlurGlobal`, an sctk
+  `RegistryHandler`): when it appears, it is bound and every surface asks for
+  its blur again; when it is removed, the inert proxies are dropped and the
+  surfaces carry on without blur. Blur counts as sent only when a manager
+  accepted it, so a manager that appears later picks up existing surfaces.
   `kde_output_order_v1` names the primary output (KWin 5.27 offers it to
   ordinary clients).
 * **Hotplug.** sctk's output tracking (`wl_output` v4 names, `xdg_output`

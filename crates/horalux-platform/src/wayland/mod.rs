@@ -30,7 +30,7 @@ use smithay_client_toolkit::compositor::CompositorState;
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
-use smithay_client_toolkit::reexports::client::{Connection, EventQueue, QueueHandle};
+use smithay_client_toolkit::reexports::client::{Connection, EventQueue, Proxy, QueueHandle};
 use smithay_client_toolkit::registry::RegistryState;
 use smithay_client_toolkit::shell::wlr_layer::{Layer, LayerShell};
 use smithay_client_toolkit::shm::Shm;
@@ -73,6 +73,8 @@ pub(crate) struct WlState {
     viewporter: Option<WpViewporter>,
     fractional: Option<WpFractionalScaleManagerV1>,
     blur_manager: Option<OrgKdeKwinBlurManager>,
+    /// The registry name of the bound blur manager, to recognise its removal.
+    blur_global: Option<u32>,
     _output_order: Option<KdeOutputOrderV1>,
     /// KDE's output order (names), the first being the primary output.
     kde_order: Vec<String>,
@@ -168,7 +170,12 @@ impl WlBackend {
         let layer_shell = LayerShell::bind(&globals, &qh).ok();
         let viewporter = globals.bind(&qh, 1..=1, Marker).ok();
         let fractional = globals.bind(&qh, 1..=1, Marker).ok();
-        let blur_manager = globals.bind(&qh, 1..=1, Marker).ok();
+        let blur_manager: Option<OrgKdeKwinBlurManager> = globals.bind(&qh, 1..=1, Marker).ok();
+        let blur_global = blur_manager.as_ref().and_then(|_| {
+            globals.contents().with_list(|list| {
+                list.iter().find(|g| g.interface == OrgKdeKwinBlurManager::interface().name).map(|g| g.name)
+            })
+        });
         let output_order: Option<KdeOutputOrderV1> = globals.bind(&qh, 1..=1, Marker).ok();
         let mut state = WlState {
             registry: RegistryState::new(&globals),
@@ -180,6 +187,7 @@ impl WlBackend {
             viewporter,
             fractional,
             blur_manager,
+            blur_global,
             kde_order: Vec::new(),
             kde_order_pending: Vec::new(),
             _output_order: output_order,
@@ -219,7 +227,10 @@ impl WlBackend {
     }
 
     pub(crate) fn environment(&self) -> EnvironmentInfo {
-        self.env.clone()
+        let mut env = self.env.clone();
+        // KWin offers blur only while its Blur effect (and the GPU it needs) is on.
+        env.kde_blur = self.state.blur_manager.is_some();
+        env
     }
 
     pub(crate) fn outputs(&self) -> Vec<OutputInfo> {

@@ -248,6 +248,21 @@ impl WlState {
         (sl, Layout { size: sl.logical(), edges: sl.edges(), margins: sl.margins() })
     }
 
+    /// KDE's blur protocol appeared or disappeared (KWin's Blur effect was
+    /// switched on or off, or the GPU it needs came or went). Forget what was
+    /// sent and commit every surface again, so each one asks for blur anew or
+    /// simply stops having it. Objects of a removed global are inert on the
+    /// server; dropping their proxies sends nothing.
+    pub(super) fn blur_availability_changed(&mut self) {
+        for i in 0..self.surfaces.len() {
+            let s = &mut self.surfaces[i];
+            s.blur = None;
+            s.blur_sent = None;
+            s.dirty = true;
+            self.try_commit(i);
+        }
+    }
+
     /// Show `s.frame` if the surface is configured and a buffer is free;
     /// otherwise leave it dirty (retried on configure / buffer release).
     pub(super) fn try_commit(&mut self, idx: usize) {
@@ -306,34 +321,36 @@ impl WlState {
             None => surface.set_buffer_scale(to_i32(bl.buffer_scale)),
         }
         let blur = s.frame.blur_behind();
-        if blur != s.blur_sent {
-            if let Some(manager) = &blur_manager {
-                match blur {
-                    Some(region) => {
-                        let obj = s.blur.get_or_insert_with(|| manager.create(&surface, &qh, Marker));
-                        if let Ok(r) = Region::new(&compositor) {
-                            // Frame px -> surface-local logical px, past the padding.
-                            let div = match s.viewport {
-                                Some(_) => s.frame.scale().as_f64(),
-                                None => f64::from(bl.buffer_scale.max(1)),
-                            };
-                            if let Some(shifted) = blur_in_buffer(region, &bl) {
-                                for p in blur_rects(shifted, div) {
-                                    r.add(p.x, p.y, to_i32(p.w), to_i32(p.h));
-                                }
+        if blur != s.blur_sent
+            && let Some(manager) = &blur_manager
+        {
+            match blur {
+                Some(region) => {
+                    let obj = s.blur.get_or_insert_with(|| manager.create(&surface, &qh, Marker));
+                    if let Ok(r) = Region::new(&compositor) {
+                        // Frame px -> surface-local logical px, past the padding.
+                        let div = match s.viewport {
+                            Some(_) => s.frame.scale().as_f64(),
+                            None => f64::from(bl.buffer_scale.max(1)),
+                        };
+                        if let Some(shifted) = blur_in_buffer(region, &bl) {
+                            for p in blur_rects(shifted, div) {
+                                r.add(p.x, p.y, to_i32(p.w), to_i32(p.h));
                             }
-                            obj.set_region(Some(r.wl_region()));
-                            obj.commit();
                         }
+                        obj.set_region(Some(r.wl_region()));
+                        obj.commit();
                     }
-                    None => {
-                        manager.unset(&surface);
-                        if let Some(obj) = s.blur.take() {
-                            obj.release();
-                        }
+                }
+                None => {
+                    manager.unset(&surface);
+                    if let Some(obj) = s.blur.take() {
+                        obj.release();
                     }
                 }
             }
+            // Only what a manager accepted counts as sent: if blur becomes
+            // available later, the next commit asks for it.
             s.blur_sent = blur;
         }
         surface.commit();

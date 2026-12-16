@@ -8,8 +8,8 @@ use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::client::protocol::wl_buffer::{self, WlBuffer};
 use smithay_client_toolkit::reexports::client::protocol::wl_output::{self, WlOutput};
 use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
-use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
-use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle};
+use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryHandler, RegistryState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
@@ -171,7 +171,48 @@ impl ProvidesRegistryState for WlState {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry
     }
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, BlurGlobal];
+}
+
+/// Follows KDE's blur protocol at run time. KWin advertises
+/// `org_kde_kwin_blur_manager` only while its Blur effect runs, which needs
+/// OpenGL compositing: the global comes and goes when the user toggles the
+/// effect, or when the GPU disappears (KWin falls back to software
+/// compositing) and comes back. Glass styles then gain or lose the blur
+/// behind their panel without a restart; the panel itself is drawn either way.
+pub(super) struct BlurGlobal;
+
+impl RegistryHandler<WlState> for BlurGlobal {
+    fn new_global(
+        state: &mut WlState,
+        _: &Connection,
+        qh: &QueueHandle<WlState>,
+        name: u32,
+        interface: &str,
+        _version: u32,
+    ) {
+        if interface != OrgKdeKwinBlurManager::interface().name || state.blur_manager.is_some() {
+            return;
+        }
+        match state.registry.bind_specific::<OrgKdeKwinBlurManager, _, _>(qh, name, 1..=1, Marker) {
+            Ok(manager) => {
+                tracing::info!("the compositor's blur became available");
+                state.blur_manager = Some(manager);
+                state.blur_global = Some(name);
+                state.blur_availability_changed();
+            }
+            Err(e) => tracing::warn!("cannot use the compositor's blur: {e}"),
+        }
+    }
+
+    fn remove_global(state: &mut WlState, _: &Connection, _: &QueueHandle<WlState>, name: u32, _: &str) {
+        if state.blur_global == Some(name) {
+            tracing::info!("the compositor's blur went away; glass panels are drawn without it");
+            state.blur_manager = None;
+            state.blur_global = None;
+            state.blur_availability_changed();
+        }
+    }
 }
 
 delegate_registry!(WlState);
