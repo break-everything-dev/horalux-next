@@ -15,10 +15,12 @@
 . "$(dirname "$0")/lib.sh"
 need_display Xvfb openbox xdotool xdpyinfo python3
 need_bins gui
+# shellcheck disable=SC2034 # read by lib.sh's cleanup
 LEFTOVERS=1
 start_xvfb 1280x720
 bg_log openbox openbox --sm-disable
 sleep 1
+# shellcheck disable=SC2034 # read by hx_env in lib.sh
 HX_BACKEND=none # the window under test, not the overlay
 export HORALUX_BIN=$HX
 

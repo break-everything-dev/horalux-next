@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Checks of the real on-screen clock shared by the display tests (sourced
 # after lib.sh). The caller provides:
 #   shot FILE            screenshot of the whole session
@@ -124,12 +125,12 @@ not_near() { ! near "$@"; }
 
 # Interval mode on a real display: the surface exists only while shown.
 check_interval() { # label  (needs x11_probe for the window count on X11)
-    local seen=0 hidden=0 i v
+    local seen=0 hidden=0 v
     hx position top-right --offset 24,24 >/dev/null
     hx set appearance.scale 1 >/dev/null
     hx mode interval --every 10s --for 2s --fade 0s >/dev/null
     hx start >/dev/null
-    for i in $(seq 1 24); do
+    for _ in $(seq 1 24); do
         v=$(status_field visible)
         [ "$v" = True ] && seen=$((seen + 1))
         [ "$v" = False ] && hidden=$((hidden + 1))

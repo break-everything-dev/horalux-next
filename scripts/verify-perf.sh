@@ -26,7 +26,7 @@ pixmap_kib() { # X server memory held for the client's pixmaps (0 without X)
 measure() { # label  (env already set)
     local label=$1 p t0 t1 c0 c1 r0 cpu
     "$EX/overlay_demo" --anchor top-right --tick >"$OUT/$label.log" 2>"$OUT/$label.err" &
-    p=$!; PIDS+=($p)
+    p=$!; PIDS+=("$p")
     wait_for "$OUT/$label.log" "EVENT ready" 10 || { ko "$label: overlay did not start"; return; }
     sleep 2
     r0=$(rss_kib $p); t0=$(cpu_ticks $p); c0=$(ctx $p)
@@ -39,7 +39,7 @@ measure() { # label  (env already set)
     kill $p; wait $p 2>/dev/null
     # Idle: shown, nothing changes.
     "$EX/overlay_demo" --anchor top-right >"$OUT/$label-idle.log" 2>&1 &
-    p=$!; PIDS+=($p)
+    p=$!; PIDS+=("$p")
     wait_for "$OUT/$label-idle.log" "EVENT ready" 10
     sleep 2
     c0=$(ctx $p); t0=$(cpu_ticks $p); sleep 20; c1=$(ctx $p); t1=$(cpu_ticks $p)
@@ -48,12 +48,13 @@ measure() { # label  (env already set)
     kill $p; wait $p 2>/dev/null
     # Hide: memory goes back.
     "$EX/overlay_demo" --anchor top-right --size 1200x600 --hide-after 3 --seconds 30 >"$OUT/$label-hide.log" 2>&1 &
-    p=$!; PIDS+=($p)
+    p=$!; PIDS+=("$p")
     wait_for "$OUT/$label-hide.log" "EVENT ready" 10
     sleep 2
-    local shown=$(rss_kib $p) shm0=$(shm_kib $p) pix0=$(pixmap_kib $p)
+    local shown shm0 pix0 hidden shm1 pix1
+    shown=$(rss_kib $p) shm0=$(shm_kib $p) pix0=$(pixmap_kib $p)
     wait_for "$OUT/$label-hide.log" "EVENT hidden" 10; sleep 0.5
-    local hidden=$(rss_kib $p) shm1=$(shm_kib $p) pix1=$(pixmap_kib $p)
+    hidden=$(rss_kib $p) shm1=$(shm_kib $p) pix1=$(pixmap_kib $p)
     echo "   $label hide (1200x600 frame = 2813 KiB): process RSS $shown -> $hidden KiB," \
         "shared-memory buffers $shm0 -> $shm1 KiB, X server pixmaps $pix0 -> $pix1 KiB"
     echo "   (the frame itself belongs to the caller; glibc may keep its freed heap pages)"
@@ -82,9 +83,9 @@ export XDG_RUNTIME_DIR="$OUT/run"
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 printf 'output HEADLESS-1 resolution 1280x720 bg #204060 solid_color\nxwayland disable\n' >"$OUT/sway.conf"
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c "$OUT/sway.conf" >"$OUT/sway.log" 2>&1 &
-PIDS+=($!)
-for _ in $(seq 1 50); do ls "$XDG_RUNTIME_DIR"/wayland-[0-9] >/dev/null 2>&1 && break; sleep 0.1; done
-ln -sf "$(ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | head -1)" "$XDG_RUNTIME_DIR/wayland-hx-plat-perf"
+PIDS+=("$!")
+for _ in $(seq 1 50); do wayland_socket "$XDG_RUNTIME_DIR" >/dev/null && break; sleep 0.1; done
+ln -sf "$(wayland_socket "$XDG_RUNTIME_DIR")" "$XDG_RUNTIME_DIR/wayland-hx-plat-perf"
 export WAYLAND_DISPLAY=wayland-hx-plat-perf
 sleep 1
 measure layer-shell

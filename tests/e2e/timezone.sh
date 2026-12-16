@@ -39,7 +39,7 @@ import -window root -crop 320x140+0+0 "$T/utc2.png"
 kill "$P"
 wait "$P"
 EOF
-T=$T HX=$HX unshare -m --propagation private bash "$T/inner.sh"
+env T="$T" HX="$HX" unshare -m --propagation private bash "$T/inner.sh"
 expect "the test ran in its namespace" "$?" 0
 diff1=$(compare -metric AE "$T/utc.png" "$T/darwin.png" null: 2>&1 | cut -d' ' -f1)
 diff2=$(compare -metric AE "$T/utc.png" "$T/utc2.png" null: 2>&1 | cut -d' ' -f1)

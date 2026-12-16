@@ -12,6 +12,8 @@
 . "$(dirname "$0")/clock-checks.sh"
 need_display Xvfb openbox picom xdotool xdpyinfo convert import python3
 need_bins x11_click_logger x11_probe
+# BGC is read by clock-checks.sh.
+# shellcheck disable=SC2034
 SW=1280 SH=720 BGC=$BG_COLOR
 start_xvfb ${SW}x$SH
 bg_log openbox openbox --sm-disable
@@ -23,6 +25,8 @@ hx_env x11
 shot() { xshot "$1"; }
 click() { xclick "$1" "$2"; }
 LOGGER_LOG=$T/logger.log
+# Called with arguments (fullscreen) from clock-checks.sh.
+# shellcheck disable=SC2120
 start_logger() {
     "$EX/x11_click_logger" 0 0 "$SW" "$SH" 336699 "$@" >>"$LOGGER_LOG" 2>&1 &
     LOGGER=$!

@@ -12,7 +12,11 @@
 . "$(dirname "$0")/clock-checks.sh"
 need_display kwin_wayland Xvfb xdotool xwininfo xdpyinfo dbus-run-session convert import python3
 need_bins wl_click_logger
+# LEFTOVERS (lib.sh's cleanup), BGC and DAEMON_ENV (clock-checks.sh) are
+# read by the sourced helpers.
+# shellcheck disable=SC2034
 LEFTOVERS=1
+# shellcheck disable=SC2034
 SW=1280 SH=720 BGC=000000
 start_xvfb 1400x900
 XDISPLAY=$DISPLAY
@@ -30,6 +34,7 @@ sleep 2
 KWID=$(xwininfo -root -tree | grep -i '"KDE Wayland Compositor' | awk '{print $1}' | head -1)
 [ -n "$KWID" ] || skip_all "KWin's nested window not found"
 export WAYLAND_DISPLAY=$SOCKNAME
+# shellcheck disable=SC2034
 DAEMON_ENV="-u DISPLAY"
 echo "== KWin Wayland nested in $XDISPLAY on $WAYLAND_DISPLAY (artifacts: $T)"
 hx_env kwin

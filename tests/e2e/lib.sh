@@ -1,4 +1,7 @@
+# shellcheck shell=bash
 # Shared helpers for the end-to-end tests in tests/e2e (sourced, not run).
+# CFG, SOCK, ANCHORS, PICOM and the like are set here for the sourcing tests:
+# shellcheck disable=SC2034
 #
 # Every test runs the real release binaries in a private, throw-away
 # environment (HOME, XDG_* and HORALUX_* point into a temporary directory),

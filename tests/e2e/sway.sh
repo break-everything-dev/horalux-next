@@ -26,9 +26,15 @@ EOF
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman bg_log sway sway -c "$T/sway.conf"
 SWAY=$!
 for _ in $(seq 1 50); do ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock >/dev/null 2>&1 && break; sleep 0.1; done
-SWAYSOCK=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock 2>/dev/null) || skip_all "sway did not start"
+SWAYSOCK=
+for f in "$XDG_RUNTIME_DIR"/sway-ipc.*.sock; do [ -S "$f" ] && SWAYSOCK=$f; done
+[ -n "$SWAYSOCK" ] || skip_all "sway did not start"
 export SWAYSOCK
-ln -sf "$(ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | head -1)" "$XDG_RUNTIME_DIR/wayland-hx-qa-sway"
+WLSOCK=
+for f in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
+    case $f in *.lock) ;; *) [ -S "$f" ] && WLSOCK=${f##*/} && break ;; esac
+done
+ln -sf "$WLSOCK" "$XDG_RUNTIME_DIR/wayland-hx-qa-sway"
 export WAYLAND_DISPLAY=wayland-hx-qa-sway
 echo "== sway (headless) on $WAYLAND_DISPLAY (artifacts: $T)"
 hx_env sway

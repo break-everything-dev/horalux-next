@@ -30,7 +30,7 @@ for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 "$EX/x11_probe" root-bg $BG
 
 COMPOSITOR=""
-start_picom() { picom --backend xrender --shadow --no-fading-openclose >>"$OUT/picom.log" 2>&1 & COMPOSITOR=$!; PIDS+=($!); }
+start_picom() { picom --backend xrender --shadow --no-fading-openclose >>"$OUT/picom.log" 2>&1 & COMPOSITOR=$!; PIDS+=("$!"); }
 case $WM in
     openbox) bg openbox --sm-disable; sleep 1; start_picom ;;
     kwin) bg dbus-run-session -- env QT_QPA_PLATFORM=xcb kwin_x11 --replace ;;
@@ -60,7 +60,7 @@ echo "   compositing: $COMPOSITED"
 
 demo() { # log args... ; sets DEMO
     RUST_LOG=${RUST_LOG:-info,horalux_platform=debug} "$EX/overlay_demo" "${@:2}" >"$OUT/$1.log" 2>"$OUT/$1.err" &
-    DEMO=$!; PIDS+=($DEMO)
+    DEMO=$!; PIDS+=("$DEMO")
     wait_for "$OUT/$1.log" "EVENT ready" 10
 }
 stop_demo() { kill "$DEMO" 2>/dev/null; wait "$DEMO" 2>/dev/null; sleep 0.3; }
@@ -237,8 +237,7 @@ fi
 stop_demo
 demo grow --anchor top-right --offset 30,20 --tick --grow --seconds 30 || ko "overlay did not start"
 nth_ready() { # n: wait until the n-th presentation, then let the compositor paint
-    local i
-    for i in $(seq 1 50); do [ "$(grep -c 'EVENT ready' "$OUT/grow.log")" -ge "$1" ] && break; sleep 0.1; done
+    for _ in $(seq 1 50); do [ "$(grep -c 'EVENT ready' "$OUT/grow.log")" -ge "$1" ] && break; sleep 0.1; done
     sleep 0.4
 }
 nth_ready 2

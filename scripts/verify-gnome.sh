@@ -31,17 +31,18 @@ export XDG_RUNTIME_DIR="$OUT/run"
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 unset DISPLAY WAYLAND_DISPLAY
 SOCK=wayland-hx-plat-gnome
-BEFORE_LOCKS=$(ls /tmp/.X*-lock 2>/dev/null)
+BEFORE_LOCKS=$(printf "%s\n" /tmp/.X*-lock)
 dbus-run-session -- sh -c 'echo "$DBUS_SESSION_BUS_ADDRESS" >"$0/bus"; exec mutter --headless --wayland \
     --virtual-monitor 1280x720 --wayland-display '"$SOCK" "$OUT" >"$OUT/mutter.log" 2>&1 &
-PIDS+=($!)
+PIDS+=("$!")
 for _ in $(seq 1 100); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
 sleep 2
-export WAYLAND_DISPLAY=$SOCK DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus")
+DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus")
+export WAYLAND_DISPLAY=$SOCK DBUS_SESSION_BUS_ADDRESS
 MP=$(pgrep -n -x mutter)
 PIDS+=("$MP")
 XLOCKS=()
-for l in $(ls /tmp/.X*-lock 2>/dev/null); do grep -qx "$l" <<<"$BEFORE_LOCKS" || XLOCKS+=("$l"); done
+for l in /tmp/.X*-lock; do [ -e "$l" ] && ! grep -qx "$l" <<<"$BEFORE_LOCKS" && XLOCKS+=("$l"); done
 cleanup_gnome() {
     cleanup
     for l in "${XLOCKS[@]:-}"; do # Mutter may leave XWayland lock files behind when killed
@@ -51,9 +52,11 @@ cleanup_gnome() {
 }
 trap cleanup_gnome EXIT
 # Mutter starts XWayland on demand and exports DISPLAY to its children only.
-export DISPLAY=$(tr '\0' '\n' <"/proc/$MP/environ" | sed -n 's/^DISPLAY=//p')
+DISPLAY=$(tr '\0' '\n' <"/proc/$MP/environ" | sed -n 's/^DISPLAY=//p')
 [ -z "$DISPLAY" ] && DISPLAY=$(pgrep -a Xwayland | grep -- "-auth $XDG_RUNTIME_DIR" | grep -o ' :[0-9]*' | head -1 | tr -d ' ')
-export XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* 2>/dev/null | head -1)
+XAUTHORITY=
+for f in "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.*; do [ -e "$f" ] && XAUTHORITY=$f && break; done
+export DISPLAY XAUTHORITY
 echo "== GNOME (Mutter) verification: WAYLAND_DISPLAY=$WAYLAND_DISPLAY XWayland DISPLAY=$DISPLAY out=$OUT"
 "$EX/overlay_demo" --env >"$OUT/env.txt" 2>&1
 sed 's/^/   /' "$OUT/env.txt"
@@ -62,12 +65,13 @@ check "detect: mutter, no layer-shell, XWayland, auto -> xwayland" bash -c \
 
 demo() { # log args... ; sets DEMO
     RUST_LOG=info,horalux_platform=debug "$EX/overlay_demo" "${@:2}" >"$OUT/$1.log" 2>"$OUT/$1.err" &
-    DEMO=$!; PIDS+=($DEMO)
+    DEMO=$!; PIDS+=("$DEMO")
     wait_for "$OUT/$1.log" "EVENT ready" 20
 }
 stop_demo() { kill "$DEMO" 2>/dev/null; wait "$DEMO" 2>/dev/null; sleep 0.3; }
 geom() { # "WxH+X+Y" of our window
-    local id=$("$EX/x11_probe" overlay | head -1)
+    local id
+    id=$("$EX/x11_probe" overlay | head -1)
     xwininfo -id "$id" 2>/dev/null | awk '/Absolute upper-left X/ {x=$NF} /Absolute upper-left Y/ {y=$NF}
         /^ *Width/ {w=$NF} /^ *Height/ {h=$NF} END {print w "x" h "+" x "+" y}'
 }
@@ -82,7 +86,7 @@ for a in $ANCHORS; do
 done
 
 env -u DISPLAY "$EX/wl_click_logger" 996633 ${SW}x${SH} >"$OUT/logger.log" 2>&1 &
-PIDS+=($!)
+PIDS+=("$!")
 wait_for "$OUT/logger.log" CONFIGURED 10
 sleep 1
 demo main --anchor center --offset 0,0 --size 400x200 --seconds 120 || ko "overlay did not start"
@@ -100,7 +104,7 @@ expect "click-through: clicks on the XWayland overlay reach the Wayland window" 
 stop_demo
 # Control: an ordinary X11 window on top does take clicks.
 "$EX/x11_click_logger" 440 260 400 200 336699 x-control >"$OUT/x-control.log" &
-PIDS+=($!)
+PIDS+=("$!")
 wait_for "$OUT/x-control.log" MAPPED 10
 sleep 1.5
 b=$(clicks); bx=$(grep -c '^CLICK' "$OUT/x-control.log"); rd click:640,360

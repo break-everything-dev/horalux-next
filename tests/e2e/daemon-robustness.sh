@@ -8,6 +8,7 @@
 . "$(dirname "$0")/lib.sh"
 need_bins
 need python3
+# shellcheck disable=SC2034 # read by hx_env in lib.sh
 HX_BACKEND=none
 unset DISPLAY WAYLAND_DISPLAY
 

@@ -11,7 +11,11 @@
 . "$(dirname "$0")/clock-checks.sh"
 need_display kwin_x11 Xvfb xdotool xdpyinfo dbus-run-session convert import python3
 need_bins x11_click_logger x11_probe
+# LEFTOVERS (lib.sh's cleanup) and BGC (clock-checks.sh) are read by the
+# sourced helpers.
+# shellcheck disable=SC2034
 LEFTOVERS=1
+# shellcheck disable=SC2034
 SW=1280 SH=720 BGC=$BG_COLOR
 start_xvfb ${SW}x$SH
 QT_QPA_PLATFORM=xcb bg_log kwin dbus-run-session -- kwin_x11 --replace
@@ -23,6 +27,8 @@ hx_env kwinx11
 shot() { xshot "$1"; }
 click() { xclick "$1" "$2"; }
 LOGGER_LOG=$T/logger.log
+# Called with arguments (fullscreen) from clock-checks.sh.
+# shellcheck disable=SC2120
 start_logger() {
     "$EX/x11_click_logger" 0 0 "$SW" "$SH" 336699 "$@" >>"$LOGGER_LOG" 2>&1 &
     LOGGER=$!

@@ -29,10 +29,16 @@ for_window [app_id="click-logger"] floating enable, resize set 680 360, move pos
 for_window [app_id="logger-b"] floating enable, resize set 300 200, move position 880 450
 EOF
 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c "$OUT/sway.conf" >"$OUT/sway.log" 2>&1 &
-PIDS+=($!)
-for _ in $(seq 1 50); do ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock >/dev/null 2>&1 && break; sleep 0.1; done
-export SWAYSOCK=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
-SOCK=$(ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | head -1)
+PIDS+=("$!")
+SWAYSOCK=
+for _ in $(seq 1 50); do
+    for f in "$XDG_RUNTIME_DIR"/sway-ipc.*.sock; do [ -S "$f" ] && SWAYSOCK=$f; done
+    [ -n "$SWAYSOCK" ] && break
+    sleep 0.1
+done
+[ -n "$SWAYSOCK" ] || { echo "sway did not start; see $OUT/sway.log"; exit 1; }
+export SWAYSOCK
+SOCK=$(wayland_socket "$XDG_RUNTIME_DIR")
 ln -sf "$SOCK" "$XDG_RUNTIME_DIR/wayland-hx-plat-sway"
 export WAYLAND_DISPLAY=wayland-hx-plat-sway
 echo "== sway verification: WAYLAND_DISPLAY=$WAYLAND_DISPLAY out=$OUT"
@@ -46,7 +52,7 @@ wait_for "$OUT/vp.log" ready 5
 
 demo() { # log args... ; sets DEMO
     WAYLAND_DEBUG=${WDEBUG:-0} RUST_LOG=info,horalux_platform=debug "$EX/overlay_demo" "${@:2}" >"$OUT/$1.log" 2>"$OUT/$1.err" &
-    DEMO=$!; PIDS+=($DEMO)
+    DEMO=$!; PIDS+=("$DEMO")
     wait_for "$OUT/$1.log" "EVENT ready" 10
 }
 stop_demo() { kill "$DEMO" 2>/dev/null; wait "$DEMO" 2>/dev/null; sleep 0.3; }
@@ -159,8 +165,7 @@ check "opacity 0.5 halves the red block (over the toplevel)" near "$(pixel "$OUT
 stop_demo
 WDEBUG=1 demo grow --anchor top-right --offset 30,20 --tick --grow --seconds 30 || ko "overlay did not start"
 nth_ready() {
-    local i
-    for i in $(seq 1 50); do [ "$(grep -c 'EVENT ready' "$OUT/grow.log")" -ge "$1" ] && break; sleep 0.1; done
+    for _ in $(seq 1 50); do [ "$(grep -c 'EVENT ready' "$OUT/grow.log")" -ge "$1" ] && break; sleep 0.1; done
     sleep 0.4
 }
 nth_ready 2; shot grow

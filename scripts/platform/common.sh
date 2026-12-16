@@ -1,4 +1,7 @@
+# shellcheck shell=bash
 # Shared helpers for scripts/verify-*.sh (sourced, not run).
+# EX, ANCHORS and the other settings below are read by the sourcing scripts:
+# shellcheck disable=SC2034
 #
 # Conventions: every script starts its own servers on display numbers
 # :50-:69 and Wayland sockets named wayland-hx-plat-*, keeps artifacts in
@@ -82,6 +85,16 @@ blend40() {
     local c=$1 out="" i
     for i in 0 2 4; do out+=$(printf '%02x' $(((16#${c:i:2} * 153 + 127) / 255 + 102))); done
     echo "$out"
+}
+
+# The first Wayland socket (wayland-N) in directory $1, by name; empty if none.
+wayland_socket() {
+    local f
+    for f in "$1"/wayland-[0-9]*; do
+        case $f in *.lock) continue ;; esac
+        [ -S "$f" ] && { basename "$f"; return 0; }
+    done
+    return 1
 }
 
 # CPU ticks (utime + stime) and RSS (KiB) of a process.

@@ -10,6 +10,7 @@
 . "$(dirname "$0")/lib.sh"
 need_bins
 need python3 convert identify
+# shellcheck disable=SC2034 # read by hx_env in lib.sh
 HX_BACKEND=none
 unset DISPLAY WAYLAND_DISPLAY
 
@@ -101,7 +102,7 @@ check "override text.size 4000 at scale 8: capped frame (${w}x$h), preview RSS $
 
 # --------------------------------------------- set explains bad values
 hx_env messages
-msg() { hx set "$1" "$2" 2>&1 >/dev/null; }
+msg() { { hx set "$1" "$2" >/dev/null; } 2>&1; } # stderr only
 check "set position.offset '[99999999999, 0]' is refused" bash -c "! '$HX' set position.offset '[99999999999, 0]' >/dev/null 2>&1"
 out=$(msg position.offset '[99999999999, 0]')
 check "  ... with a message about the number, not 'invalid type: string' [BUG-10]" bash -c "! grep -q 'invalid type: string' <<<'$out'"

@@ -39,7 +39,7 @@ trap 'cleanup; pkill -f "kwin_wayland .*--socket wayland-hx-plat-kwin" 2>/dev/nu
 demo() { # log args... ; sets DEMO
     WAYLAND_DEBUG=${WDEBUG:-0} RUST_LOG=info,horalux_platform=debug env -u DISPLAY "$EX/overlay_demo" "${@:2}" \
         >"$OUT/$1.log" 2>"$OUT/$1.err" &
-    DEMO=$!; PIDS+=($DEMO)
+    DEMO=$!; PIDS+=("$DEMO")
     wait_for "$OUT/$1.log" "EVENT ready" 15
 }
 stop_demo() { kill "$DEMO" 2>/dev/null; wait "$DEMO" 2>/dev/null; sleep 0.3; }
@@ -47,7 +47,7 @@ stop_demo() { kill "$DEMO" 2>/dev/null; wait "$DEMO" 2>/dev/null; sleep 0.3; }
 # ------------------------------------------------------ 1. virtual KWin
 SOCK=wayland-hx-plat-kwinv
 dbus-run-session -- "$KWIN" --virtual --no-lockscreen --width $SW --height $SH --scale 1.5 --socket $SOCK >"$OUT/kwin-virtual.log" 2>&1 &
-PIDS+=($!)
+PIDS+=("$!")
 for _ in $(seq 1 150); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
 sleep 2
 export WAYLAND_DISPLAY=$SOCK
@@ -90,7 +90,7 @@ bg Xvfb ":$DNUM" -screen 0 4000x1200x24 -nolisten tcp -noreset 2>"$OUT/xvfb.log"
 for _ in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 SOCK=wayland-hx-plat-kwinn
 dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --socket $SOCK >"$OUT/kwin-nested.log" 2>&1 &
-PIDS+=($!)
+PIDS+=("$!")
 for _ in $(seq 1 200); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
 sleep 2
 WID=$(xwininfo -root -tree | grep -i '"KDE Wayland Compositor' | awk '{print $1}' | head -1)
@@ -126,7 +126,7 @@ check "offset 0: shadow cropped at the output edge (270x110 surface, margins 0)"
     "grep -q 'set_size(270, 110)' '$OUT/insets-top-right-0.err' && ! grep -q 'set_margin(.*-' '$OUT/insets-top-right-0.err'"
 
 env -u DISPLAY "$EX/wl_click_logger" 336699 ${SW}x${SH} >"$OUT/logger.log" 2>&1 &
-PIDS+=($!)
+PIDS+=("$!")
 wait_for "$OUT/logger.log" CONFIGURED 10
 sleep 2
 b=$(clicks "$OUT/logger.log"); click 100 100
@@ -140,7 +140,7 @@ click 640 360; click 441 300; click 800 300; click 460 360
 expect "click-through: clicks on the overlay reach the window underneath" $(($(clicks "$OUT/logger.log") - b)) 4
 stop_demo
 env -u DISPLAY "$EX/wl_click_logger" 996633 400x300 title=logger-b >"$OUT/logger-b.log" 2>&1 &
-PIDS+=($!)
+PIDS+=("$!")
 wait_for "$OUT/logger-b.log" CONFIGURED 10
 sleep 1.5
 shot control
@@ -161,7 +161,7 @@ sleep 0.5
 # Full-screen window: the overlay layer stays above, the top layer does not.
 pkill -f "wl_click_logger 336699" 2>/dev/null; sleep 0.5
 env -u DISPLAY "$EX/wl_click_logger" 336699 ${SW}x${SH} fullscreen >"$OUT/logger-fs.log" 2>&1 &
-PIDS+=($!)
+PIDS+=("$!")
 wait_for "$OUT/logger-fs.log" CONFIGURED 10
 sleep 1.5
 demo fs-over --anchor center --offset 0,0 --size 400x200 --seconds 30 || ko "overlay did not start"
@@ -194,7 +194,7 @@ kill_kwin $SOCK
 SOCK=wayland-hx-plat-kwin2
 dbus-run-session -- "$KWIN" --x11-display ":$DNUM" --no-lockscreen --width $SW --height $SH --scale 1.5 \
     --output-count 2 --socket $SOCK >"$OUT/kwin-two.log" 2>&1 &
-PIDS+=($!)
+PIDS+=("$!")
 for _ in $(seq 1 200); do [ -e "$XDG_RUNTIME_DIR/$SOCK" ] && break; sleep 0.1; done
 sleep 2
 export WAYLAND_DISPLAY=$SOCK
