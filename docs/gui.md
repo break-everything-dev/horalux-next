@@ -115,8 +115,12 @@ keys** (with Shift for 10 px steps). Below:
   in it, or press − and + (with Shift, steps of 10).
 * **Monitor**: automatic (the focused monitor on Wayland, the primary one on
   X11), all monitors, the primary monitor, or a specific one.
-* **Over full-screen windows**: keep the clock above videos and games, or let
-  them cover it.
+* **Layer**: *On top of windows* (the default) shows the clock over
+  everything, like an on-screen display; *On the desktop* puts it above your
+  wallpaper and below every window, like a desktop widget, for when a clock
+  over your work feels intrusive.
+* **Over full-screen windows** (on top of windows only): keep the clock above
+  videos and games, or let them cover it.
 
 The clock always lets clicks through to whatever is below it.
 

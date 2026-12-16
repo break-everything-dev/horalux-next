@@ -122,12 +122,15 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 
 ### Shortcuts
 
-`horalux position ANCHOR [--offset X,Y] [--output NAME]`
+`horalux position [ANCHOR] [--offset X,Y] [--output NAME] [--layer above|desktop]`
 : `ANCHOR` is one of `top-left`, `top`, `top-right`, `left`, `center`,
   `right`, `bottom-left`, `bottom`, `bottom-right`. The offset is in logical
   pixels, inwards from the anchored edges (a signed shift on centred axes).
   `--output` picks the monitor: `auto`, `all`, `primary`, a connector name
-  such as `DP-1`, or an index.
+  such as `DP-1`, or an index. `--layer above` (the default) keeps the clock
+  on top of every window; `--layer desktop` puts it on the desktop, below
+  every window, like a widget. Give any of them; the rest stay as they are
+  (`horalux position --layer desktop`).
 
 `horalux face digital|analog|binary|word`
 : The kind of clock.

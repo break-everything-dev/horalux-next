@@ -4,7 +4,7 @@
 //! full-screen switch.
 
 use eframe::egui::{self, Align2, Color32, Key, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, vec2};
-use horalux_core::config::{Config, OutputSelector, limits};
+use horalux_core::config::{Config, Layer, OutputSelector, limits};
 use horalux_core::output::OutputInfo;
 use horalux_core::placement::{self, Align as Axis, Anchor};
 
@@ -352,13 +352,29 @@ impl HoraluxApp {
         setting_row(
             ui,
             tokens,
-            "Over full-screen windows",
-            "Keep the clock above videos and games; off hides it under them",
-            Some("position.over_fullscreen"),
+            "Layer",
+            "On top of every window, or on the desktop behind them like a widget",
+            Some("position.layer"),
             |ui| {
-                widgets::switch(ui, tokens, &mut config.position.over_fullscreen);
+                // The row lays out right to left, so the first segment is listed last.
+                let opts = [(Layer::Desktop, "On the desktop"), (Layer::Above, "On top of windows")];
+                widgets::segmented(ui, tokens, &opts, &mut config.position.layer);
             },
         );
+        // Full-screen windows only matter when the clock is above windows:
+        // on the desktop every window covers it anyway.
+        if config.position.layer == Layer::Above {
+            setting_row(
+                ui,
+                tokens,
+                "Over full-screen windows",
+                "Keep the clock above videos and games; off hides it under them",
+                Some("position.over_fullscreen"),
+                |ui| {
+                    widgets::switch(ui, tokens, &mut config.position.over_fullscreen);
+                },
+            );
+        }
         ui.add_space(space::XS);
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());

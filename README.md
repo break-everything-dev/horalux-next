@@ -43,7 +43,9 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
   Gruvbox, Tokyo Night, Rosé Pine and Solarized. Any installed font. Write
   your own style in a few lines of TOML.
 - **Place it anywhere.** Nine anchors, pixel offsets, any monitor or all of
-  them, above or below full-screen windows.
+  them. On top of every window like an on-screen display (above or below
+  full-screen apps), or down on the desktop behind your windows like a
+  widget.
 - **A GUI, a CLI and a daemon.** One background daemon owns the clock; the
   settings window and the command line both talk to it, so you never get two
   clocks. It starts at login through systemd or XDG autostart.
