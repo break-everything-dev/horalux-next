@@ -38,6 +38,21 @@ impl Dur {
         self.0
     }
 
+    /// A duration of `secs` seconds (fractions allowed). Never panics:
+    /// negative, not-a-number and absurdly large values (more than a
+    /// century) are refused with the reason.
+    pub fn from_secs_f64(secs: f64) -> Result<Self, &'static str> {
+        /// No setting needs more; anything larger is a typo or an attack.
+        const MAX_SECS: f64 = 100.0 * 365.25 * 86_400.0;
+        if secs.is_nan() || secs < 0.0 {
+            return Err("must be a non-negative number");
+        }
+        if secs > MAX_SECS {
+            return Err("too large");
+        }
+        Duration::try_from_secs_f64(secs).map(Self).map_err(|_| "too large")
+    }
+
     /// Whether the duration is zero.
     pub const fn is_zero(self) -> bool {
         self.0.is_zero()
@@ -67,11 +82,7 @@ impl FromStr for Dur {
         }
         // A bare number means seconds.
         if let Ok(secs) = s.parse::<f64>() {
-            return if secs.is_finite() && secs >= 0.0 {
-                Ok(Self(Duration::from_secs_f64(secs)))
-            } else {
-                Err(err("must be a non-negative number"))
-            };
+            return Self::from_secs_f64(secs).map_err(err);
         }
         let mut total_ms: u128 = 0;
         let mut rest = s;
@@ -138,8 +149,8 @@ impl<'de> Deserialize<'de> for Dur {
         match Raw::deserialize(d)? {
             Raw::Text(s) => s.parse().map_err(serde::de::Error::custom),
             Raw::Int(secs) => Ok(Self::from_secs(secs)),
-            Raw::Float(secs) if secs.is_finite() && secs >= 0.0 => Ok(Self(Duration::from_secs_f64(secs))),
-            Raw::Float(_) => Err(serde::de::Error::custom("duration must be a non-negative number")),
+            Raw::Float(secs) => Self::from_secs_f64(secs)
+                .map_err(|reason| serde::de::Error::custom(format!("invalid duration {secs}: {reason}"))),
         }
     }
 }
@@ -157,6 +168,23 @@ mod tests {
         assert_eq!("1h 30m".parse::<Dur>().unwrap(), Dur::from_secs(5400));
         assert_eq!("2".parse::<Dur>().unwrap(), Dur::from_secs(2));
         assert_eq!("0.5".parse::<Dur>().unwrap(), Dur::from_millis(500));
+    }
+
+    #[test]
+    fn huge_and_odd_numbers_are_refused_not_panics() {
+        for bad in ["1e30", "1e300", "inf", "-inf", "nan", "-1", "99999999999999999999999h"] {
+            assert!(bad.parse::<Dur>().is_err(), "{bad:?} should be rejected");
+        }
+        assert_eq!("-0".parse::<Dur>().unwrap(), Dur::from_secs(0));
+        #[derive(Deserialize, Debug)]
+        struct T {
+            #[allow(dead_code)]
+            d: Dur,
+        }
+        for bad in ["d = 1e30", "d = 1e300", "d = inf", "d = nan", "d = -1.5"] {
+            assert!(toml::from_str::<T>(bad).is_err(), "{bad}");
+        }
+        assert!(serde_json::from_str::<T>(r#"{"d": 1e300}"#).is_err());
     }
 
     #[test]

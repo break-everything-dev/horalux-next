@@ -209,7 +209,11 @@ pub fn describe_values(key: &str) -> String {
 /// Why `value` is not valid for `key`, in plain words (without the key):
 /// `"anolog" is not one of: digital, analog, binary, word (did you mean "analog"?)`.
 pub fn invalid_value(key: &str, value: &toml::Value) -> String {
-    let shown = value.to_string();
+    let shown = match value {
+        // 1e300 is three hundred digits as plain decimals.
+        toml::Value::Float(f) if f.is_finite() && f.abs() >= 1e15 => format!("{f:e}"),
+        other => other.to_string(),
+    };
     let choices = choices(key);
     if !choices.is_empty() {
         let typed = value.as_str().map_or_else(|| shown.clone(), str::to_owned);
@@ -293,5 +297,42 @@ mod tests {
             !all.contains("expected f32") && !all.contains("unknown variant") && !all.contains("\nin `"),
             "{all}"
         );
+    }
+
+    #[test]
+    fn hostile_values_are_refused_not_crashes() {
+        use crate::config::{Config, ConfigError};
+        let mut c = Config::default();
+        // H2: thousands of levels would overflow the stack.
+        let deep = format!("appearance.override.{}", vec!["a"; 2000].join("."));
+        assert!(matches!(c.set_key_str(&deep, "1"), Err(ConfigError::InvalidValue { .. })));
+        assert!(c.set_key_str("appearance.override.te xt.size", "1").is_err());
+        assert!(c.set_key_str(&format!("appearance.override.{}", "x".repeat(500)), "1").is_err());
+        // H1: durations far too large.
+        for v in ["1e30", "1e300", "inf", "nan"] {
+            assert!(c.set_key_str("behavior.every", v).is_err(), "{v}");
+        }
+        // BUG-10: not-a-number is refused, not silently 1.0.
+        let e = c.set_key_str("appearance.scale", "nan").unwrap_err().to_string();
+        assert!(e.contains("not a number"), "{e}");
+        // BUG-10: style overrides are checked against the schema.
+        assert!(c.set_key_str("appearance.override.text.size", "abc").is_err());
+        let e = c.set_key_str("appearance.override.text.sise", "64").unwrap_err().to_string();
+        assert!(e.contains("not a style setting") && e.contains("did you mean \"text.size\""), "{e}");
+        assert!(c.set_key_str("appearance.override.nonsense.key", "1").is_err());
+        c.set_key_str("appearance.override.text.size", "64").unwrap();
+        assert_eq!(c, {
+            let mut d = Config::default();
+            d.set_key_str("appearance.override.text.size", "64").unwrap();
+            d
+        });
+        // Loading stays lenient, but says what it did.
+        let (c, w) = Config::from_toml_str("[appearance]\nscale = nan\n[behavior]\nevery = 1e300\n").unwrap();
+        assert!((c.appearance.scale - 1.0).abs() < f32::EPSILON);
+        let all = w.join("\n");
+        assert!(all.contains("appearance.scale NaN is not a number"), "{all}");
+        assert!(all.contains("behavior.every: 1e300 is not valid"), "{all}");
+        let warnings = crate::config::style_override_warnings(&"text.sise = 3".parse().unwrap());
+        assert!(warnings[0].contains("did you mean"), "{warnings:?}");
     }
 }

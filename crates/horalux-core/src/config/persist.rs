@@ -118,6 +118,11 @@ pub fn merge(text: &str, before: &Config, after: &Config) -> Result<String, Conf
         apply(doc.as_table_mut(), change);
     }
     let mut out = doc.to_string();
+    // Keep Windows line endings when the file has them: new lines from
+    // toml_edit are plain `\n`.
+    if text.contains("\r\n") {
+        out = out.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
     if fresh {
         let body = out.trim_start();
         out = if body.is_empty() { String::new() } else { format!("{HEADER}\n{body}") };
@@ -469,6 +474,15 @@ mod tests {
         assert!(out.contains("face = \"digital\" # words!"), "{out}");
         assert!(!out.contains("[behavior]"), "emptied, uncommented table removed: {out}");
         assert_eq!(Config::from_toml_str(&out).unwrap().0, Config::default());
+    }
+
+    #[test]
+    fn crlf_line_endings_are_kept() {
+        let text = "# mine\r\n[clock]\r\nseconds = true\r\n";
+        let out = merged(text, |c| c.position.anchor = crate::placement::Anchor::Bottom);
+        assert!(out.starts_with("# mine\r\n[clock]\r\nseconds = true\r\n"), "{out:?}");
+        assert!(out.contains("anchor = \"bottom\"\r\n"), "{out:?}");
+        assert!(!out.replace("\r\n", "").contains('\n'), "no bare LF: {out:?}");
     }
 
     #[test]
