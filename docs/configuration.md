@@ -103,7 +103,8 @@ seconds).
 | `position.anchor` | top-left \| top \| top-right \| left \| center \| right \| bottom-left \| bottom \| bottom-right | `top-right` | Screen position. |
 | `position.offset` | [x, y] | `[24, 24]` | Pixels inwards from the anchored edges; a signed shift on centred axes (+ is right/down). |
 | `position.output` | auto \| all \| primary \| <connector> \| <index> | `auto` | Which monitor(s) show the clock. |
-| `position.over_fullscreen` | true \| false | `true` | Stay above full-screen windows (false hides under them). |
+| `position.layer` | above \| desktop | `above` | On top of every window (above), or on the desktop below every window, like a widget (desktop). |
+| `position.over_fullscreen` | true \| false | `true` | With layer = above: stay above full-screen windows too (false hides under them). |
 | `behavior.mode` | always \| interval | `always` | Always visible, or shown at intervals. |
 | `behavior.every` | <duration> (10s .. 24h) | `5m` | Interval mode: how often, aligned to the clock (5m = :00, :05 ...). |
 | `behavior.duration` | <duration> | `8s` | Interval mode and `horalux flash`: how long the clock stays. |

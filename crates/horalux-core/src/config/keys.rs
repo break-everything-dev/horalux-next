@@ -73,7 +73,16 @@ pub const KEYS: &[KeyDoc] = &[
         "Pixels inwards from the anchored edges; a signed shift on centred axes (+ is right/down).",
     ),
     k("position.output", "auto | all | primary | <connector> | <index>", "Which monitor(s) show the clock."),
-    k("position.over_fullscreen", "true | false", "Stay above full-screen windows (false hides under them)."),
+    k(
+        "position.layer",
+        "above | desktop",
+        "On top of every window (above), or on the desktop below every window, like a widget (desktop).",
+    ),
+    k(
+        "position.over_fullscreen",
+        "true | false",
+        "With layer = above: stay above full-screen windows too (false hides under them).",
+    ),
     k("behavior.mode", "always | interval", "Always visible, or shown at intervals."),
     k(
         "behavior.every",

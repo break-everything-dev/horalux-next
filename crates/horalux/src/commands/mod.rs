@@ -39,13 +39,19 @@ pub fn run(cli: Cli) -> Result<i32> {
         Command::Config { action } => config_cmd::run(&out, action),
         Command::Style { action } => settings_cmd::style(&out, action),
         Command::Font { action } => settings_cmd::font(&out, action),
-        Command::Position { anchor, offset, output } => {
-            let mut edits = vec![("position.anchor".to_owned(), anchor)];
+        Command::Position { anchor, offset, output, layer } => {
+            let mut edits = Vec::new();
+            if let Some(a) = anchor {
+                edits.push(("position.anchor".to_owned(), a));
+            }
             if let Some([x, y]) = offset {
                 edits.push(("position.offset".into(), format!("[{x}, {y}]")));
             }
             if let Some(o) = output {
                 edits.push(("position.output".into(), toml_string(&o)));
+            }
+            if let Some(l) = layer {
+                edits.push(("position.layer".into(), toml_string(&l)));
             }
             settings_cmd::set(&out, &edits)
         }

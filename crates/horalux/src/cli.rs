@@ -143,17 +143,22 @@ pub enum Command {
         action: FontAction,
     },
     /// Where the clock is on screen.
-    #[command(after_help = "Example: horalux position bottom-left --offset 32,-8 --output DP-1")]
+    #[command(after_help = "Examples:\n  horalux position bottom-left --offset 32,-8 --output DP-1\n  \
+                            horalux position --layer desktop   # on the desktop, below every window\n  \
+                            horalux position --layer above     # on top of every window (the default)")]
     Position {
-        /// Screen position.
-        #[arg(value_parser = PossibleValuesParser::new(ANCHORS))]
-        anchor: String,
+        /// Screen position (keeps the current one when left out).
+        #[arg(value_parser = PossibleValuesParser::new(ANCHORS), required_unless_present_any = ["offset", "output", "layer"])]
+        anchor: Option<String>,
         /// X,Y in logical pixels, inwards from the anchored edges.
         #[arg(long, value_parser = parse_offset, allow_hyphen_values = true, value_name = "X,Y")]
         offset: Option<[i32; 2]>,
         /// Monitor: auto, all, primary, a connector name (DP-1) or an index.
         #[arg(long)]
         output: Option<String>,
+        /// above: on top of every window; desktop: on the desktop, below every window.
+        #[arg(long, value_parser = PossibleValuesParser::new(["above", "desktop"]))]
+        layer: Option<String>,
     },
     /// The kind of clock.
     Face {
@@ -384,6 +389,13 @@ mod tests {
     fn commands_parse() {
         let cli = Cli::try_parse_from(["horalux", "position", "bottom-left", "--offset", "-8,16"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Position { offset: Some([-8, 16]), .. })));
+        let cli = Cli::try_parse_from(["horalux", "position", "--layer", "desktop"]).unwrap();
+        assert!(
+            matches!(&cli.command, Some(Command::Position { anchor: None, layer: Some(l), .. }) if l == "desktop"),
+            "the layer alone is enough"
+        );
+        assert!(Cli::try_parse_from(["horalux", "position"]).is_err(), "position needs something to change");
+        assert!(Cli::try_parse_from(["horalux", "position", "--layer", "sideways"]).is_err());
         let cli = Cli::try_parse_from(["horalux", "set", "position.offset", "-3"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Set { .. })));
         assert!(Cli::try_parse_from(["horalux", "reset"]).is_err(), "reset needs a key or --all");

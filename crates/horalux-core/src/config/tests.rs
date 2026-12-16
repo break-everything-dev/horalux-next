@@ -141,3 +141,29 @@ fn normalize_repairs_inconsistent_timing_and_zones() {
     c.clock.timezone = "Australia/Darwin".into();
     assert!(c.normalize().is_empty());
 }
+
+#[test]
+fn layer_parses_with_friendly_aliases_and_rejects_garbage() {
+    for (text, want) in [
+        ("above", Layer::Above),
+        ("top", Layer::Above),
+        ("overlay", Layer::Above),
+        ("desktop", Layer::Desktop),
+        ("below", Layer::Desktop),
+        ("widget", Layer::Desktop),
+    ] {
+        let (c, w) = Config::from_toml_str(&format!("[position]\nlayer = \"{text}\"")).unwrap();
+        assert_eq!(c.position.layer, want, "{text}");
+        assert!(w.is_empty(), "{w:?}");
+    }
+    assert_eq!(Config::default().position.layer, Layer::Above, "on top by default");
+    let long = "x".repeat(10_000);
+    let (c, w) = Config::from_toml_str(&format!("[position]\nlayer = \"{long}\"")).unwrap();
+    assert_eq!(c.position.layer, Layer::Above, "invalid falls back to the default");
+    assert_eq!(w.len(), 1);
+    let mut c = Config::default();
+    c.set_key_str("position.layer", "desktop").unwrap();
+    assert_eq!(c.position.layer, Layer::Desktop);
+    assert!(c.set_key_str("position.layer", "sideways").is_err());
+    assert!(c.set_key_str("position.layer", "1e300").is_err());
+}

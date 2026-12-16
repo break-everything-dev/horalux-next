@@ -404,8 +404,37 @@ pub struct Position {
     pub offset: [i32; 2],
     /// Which monitor(s).
     pub output: OutputSelector,
-    /// Whether the clock stays above full-screen windows.
+    /// On top of windows, or on the desktop below them.
+    pub layer: Layer,
+    /// With `layer = "above"`: whether the clock also stays above
+    /// full-screen windows. Ignored on the desktop layer, where every
+    /// window covers the clock anyway.
     pub over_fullscreen: bool,
+}
+
+/// Where the clock sits in the stack of windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Layer {
+    /// On top of every window (and of full-screen windows too, unless
+    /// `over_fullscreen` is off): an on-screen display.
+    #[default]
+    #[serde(alias = "top", alias = "on-top", alias = "overlay")]
+    Above,
+    /// On the desktop: above the wallpaper and desktop icons, below every
+    /// window, like a desktop widget.
+    #[serde(alias = "below", alias = "bottom", alias = "background", alias = "widget")]
+    Desktop,
+}
+
+impl Layer {
+    /// The config spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Above => "above",
+            Self::Desktop => "desktop",
+        }
+    }
 }
 
 impl Default for Position {
@@ -414,6 +443,7 @@ impl Default for Position {
             anchor: Anchor::TopRight,
             offset: [24, 24],
             output: OutputSelector::Auto,
+            layer: Layer::Above,
             over_fullscreen: true,
         }
     }
