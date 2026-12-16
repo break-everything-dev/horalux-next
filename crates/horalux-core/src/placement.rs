@@ -1,9 +1,21 @@
-//! Where the clock goes: an [`Anchor`] on an output plus an offset.
+//! Where the clock goes: an [`Anchor`] on an output plus an offset. This is
+//! the single placement engine: the platform layer (X11 windows, Wayland
+//! layer surfaces) and the GUI's position preview all use it.
 //!
 //! On an axis where the anchor touches an edge, the offset is the distance
 //! inwards from that edge (so `top-right` with `[24, 24]` sits 24 px from the
 //! top and 24 px from the right). On a centred axis the offset is a signed
 //! shift: positive moves right (x) or down (y).
+//!
+//! The offset measures to the **visible clock**: a frame's
+//! [`insets`](crate::frame::Frame::insets) (transparent margins kept for
+//! shadows and glows) are excluded, and on a centred axis the visible box is
+//! centred. The frame may then stick out of the output; [`place_frame`]
+//! crops it there, so a shadow never spills onto a neighbouring monitor.
+//!
+//! All functions work in one unit system of the caller's choice: logical px
+//! (the GUI) or physical px (the platform layer, with the offset already
+//! scaled).
 
 use std::fmt;
 use std::str::FromStr;
@@ -137,61 +149,108 @@ impl FromStr for Anchor {
     }
 }
 
-fn place_axis(align: Align, offset: i32, start: i32, area: u32, size: u32) -> i32 {
-    let (area, size) = (i64::from(area), i64::from(size));
-    let start = i64::from(start);
-    let offset = i64::from(offset);
-    let pos = match align {
-        Align::Start => start + offset,
-        Align::End => start + area - size - offset,
-        Align::Center => start + (area - size) / 2 + offset,
-    };
-    // Clamp into i32 range; real desktops are far smaller.
-    pos.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+/// Start of a `visible` long box aligned in an `area` long space starting at
+/// 0, `offset` from the anchored edge (a signed shift when centred). The one
+/// formula every placement below uses.
+fn visible_start(align: Align, offset: i64, area: i64, visible: i64) -> i64 {
+    match align {
+        Align::Start => offset,
+        Align::End => area - offset - visible,
+        Align::Center => (area - visible).div_euclid(2) + offset,
+    }
 }
 
-/// The top-left position of a `size` (logical px) box anchored in `area`.
+fn clamp_i32(v: i64) -> i32 {
+    // Real desktops are far smaller than i32; clamp instead of wrapping.
+    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// The top-left position of a `size` box anchored in `area`, for a box with
+/// no insets and no cropping (the whole box is the visible clock). Frames
+/// with shadow margins use [`place_frame`].
 pub fn place(anchor: Anchor, offset: (i32, i32), area: Rect, size: (u32, u32)) -> (i32, i32) {
     let (ax, ay) = anchor.align();
-    (
-        place_axis(ax, offset.0, area.x, area.width, size.0),
-        place_axis(ay, offset.1, area.y, area.height, size.1),
-    )
+    let x = visible_start(ax, i64::from(offset.0), i64::from(area.width), i64::from(size.0));
+    let y = visible_start(ay, i64::from(offset.1), i64::from(area.height), i64::from(size.1));
+    (clamp_i32(i64::from(area.x) + x), clamp_i32(i64::from(area.y) + y))
 }
 
-/// Margins for a Wayland layer surface anchored per `anchor`: `(top, right,
-/// bottom, left)`. For a centred axis the layer-shell protocol has no margin,
-/// so a non-zero shift is expressed by anchoring that axis to its start edge
-/// instead; [`layer_anchor_edges`] reports which edges to anchor.
-pub fn layer_margins(anchor: Anchor, offset: (i32, i32), area: (u32, u32), size: (u32, u32)) -> [i32; 4] {
-    let (ax, ay) = anchor.align();
-    let (mut top, mut right, mut bottom, mut left) = (0, 0, 0, 0);
-    match ax {
-        Align::Start => left = offset.0,
-        Align::End => right = offset.0,
-        Align::Center if offset.0 != 0 => left = place_axis(Align::Center, offset.0, 0, area.0, size.0),
-        Align::Center => {}
-    }
-    match ay {
-        Align::Start => top = offset.1,
-        Align::End => bottom = offset.1,
-        Align::Center if offset.1 != 0 => top = place_axis(Align::Center, offset.1, 0, area.1, size.1),
-        Align::Center => {}
-    }
-    [top, right, bottom, left]
+/// The shown part of a frame along one axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Span {
+    /// Where the shown part starts, from the area's start edge (>= 0).
+    pub pos: i64,
+    /// The first shown pixel of the frame.
+    pub src: u32,
+    /// How many pixels are shown (> 0).
+    pub len: u32,
 }
 
-/// Which edges to anchor a layer surface to: `(top, right, bottom, left)`.
-/// A centred axis with a non-zero shift anchors its start edge (see
-/// [`layer_margins`]); with no shift it is left unanchored so the compositor
-/// centres it exactly.
-pub fn layer_anchor_edges(anchor: Anchor, offset: (i32, i32)) -> [bool; 4] {
+/// Place a `frame` long frame on an `area` long axis so that its visible
+/// part (without `inset_start` and `inset_end`) is `offset` from the anchored
+/// edge, or centred and shifted by `offset`. Cropped to `0..area`; `None` if
+/// nothing of the frame is inside.
+pub fn place_axis(
+    align: Align,
+    offset: i64,
+    area: i64,
+    frame: u32,
+    inset_start: u32,
+    inset_end: u32,
+) -> Option<Span> {
+    let (frame, is, ie) = (i64::from(frame), i64::from(inset_start), i64::from(inset_end));
+    let fstart = visible_start(align, offset, area, (frame - is - ie).max(0)) - is;
+    let (start, end) = (fstart.max(0), (fstart + frame).min(area));
+    // Both differences are within 0..=frame, which is a u32.
+    (end > start).then(|| Span { pos: start, src: (start - fstart) as u32, len: (end - start) as u32 })
+}
+
+/// Where a frame goes on an output (see [`place_frame`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Placement {
+    /// Top-left corner of the shown part, in the area's coordinates.
+    pub x: i32,
+    /// Top-left corner of the shown part, in the area's coordinates.
+    pub y: i32,
+    /// The shown part of the frame, in frame coordinates: the whole frame
+    /// unless it sticks out of the area.
+    pub crop: Rect,
+}
+
+impl Placement {
+    /// Where the frame's top-left corner would be without cropping (may be
+    /// outside the area): for drawing the whole frame clipped to the output.
+    pub fn frame_origin(&self) -> (i32, i32) {
+        (self.x - self.crop.x, self.y - self.crop.y)
+    }
+
+    /// Whether the frame is shown whole.
+    pub fn is_whole(&self, frame: (u32, u32)) -> bool {
+        (self.crop.x, self.crop.y, self.crop.width, self.crop.height) == (0, 0, frame.0, frame.1)
+    }
+}
+
+/// Place a `frame` (with `insets` `[top, right, bottom, left]`, see
+/// [`Frame::insets`](crate::frame::Frame::insets)) on `area` so that the
+/// visible clock is `offset` from the anchored edges (or centred and shifted),
+/// cropped to the area. `offset`, `area`, `frame` and `insets` share one unit
+/// (logical or physical px). `None` if nothing of the frame is on the area.
+pub fn place_frame(
+    anchor: Anchor,
+    offset: (i32, i32),
+    area: Rect,
+    frame: (u32, u32),
+    insets: [u32; 4],
+) -> Option<Placement> {
     let (ax, ay) = anchor.align();
-    let left = matches!(ax, Align::Start) || (matches!(ax, Align::Center) && offset.0 != 0);
-    let right = matches!(ax, Align::End);
-    let top = matches!(ay, Align::Start) || (matches!(ay, Align::Center) && offset.1 != 0);
-    let bottom = matches!(ay, Align::End);
-    [top, right, bottom, left]
+    let [t, r, b, l] = insets;
+    let x = place_axis(ax, i64::from(offset.0), i64::from(area.width), frame.0, l, r)?;
+    let y = place_axis(ay, i64::from(offset.1), i64::from(area.height), frame.1, t, b)?;
+    Some(Placement {
+        x: clamp_i32(i64::from(area.x) + x.pos),
+        y: clamp_i32(i64::from(area.y) + y.pos),
+        crop: Rect { x: x.src as i32, y: y.src as i32, width: x.len, height: y.len },
+    })
 }
 
 #[cfg(test)]
@@ -219,15 +278,46 @@ mod tests {
         assert_eq!(place(Anchor::TopLeft, (8, 8), second, (100, 40)), (1928, -192));
     }
 
+    const HD: Rect = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+
     #[test]
-    fn layer_shell_mapping() {
-        assert_eq!(layer_anchor_edges(Anchor::TopRight, (24, 24)), [true, true, false, false]);
-        assert_eq!(layer_margins(Anchor::TopRight, (24, 12), (1920, 1080), (200, 60)), [12, 24, 0, 0]);
-        // Centred with no shift: unanchored horizontally.
-        assert_eq!(layer_anchor_edges(Anchor::Top, (0, 10)), [true, false, false, false]);
-        // Centred with a shift: anchored left with a computed margin.
-        assert_eq!(layer_anchor_edges(Anchor::Top, (50, 10)), [true, false, false, true]);
-        assert_eq!(layer_margins(Anchor::Top, (50, 10), (1920, 1080), (200, 60)), [10, 0, 0, 910]);
+    fn visible_edge_measures_the_offset() {
+        // 300x100 frame with a 20 px shadow margin all round: visible 260x60.
+        let ins = [20; 4];
+        let p = place_frame(Anchor::TopRight, (24, 24), HD, (300, 100), ins).unwrap();
+        assert_eq!((p.x + 300 - 20, p.y + 20), (1920 - 24, 24), "visible right/top edges at the offset");
+        assert!(p.is_whole((300, 100)));
+        // Offset 0: the shadow sticks out and is cropped.
+        let p = place_frame(Anchor::BottomLeft, (0, 0), HD, (300, 100), ins).unwrap();
+        assert_eq!((p.x, p.y), (0, 1080 - 80));
+        assert_eq!(p.crop, Rect { x: 20, y: 0, width: 280, height: 80 });
+        assert_eq!(p.frame_origin(), (-20, 1000));
+        // Centred: the visible box is centred even with asymmetric insets.
+        let p = place_frame(Anchor::Center, (0, 0), HD, (300, 100), [0, 40, 0, 0]).unwrap();
+        assert_eq!(p.x, (1920 - 260) / 2);
+        // A second output: positions are in the area's coordinates.
+        let second = Rect { x: 1920, y: -200, width: 2560, height: 1440 };
+        let p = place_frame(Anchor::TopLeft, (8, 8), second, (100, 40), [4; 4]).unwrap();
+        assert_eq!((p.x + 4, p.y + 4), (1928, -192));
+        // Entirely off the area.
+        assert!(place_frame(Anchor::TopLeft, (-5000, 0), HD, (300, 100), ins).is_none());
+    }
+
+    #[test]
+    fn without_insets_place_frame_agrees_with_place() {
+        for a in Anchor::ALL {
+            for off in [(0, 0), (24, 24), (-30, 17)] {
+                let p = place_frame(a, off, HD, (200, 60), [0; 4]).unwrap();
+                assert_eq!(p.frame_origin(), place(a, off, HD, (200, 60)), "{a} {off:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn axis_crops_both_ends() {
+        let s = place_axis(Align::Center, 0, 100, 140, 30, 30).unwrap();
+        assert_eq!(s, Span { pos: 0, src: 20, len: 100 }, "wider than the area: cropped on both sides");
+        assert_eq!(place_axis(Align::End, 0, 100, 50, 10, 10), Some(Span { pos: 60, src: 0, len: 40 }));
     }
 
     #[test]
