@@ -24,7 +24,11 @@ serde_json.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-# OpenGL (glow) only: a settings window needs no wgpu. `accesskit` exposes
+# OpenGL (glow) only: a settings window needs no wgpu. No `links`: its
+# `webbrowser` crate brings `url`, `idna` and ICU data for one About link,
+# which `xdg-open` opens as well (desktop.rs). `clipboard` stays: pasting a
+# colour, a pattern or TOML from elsewhere matters, although it brings a
+# second smithay-client-toolkit and calloop on Wayland. `accesskit` exposes
 # the window to screen readers (AT-SPI). No `default_fonts`: the bundled DM Sans
 # and DM Mono cover the interface; installed fonts cover anything else (CJK
 # month names, emoji ...) through the system font provider below.
@@ -33,7 +37,6 @@ eframe = { version = "0.38", default-features = false, features = [
     "wayland",
     "x11",
     "clipboard",
-    "links",
     "accesskit",
 ] }
 # Finds installed fonts for characters the bundled ones lack. Installed by

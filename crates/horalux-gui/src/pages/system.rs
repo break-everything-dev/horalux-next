@@ -67,7 +67,7 @@ impl HoraluxApp {
                     if open.clicked()
                         && let Err(e) = desktop::open_path(&path)
                     {
-                        self.toast(format!("Couldn't open {label}: {e}"), ToastKind::Error);
+                        self.toast(format!("Couldn't open {label}: {e:#}"), ToastKind::Error);
                     }
                 });
             }
@@ -226,10 +226,15 @@ impl HoraluxApp {
                     tokens,
                     "This window uses DM Sans and DM Mono (SIL Open Font License 1.1).",
                 );
-                ui.hyperlink_to(
-                    RichText::new("github.com/break-everything-dev/horalux").font(font::caption()),
-                    "https://github.com/break-everything-dev/horalux",
-                );
+                let url = "https://github.com/break-everything-dev/horalux";
+                let link = ui
+                    .link(RichText::new("github.com/break-everything-dev/horalux").font(font::caption()))
+                    .on_hover_text(url);
+                if link.clicked()
+                    && let Err(e) = desktop::open_url(url)
+                {
+                    self.toast(format!("Couldn't open the link: {e:#}"), ToastKind::Error);
+                }
             });
         });
     }

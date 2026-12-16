@@ -147,8 +147,18 @@ fn kde_theme(text: &str) -> Option<Theme> {
 
 /// Open a file or folder with the desktop's default application. A missing
 /// file opens its folder instead.
-pub fn open_path(path: &Path) -> Result<(), String> {
+pub fn open_path(path: &Path) -> anyhow::Result<()> {
     let target = if path.exists() { path } else { path.parent().unwrap_or(path) };
+    xdg_open(target.as_os_str())
+}
+
+/// Open a web address in the default browser.
+pub fn open_url(url: &str) -> anyhow::Result<()> {
+    xdg_open(std::ffi::OsStr::new(url))
+}
+
+fn xdg_open(target: &std::ffi::OsStr) -> anyhow::Result<()> {
+    use anyhow::Context as _;
     Command::new("xdg-open")
         .arg(target)
         .stdin(Stdio::null())
@@ -156,7 +166,7 @@ pub fn open_path(path: &Path) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map(drop)
-        .map_err(|e| format!("couldn't run xdg-open: {e}"))
+        .context("couldn't run xdg-open")
 }
 
 #[cfg(test)]

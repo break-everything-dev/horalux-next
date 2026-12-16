@@ -134,8 +134,9 @@ pub fn autostart_files_present() -> bool {
 /// Write `config` to the configuration file at `path` when no daemon runs:
 /// only the changed keys are touched, comments survive, and the file is
 /// replaced atomically (`horalux_core::config::persist`).
-pub fn write_config_file(path: &Path, config: &Config) -> Result<(), String> {
-    horalux_core::config::persist::save(path, config).map(drop).map_err(|e| e.to_string())
+pub fn write_config_file(path: &Path, config: &Config) -> anyhow::Result<()> {
+    horalux_core::config::persist::save(path, config).map(drop)?;
+    Ok(())
 }
 
 /// The window's own preferences and state (`$XDG_STATE_HOME/horalux/gui.toml`).

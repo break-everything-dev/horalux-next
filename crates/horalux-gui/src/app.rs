@@ -330,7 +330,7 @@ impl HoraluxApp {
                         Err(e) => {
                             self.session.save_failed();
                             self.closing = Closing::No;
-                            self.toast(format!("Couldn't save the settings. {e}"), ToastKind::Error);
+                            self.toast(format!("Couldn't save the settings. {e:#}"), ToastKind::Error);
                         }
                     }
                 }

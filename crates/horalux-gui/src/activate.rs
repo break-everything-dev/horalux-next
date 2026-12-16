@@ -26,7 +26,7 @@ pub fn bring_forward(ctx: &egui::Context, frame: &eframe::Frame, token: Option<&
         Some(token) => match wayland::activate(frame, token) {
             Ok(()) => true,
             Err(e) => {
-                tracing::warn!("cannot activate the window with the launcher's token: {e}");
+                tracing::warn!("cannot activate the window with the launcher's token: {e:#}");
                 false
             }
         },
@@ -38,6 +38,7 @@ pub fn bring_forward(ctx: &egui::Context, frame: &eframe::Frame, token: Option<&
 }
 
 mod wayland {
+    use anyhow::Context as _;
     use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
     use wayland_backend::client::{Backend, ObjectId};
     use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -74,11 +75,11 @@ mod wayland {
     /// `xdg_activation_v1.activate(token, surface)` for this window. The
     /// GUI's only `unsafe` code (two FFI handle conversions; review L1).
     #[allow(unsafe_code)]
-    pub fn activate(frame: &eframe::Frame, token: &str) -> Result<(), String> {
-        let display = frame.display_handle().map_err(|e| e.to_string())?.as_raw();
-        let window = frame.window_handle().map_err(|e| e.to_string())?.as_raw();
+    pub fn activate(frame: &eframe::Frame, token: &str) -> anyhow::Result<()> {
+        let display = frame.display_handle()?.as_raw();
+        let window = frame.window_handle()?.as_raw();
         let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) = (display, window) else {
-            return Err("not a Wayland window".into());
+            anyhow::bail!("not a Wayland window");
         };
         // SAFETY: `display` is winit's live `wl_display` (libwayland, winit
         // uses wayland-backend's `client_system`), valid as long as the window
@@ -86,17 +87,17 @@ mod wayland {
         // event queue and never closes the display.
         let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
         let conn = Connection::from_backend(backend);
-        let (globals, queue) = registry_queue_init::<State>(&conn).map_err(|e| e.to_string())?;
+        let (globals, queue) = registry_queue_init::<State>(&conn)?;
         let activation: XdgActivationV1 =
-            globals.bind(&queue.handle(), 1..=1, ()).map_err(|e| format!("no xdg-activation: {e}"))?;
+            globals.bind(&queue.handle(), 1..=1, ()).context("the compositor has no xdg-activation")?;
         // SAFETY: `window.surface` is the live `wl_surface` of this window on
         // that same display; the proxy made from it is only used for the
         // request below, while the window exists.
-        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), window.surface.as_ptr().cast()) }
-            .map_err(|e| e.to_string())?;
-        let surface = WlSurface::from_id(&conn, id).map_err(|e| e.to_string())?;
+        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), window.surface.as_ptr().cast()) }?;
+        let surface = WlSurface::from_id(&conn, id)?;
         activation.activate(token.to_owned(), &surface);
         activation.destroy();
-        conn.flush().map_err(|e| e.to_string())
+        conn.flush()?;
+        Ok(())
     }
 }
