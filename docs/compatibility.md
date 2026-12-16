@@ -53,9 +53,10 @@ has workspaces).
 * **Fades and size changes:** opacity changes and frames growing and
   shrinking keep the clock exactly in its corner; the new size and the new
   picture are applied together (checked in the Wayland protocol on sway).
-* **Cost:** about 3.8 MB of memory and one CPU tick (10 ms) per minute while
-  updating every second; nothing at all while nothing changes; when the clock
-  is hidden its buffers are freed.
+* **Cost:** about 10-11 MB of memory (RSS) while the clock is shown, 0.07 %
+  of a CPU core with seconds shown and nothing measurable without; no
+  wake-ups while hidden or paused, and the memory of a hidden clock goes back
+  to the system. Details: [What Horalux costs](performance.md).
 
 ### Notes
 

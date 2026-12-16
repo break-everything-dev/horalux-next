@@ -43,6 +43,7 @@ configuration
 formats
 custom-styles
 compatibility
+performance
 ```
 
 ```{toctree}
@@ -52,4 +53,5 @@ compatibility
 
 dev/ARCHITECTURE
 dev/platform
+dev/performance
 ```

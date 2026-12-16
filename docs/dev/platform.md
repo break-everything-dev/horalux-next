@@ -401,9 +401,11 @@ screenshot path without PipeWire.
   pixels), fades are all-or-nothing.
 * X11 `over_fullscreen = false` relies on `_NET_WM_STATE_FULLSCREEN` (EWMH
   WMs); full-screen windows of WMs without EWMH are not detected.
-* While shown on X11, every top-level `ConfigureNotify` wakes the process
-  (dragging a window: ~60 cheap wake-ups per second); idle desktops cost
-  nothing.
+* While shown on X11, moving windows wakes the process: after a batch of
+  pure moves the connection is not read for 100 ms (`overlay::MOVE_PAUSE`),
+  so a drag costs ~10 wake-ups per second instead of ~60, and a restack
+  right after a move is answered up to 100 ms late; idle desktops cost
+  nothing. Daemon measurements: `docs/dev/performance.md`.
 * KDE blur on Wayland could not be observed (KWin offers the protocol only
   with its OpenGL blur effect).
 * Not verified anywhere: real GPUs and input devices, a full Plasma or GNOME
