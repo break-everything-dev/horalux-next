@@ -142,6 +142,12 @@ if [ "$BUILD" = 1 ]; then
         echo "  sudo PREFIX=$PREFIX $0 --no-build" >&2
         exit 1
     fi
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "cargo was not found. Install Rust 1.95 or newer (your distribution's rust and cargo" >&2
+        echo "packages, or https://rustup.rs), open a new terminal so cargo is on your PATH, and" >&2
+        echo "run this script again." >&2
+        exit 1
+    fi
     # Two builds on purpose: cargo unifies features across the packages of one
     # build, and the GUI's windowing needs the system libwayland. Built alone,
     # the daemon keeps its pure-Rust Wayland client and no extra libraries.
