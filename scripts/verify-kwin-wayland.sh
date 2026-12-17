@@ -62,9 +62,14 @@ check "KDE output order offered" grep -q 'KDE output order: *yes' "$OUT/env.txt"
 WDEBUG=1 demo virtual --anchor top-right --offset 30,20 --seconds 4 --blur
 sleep 3
 E="$OUT/virtual.err"
+# KWin 6 (layer-shell 4+) gets the `dock` namespace so Show Desktop leaves the
+# clock alone; KWin 5.27 (layer-shell 3) stacks typed surfaces by type, so
+# the clock keeps its own name there.
+if grep -qE 'global, \([0-9]+, Some\("zwlr_layer_shell_v1"\), [0-3]\)' "$E"; then NS=horalux; else NS=dock; fi
+echo "   (layer-shell namespace expected on this KWin: $NS)"
 check "primary output from kde_output_order_v1" grep -q 'EVENT output Virtual-0 .* primary=true' "$OUT/virtual.log"
 check "overlay layer (3), empty input region, no keyboard, exclusive zone 0" bash -c \
-    "grep -qE 'get_layer_surface\(.*, 3, (Some\()?\"horalux\"\)' '$E' && grep -q 'set_input_region(wl_region' '$E' && ! grep -q 'wl_region@[0-9]*\.add' '$E' && grep -q 'set_keyboard_interactivity(0)' '$E' && grep -q 'set_exclusive_zone(0)' '$E'"
+    "grep -qE 'get_layer_surface\(.*, 3, (Some\()?\"$NS\"\)' '$E' && grep -q 'set_input_region(wl_region' '$E' && ! grep -q 'wl_region@[0-9]*\.add' '$E' && grep -q 'set_keyboard_interactivity(0)' '$E' && grep -q 'set_exclusive_zone(0)' '$E'"
 if grep -q 'EVENT output .* scale=1.500' "$OUT/virtual.log"; then
     check "fractional scale 1.5 from KWin" grep -qE 'preferred_scale(, )?\(180\)' "$E"
     check "rendered at 1.5: 360x120 buffer, viewport 240x80" bash -c \
@@ -81,7 +86,7 @@ else
 fi
 stop_demo
 WDEBUG=1 demo virtual-top --over-fullscreen false --seconds 2
-check "over_fullscreen = false: top layer (2)" grep -qE 'get_layer_surface\(.*, 2, (Some\()?"horalux"\)' "$OUT/virtual-top.err"
+check "over_fullscreen = false: top layer (2)" grep -qE "get_layer_surface\\(.*, 2, (Some\\()?\"$NS\"\\)" "$OUT/virtual-top.err"
 stop_demo
 kill_kwin $SOCK
 
@@ -195,12 +200,58 @@ check "live over_fullscreen false -> true: back above the full-screen window at 
 stop_demo
 kill "$LOGGER_FS" 2>/dev/null
 
+# toggle_show_desktop: what Meta+D does, run as a KWin script. (KWin's D-Bus
+# showDesktop(true) only lasts while the calling client stays on the bus, so
+# a one-shot dbus-send would undo itself at once.)
+toggle_show_desktop() {
+    local js="$OUT/show-desktop.js" name id
+    [ -s "$OUT/bus" ] || return 1
+    name="hx-show-desktop-$RANDOM"
+    echo 'workspace.slotToggleShowDesktop();' >"$js"
+    id=$(DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus") dbus-send --session --print-reply --dest=org.kde.KWin \
+        /Scripting org.kde.kwin.Scripting.loadScript string:"$js" string:"$name" 2>/dev/null | awk '/int32/ {print $2}')
+    [ -n "$id" ] || return 1
+    # The script's object is /Scripting/Script<id> on KWin 6 and /<id> on KWin 5.
+    DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus") dbus-send --session --print-reply --dest=org.kde.KWin \
+        "/Scripting/Script$id" org.kde.kwin.Script.run >/dev/null 2>&1 ||
+        DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus") dbus-send --session --print-reply --dest=org.kde.KWin \
+            "/$id" org.kde.kwin.Script.run >/dev/null 2>&1 || return 1
+    sleep 0.3
+    DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus") dbus-send --session --dest=org.kde.KWin \
+        /Scripting org.kde.kwin.Scripting.unloadScript string:"$name" >/dev/null 2>&1
+    return 0
+}
+
+# show_desktop_check NAME LAYER: turn KWin's "Show Desktop" on, check that the
+# ordinary window is out of the way and the clock still visible where the
+# window was and beside it, then turn it off again. KWin 6 hides windows for
+# Show Desktop; KWin 5 raises the desktop over them instead, which covers a
+# clock on the desktop layer too (as on Plasma X11), so that case is skipped.
+show_desktop_check() {
+    if ! toggle_show_desktop; then
+        skip "$1: KWin's Show Desktop could not be scripted"
+        return
+    fi
+    sleep 1.5; shot "$1-showdesktop"
+    check "$1: Show Desktop took effect (the window is out of the way)" bash -c \
+        "! near \$(pixel '$OUT/$1-showdesktop.png' $((cx0 + 20)) $((cy0 + 20))) 996633 2"
+    if [ "$NS" = horalux ] && [ "$2" = desktop ]; then
+        skip "$1: KWin 5 raises the desktop over the desktop layer during Show Desktop (known)"
+    else
+        check "$1: Show Desktop keeps the clock (where the window was, and beside it)" bash -c \
+            "near \$(pixel '$OUT/$1-showdesktop.png' $IN $MY) e01010 2 && near \$(pixel '$OUT/$1-showdesktop.png' $OUTX $MY) e01010 2"
+    fi
+    toggle_show_desktop
+    sleep 1
+}
+
 # ---------------------------------------------------------- desktop layer
 # A full-output surface on the layer-shell background layer stands in for
-# the wallpaper and desktop icons, and a 400x300 window (placed by KWin)
+# the wallpaper and desktop icons (namespace "desktop", like plasmashell's,
+# so KWin treats it as the desktop: Show Desktop focuses it), and a 400x300 window (placed by KWin)
 # overlaps the clock's left half: the clock (400x200) is put so its left
 # half lies inside the window and its right half over the desktop.
-bg env -u DISPLAY "$EX/wl_click_logger" "$BG" background title=desk-logger >"$OUT/desklogger.log" 2>&1
+bg env -u DISPLAY "$EX/wl_click_logger" "$BG" background title=desktop >"$OUT/desklogger.log" 2>&1
 DESK_LOGGER=$!
 wait_for "$OUT/desklogger.log" CONFIGURED 10
 bg env -u DISPLAY "$EX/wl_click_logger" 996633 400x300 title=logger-c >"$OUT/logger-c.log" 2>&1
@@ -217,10 +268,10 @@ else
     DX=$((cx0 + 200)) DY=$((cy0 + 50))
     IN=$((DX + 180)) OUTX=$((DX + 220)) MY=$((DY + 100))
     deskdemo() { WDEBUG=1 demo "$@" --anchor top-left --offset "$DX,$DY" --size 400x200 --seconds 60; }
-    deskdemo desk --layer desktop --layer-after 8 || ko "overlay did not start"
+    deskdemo desk --layer desktop --layer-after 14 || ko "overlay did not start"
     sleep 1.5; shot desk
     check "desktop layer: the bottom layer (1), still click-through" bash -c \
-        "grep -qE 'get_layer_surface\(.*, 1, (Some\()?\"horalux\"\)' '$OUT/desk.err' && grep -q 'set_input_region(wl_region' '$OUT/desk.err' && ! grep -q 'wl_region@[0-9]*\.add' '$OUT/desk.err'"
+        "grep -qE 'get_layer_surface\(.*, 1, (Some\()?\"$NS\"\)' '$OUT/desk.err' && grep -q 'set_input_region(wl_region' '$OUT/desk.err' && ! grep -q 'wl_region@[0-9]*\.add' '$OUT/desk.err'"
     check "desktop layer: visible over the desktop" near "$(pixel "$OUT/desk.png" "$OUTX" "$MY")" e01010 2
     check "desktop layer: an ordinary window over it covers it" near "$(pixel "$OUT/desk.png" "$IN" "$MY")" 996633 2
     bd=$(clicks "$OUT/desklogger.log"); bc=$(clicks "$OUT/logger-c.log")
@@ -229,18 +280,14 @@ else
         "$(($(clicks "$OUT/desklogger.log") - bd))/$(($(clicks "$OUT/logger-c.log") - bc))" 2/0
     bc=$(clicks "$OUT/logger-c.log"); click "$IN" "$MY"
     expect "  ... sanity: a click on the window over it reaches the window" $(($(clicks "$OUT/logger-c.log") - bc)) 1
-    # For information: KWin's "Show Desktop" (scripted through D-Bus).
-    if [ -s "$OUT/bus" ] && DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus") dbus-send --session --print-reply \
-        --dest=org.kde.KWin /KWin org.kde.KWin.showDesktop boolean:true >/dev/null 2>&1; then
-        sleep 1.5; shot desk-showdesktop
-        echo "   KWin \"Show Desktop\": clock pixel $(pixel "$OUT/desk-showdesktop.png" "$OUTX" "$MY"), window pixel $(pixel "$OUT/desk-showdesktop.png" $((cx0 + 20)) $((cy0 + 20))) (e01010 = clock shown, 996633 = window shown)"
-        DBUS_SESSION_BUS_ADDRESS=$(cat "$OUT/bus") dbus-send --session --dest=org.kde.KWin /KWin org.kde.KWin.showDesktop boolean:false 2>/dev/null
-        sleep 1
-    fi
-    if wait_for "$OUT/desk.log" "EVENT switched" 15; then
+    # KWin's "Show Desktop" (Meta+D) hides every window except docks, the
+    # desktop and unmanaged ones; the clock must stay, on either layer.
+    show_desktop_check desk desktop
+    if wait_for "$OUT/desk.log" "EVENT switched" 20; then
         sleep 1; shot desk-above
         check "live desktop -> above: on top of the window at once" bash -c \
             "near \$(pixel '$OUT/desk-above.png' $IN $MY) e01010 2 && near \$(pixel '$OUT/desk-above.png' $OUTX $MY) e01010 2"
+        show_desktop_check desk-above above
     else
         ko "live desktop -> above: the demo did not switch"
     fi
@@ -250,7 +297,7 @@ else
     wait_for "$OUT/desk2.log" "EVENT switched" 10; sleep 1.5; shot desk2-after
     check "live above -> desktop: under the window at once, still on the desktop" bash -c \
         "near \$(pixel '$OUT/desk2-before.png' $IN $MY) e01010 2 && near \$(pixel '$OUT/desk2-after.png' $IN $MY) 996633 2 && near \$(pixel '$OUT/desk2-after.png' $OUTX $MY) e01010 2"
-    check "  ... by a new surface on the bottom layer (1)" grep -qE 'get_layer_surface\(.*, 1, (Some\()?"horalux"\)' "$OUT/desk2.err"
+    check "  ... by a new surface on the bottom layer (1)" grep -qE "get_layer_surface\\(.*, 1, (Some\\()?\"$NS\"\\)" "$OUT/desk2.err"
     stop_demo
 fi
 kill "$LOGGER_C" "$DESK_LOGGER" 2>/dev/null

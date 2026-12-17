@@ -270,7 +270,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
         layer.set_size(0, 0);
         layer.set_exclusive_zone(-1);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        // Like a desktop shell (plasmashell's desktop takes focus on demand):
+        // KWin's Show Desktop focuses the desktop, and gives up if it cannot.
+        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
         layer.commit();
         Role::Layer(layer)
     } else {
