@@ -137,7 +137,7 @@ Surface setup, all before the first commit (verified with `WAYLAND_DEBUG=1`
 on sway and KWin):
 
 ```
-get_layer_surface(surface, output|null, overlay(3) | top(2) | bottom(1), "horalux")
+get_layer_surface(surface, output|null, overlay(3) | top(2) | bottom(1), "horalux" | "dock" on KWin 6)
 set_exclusive_zone(0)  set_keyboard_interactivity(none)
 set_input_region(<region with no rectangles>)          # click-through, always
 wp_viewporter.get_viewport   wp_fractional_scale_manager.get_fractional_scale
@@ -159,6 +159,22 @@ commit                                                  # no buffer yet
   surface on KWin 5.27 (it does on sway). The old surface stays until the
   new one has committed its first buffer (same picture, same place), so the
   switch has no gap.
+* **Namespace on KWin.** KWin turns the layer-shell namespace into a
+  window type (`dock`, `desktop`, `on-screen-display` ...; anything else is
+  an ordinary window), and from Plasma 6 its "Show Desktop" (Meta+D) hides
+  every ordinary window, layer-shell ones too, until another window is
+  activated (`Workspace::breaksShowingDesktop`). So on KWin 6 the namespace
+  is `dock`, like Plasma's panels: Show Desktop leaves the clock alone and
+  Overview does not list it. KWin 6 still stacks a layer-shell surface by
+  its layer whatever its type, and an exclusive zone of 0 reserves no space.
+  KWin 5.27 stacks a typed surface by its type instead (a `dock` would
+  neither cover full-screen windows nor sit on the desktop), and its Show
+  Desktop raises the desktop rather than hiding windows, so there the
+  configured name stays. The two are told apart by the layer-shell version
+  KWin advertises (3 on 5.27, 5 from 6.0); KWin itself by its process name
+  or KDE-only globals (`layer_namespace`). Other compositors use the
+  namespace only for user rules (Hyprland's `layerrule`), so it stays
+  `horalux` there.
 * **Anchors and margins** come from `layout::surface_layout` (on top of
   core's `place_axis`): the visible
   clock is placed in physical px, the frame around it is cropped to the
@@ -412,8 +428,8 @@ window still over it; on X11 the shaped mode (compositor stopped).
 | X11 no WM + picom | ✓ | ✓; shaped fallback ✓ | ✓ (client raises: 2 restacks) | n/a | ✓ 4/4, control 1/0 | ✓ lowered override-redirect (re-lowered when a window lowers itself), live ✓, shaped ✓ | (58/58) |
 | Wayland sway | ✓ pixels | ✓ blended | ✓ overlay layer | ✓ / ✓ (overlay / top) | ✓ 4/4, control 1/0 (virtual pointer) | ✓ bottom layer, clicks 2/0, live ✓ | insets ✓ (also at 1.5), fractional 1.5 ✓ (360x120 buffer, 1:1), hotplug ✓, atomic resize ✓, idle 0 requests ✓ (61/61) |
 | Wayland KWin 5.27 (virtual) | protocol | | | layer 3 / 2 | protocol: empty input region | | fractional 1.5 ✓, KDE output order (primary) ✓, blur: not offered without GL |
-| Wayland KWin 5.27 (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | ✓ bottom layer, clicks 2/0, live ✓ | insets ✓, two outputs at 150 % ✓ (55/55, 3 skipped) |
-| Wayland KWin 6.3.4 (virtual + nested) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4, control 1/0 | ✓ bottom layer, clicks 2/0, live ✓ | insets ✓ at 100 %; 150 % not applicable (see notes) (53/53, 4 skipped) |
+| Wayland KWin 5.27 (nested in Xvfb) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4 real `wl_pointer` clicks, control 1/0 | ✓ bottom layer, clicks 2/0, live ✓; "Show Desktop" keeps the clock on top, the raised desktop covers the desktop layer | insets ✓, two outputs at 150 % ✓ (58/58, 4 skipped) |
+| Wayland KWin 6.3.4 (virtual + nested) | ✓ pixels | ✓ blended | ✓ | ✓ / ✓, live switch ✓ | ✓ 4/4, control 1/0 | ✓ bottom layer, clicks 2/0, live ✓; "Show Desktop" keeps the clock on both layers (`dock` namespace) | insets ✓ at 100 %; 150 % not applicable (see notes) (57/57, 4 skipped) |
 | GNOME: Mutter Wayland + XWayland | ✓ window geometry | not observable (no screenshots) | | ✓ / ✗ (limitation) | ✓ 4/4 to a native Wayland window, control 1/0 | ✓ desktop type (X stacking order, not pixels), clicks 2/0, live ✓ | auto → xwayland ✓ (25/25) |
 
 Performance (`scripts/verify-perf.sh`, release build, `overlay_demo`
@@ -474,7 +490,13 @@ fractional scaling was not verified on KWin 6; the script reads the scale
 KWin actually applied. KWin's virtual backend has no input devices,
 so clicks go through KWin nested in an Xvfb window. Xvfb needs `-noreset`
 (it resets when the last client leaves, dropping the root background).
-Mutter picks XWayland's display number itself. Headless Mutter has no
+"Show Desktop" is toggled by a KWin script calling
+`workspace.slotToggleShowDesktop()` (what Meta+D runs): KWin's D-Bus
+`showDesktop(true)` is undone as soon as the calling client leaves the bus,
+so a one-shot `dbus-send` cannot hold it. The stand-in desktop takes
+keyboard focus on demand, as plasmashell's does, because KWin gives Show
+Desktop up when it cannot focus a desktop window. Mutter picks XWayland's
+display number itself. Headless Mutter has no
 screenshot path without PipeWire.
 
 ## Known limitations
@@ -493,8 +515,9 @@ screenshot path without PipeWire.
   nothing. Daemon measurements: `docs/dev/performance.md`.
 * KDE blur on Wayland could not be observed (KWin offers the protocol only
   with its OpenGL blur effect).
-* Desktop layer: KWin's "Show Desktop" on X11 covers the clock while it
-  lasts (it raises Plasma's desktop window over everything); on tiling WMs
+* Desktop layer: KWin's "Show Desktop" on X11 and on KWin 5.27 Wayland
+  covers the clock while it lasts (it raises Plasma's desktop window over
+  everything; KWin 6 Wayland hides windows instead and keeps the clock); on tiling WMs
   only uncovered desktop shows it; on GNOME Wayland its order against
   native Wayland windows comes from Mutter's single stack and was checked
   through the X stacking order only. Real desktop shells (plasmashell,

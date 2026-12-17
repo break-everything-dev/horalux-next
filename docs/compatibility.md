@@ -29,7 +29,9 @@ checked or not possible.
 
 On every environment the clock is never focused, never shows up in a taskbar,
 pager or Alt+Tab, and is on every workspace (checked where the window manager
-has workspaces).
+has workspaces). On KDE Plasma Wayland, "Show Desktop" (Meta+D) leaves the
+clock on screen (KWin 5.27 and 6.3; for the desktop layer on Plasma 5 see
+note [a] below).
 
 ### Also checked
 
@@ -103,7 +105,7 @@ over half of the clock.
 
 | Environment | How the clock is shown | Visible on the desktop | Covered by windows | Click-through to the desktop | Live switch both ways |
 |---|---|---|---|---|---|
-| **KDE Plasma 5, Wayland** (KWin 5.27) | layer-shell `bottom` layer | ✓ | ✓ | ✓ | ✓ |
+| **KDE Plasma 5, Wayland** (KWin 5.27) | layer-shell `bottom` layer | ✓ [a] | ✓ | ✓ | ✓ |
 | **KDE Plasma 6, Wayland** (KWin 6.3) | layer-shell `bottom` layer | ✓ | ✓ | ✓ | ✓ |
 | KDE Plasma 5, X11 (KWin 5.27) | window kept below others | ✓ [a] | ✓ | ✓ | ✓ |
 | GNOME, Wayland (through XWayland) | desktop-type window | ~ [b] | ~ [b] | ✓ | ✓ |
@@ -117,9 +119,10 @@ over half of the clock.
 The clock also stays below a window that is activated or lowered (X11), is
 never focused, and does not show up in a taskbar, pager or Alt+Tab.
 
-a. **Plasma on X11:** "Show Desktop" raises Plasma's desktop over every
-   window, so it covers the clock until you leave it. `horalux doctor` says
-   so. (On Plasma Wayland this was not observed in the test setup.)
+a. **Plasma 5, and Plasma on X11:** "Show Desktop" raises Plasma's desktop
+   over every window, so it covers a clock on the desktop layer until you
+   leave it. `horalux doctor` says so. Plasma 6 on Wayland hides the windows
+   instead and the clock stays.
 b. **GNOME Wayland:** headless GNOME offers no screenshots, so the clock's
    place under other windows was read from the window order, not seen.
 c. **Tiling window managers:** the desktop shows only where no tiled window

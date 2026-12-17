@@ -210,6 +210,14 @@ impl WlBackend {
         let mut env = EnvironmentInfo::from_vars();
         env.session = Some(SessionType::Wayland);
         env.compositor = peer_process_name(conn.as_fd());
+        let (kde_globals, layer_shell_version) = globals.contents().with_list(|list| {
+            let kde = list.iter().any(|g| is_kde_global(&g.interface));
+            let version = list.iter().find(|g| g.interface == "zwlr_layer_shell_v1").map_or(0, |g| g.version);
+            (kde, version)
+        });
+        state.namespace =
+            layer_namespace(namespace, env.compositor.as_deref(), kde_globals, layer_shell_version)
+                .to_owned();
         env.layer_shell = state.layer_shell.is_some();
         env.fractional_scale = state.fractional.is_some();
         env.viewporter = state.viewporter.is_some();
@@ -217,6 +225,15 @@ impl WlBackend {
         env.kde_output_order = state._output_order.is_some();
         env.backend = env.layer_shell.then_some("layer-shell");
         env.desktop_layer = env.layer_shell.then_some(DESKTOP_LAYER);
+        if is_kwin_5(env.compositor.as_deref(), kde_globals, layer_shell_version) {
+            // Seen on KWin 5.27: "Show Desktop" raises the desktop (Plasma's
+            // wallpaper and icons) over the bottom layer, as on X11.
+            env.notes.push(
+                "KWin 5: with layer = desktop, \"Show Desktop\" raises Plasma's desktop over the clock \
+                 until it ends"
+                    .into(),
+            );
+        }
         if !env.fractional_scale {
             env.notes.push(
                 "no fractional-scale protocol: on fractionally scaled outputs the clock is rendered at \
@@ -430,4 +447,99 @@ pub(crate) fn probe(info: &mut EnvironmentInfo) -> bool {
     info.kde_output_order = e.kde_output_order;
     info.notes.extend(e.notes);
     true
+}
+
+/// Interfaces only KWin offers, to recognise it when the compositor's
+/// process name is unavailable (e.g. inside a sandbox). Not
+/// `org_kde_kwin_server_decoration_manager`: wlroots offers it too (sway).
+fn is_kde_global(interface: &str) -> bool {
+    matches!(interface, "org_kde_plasma_shell" | "kde_output_order_v1" | "org_kde_kwin_blur_manager")
+}
+
+/// The layer-shell namespace for our surfaces.
+///
+/// KWin turns the namespace into a window type (`dock`, `desktop`,
+/// `on-screen-display` ...) and treats any other name as an ordinary window.
+/// From Plasma 6, ordinary windows are hidden by "Show Desktop" (Meta+D) and
+/// listed by effects such as Overview, so there the clock says `dock`, as
+/// Plasma's own panels do, and KWin leaves it alone. Its stacking still comes
+/// only from the layer we ask for (`overlay`, `top` or `bottom`), and with an
+/// exclusive zone of 0 it reserves no space.
+///
+/// KWin 5.27 is different: it stacks a typed surface by its type and ignores
+/// the layer, so a `dock` would neither cover full-screen windows nor sit on
+/// the desktop. Its Show Desktop raises the desktop instead of hiding
+/// windows, so the ordinary type does no harm there. KWin 6.0 is also where
+/// layer-shell went from version 3 to 5, which is how the two are told apart.
+///
+/// Other compositors only use the namespace for user rules (Hyprland's
+/// `layerrule`, for instance), so they keep the recognisable configured name.
+fn layer_namespace<'a>(
+    configured: &'a str,
+    compositor: Option<&str>,
+    kde_globals: bool,
+    layer_shell_version: u32,
+) -> &'a str {
+    if is_kwin(compositor, kde_globals) && layer_shell_version >= KWIN6_LAYER_SHELL_VERSION {
+        "dock"
+    } else {
+        configured
+    }
+}
+
+/// Whether the compositor is KWin, by process name or by KDE-only globals.
+fn is_kwin(compositor: Option<&str>, kde_globals: bool) -> bool {
+    kde_globals || compositor.is_some_and(|c| c.to_ascii_lowercase().contains("kwin"))
+}
+
+/// Whether the compositor is KWin 5 with layer-shell (see [`layer_namespace`]).
+fn is_kwin_5(compositor: Option<&str>, kde_globals: bool, layer_shell_version: u32) -> bool {
+    is_kwin(compositor, kde_globals) && (1..KWIN6_LAYER_SHELL_VERSION).contains(&layer_shell_version)
+}
+
+/// The lowest layer-shell version KWin 6.0 offers (KWin 5.27 offers 3).
+const KWIN6_LAYER_SHELL_VERSION: u32 = 4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kwin_6_gets_the_dock_namespace_so_show_desktop_leaves_the_clock_alone() {
+        assert_eq!(layer_namespace("horalux", Some("kwin_wayland"), false, 5), "dock");
+        assert_eq!(layer_namespace("horalux", Some("KWin_Wayland"), false, 4), "dock");
+        // Compositor name unknown (sandbox), but KDE-only globals present.
+        assert_eq!(layer_namespace("horalux", None, true, 5), "dock");
+    }
+
+    #[test]
+    fn kwin_5_keeps_the_configured_namespace_so_the_layer_still_counts() {
+        assert_eq!(layer_namespace("horalux", Some("kwin_wayland"), true, 3), "horalux");
+        assert_eq!(layer_namespace("horalux", None, true, 3), "horalux");
+        // No layer-shell at all: nothing to name, keep the default.
+        assert_eq!(layer_namespace("horalux", Some("kwin_wayland"), true, 0), "horalux");
+        assert!(is_kwin_5(Some("kwin_wayland"), false, 3));
+        assert!(!is_kwin_5(Some("kwin_wayland"), false, 5));
+        assert!(!is_kwin_5(Some("kwin_wayland"), false, 0));
+        assert!(!is_kwin_5(Some("sway"), false, 3));
+    }
+
+    #[test]
+    fn other_compositors_keep_the_configured_namespace() {
+        for c in ["sway", "Hyprland", "labwc", "cosmic-comp", "niri"] {
+            assert_eq!(layer_namespace("horalux", Some(c), false, 5), "horalux", "{c}");
+        }
+        assert_eq!(layer_namespace("horalux", None, false, 5), "horalux");
+        assert_eq!(layer_namespace("horalux", None, false, u32::MAX), "horalux");
+    }
+
+    #[test]
+    fn kde_globals_are_recognised() {
+        assert!(is_kde_global("org_kde_plasma_shell"));
+        assert!(is_kde_global("kde_output_order_v1"));
+        assert!(!is_kde_global("zwlr_layer_shell_v1"));
+        // wlroots compositors offer KDE's server-side decoration protocol.
+        assert!(!is_kde_global("org_kde_kwin_server_decoration_manager"));
+        assert!(!is_kde_global("wl_compositor"));
+    }
 }
