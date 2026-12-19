@@ -198,12 +198,19 @@ fn text_is_centred_in_panels_and_hugs_the_edge_without() {
     assert!(left_gap.abs_diff(right_gap) <= 4, "even padding: {left_gap} vs {right_gap}");
     let g = r.render(&scene, at(22, 41, 26), Scale::ONE);
     assert_eq!((g.width(), g.height(), g.insets()), (f.width(), f.height(), f.insets()));
-    // Without a panel, a top-right clock keeps its right edge.
+    // Without a panel, a top-right clock keeps its right edge: the narrower
+    // 9:41:26 PM ends where 10:41:26 PM does and only its left edge moves.
+    // (Compared with each other rather than with the frame, because how far
+    // the ink stops short of the edge depends on the font's last glyph.)
     let (bare, _) = Scene::with_style(&c, style("[text]\nfill = \"#ffffff\"\n"));
-    let f = r.render(&bare, at(21, 41, 26), Scale::ONE);
-    let [t, right, b, _] = f.insets();
-    let (_, x1) = text_columns(&f, t, f.height() - b);
-    assert!(f.width() - right - 1 - x1 <= 4, "hugs the right edge");
+    let narrow = r.render(&bare, at(21, 41, 26), Scale::ONE);
+    let wide = r.render(&bare, at(22, 41, 26), Scale::ONE);
+    assert_eq!((narrow.width(), narrow.insets()), (wide.width(), wide.insets()), "same reserved frame");
+    let [t, _, b, _] = narrow.insets();
+    let ((n0, n1), (w0, w1)) =
+        (text_columns(&narrow, t, narrow.height() - b), text_columns(&wide, t, wide.height() - b));
+    assert!(n1.abs_diff(w1) <= 1, "hugs the right edge: ends at {n1} vs {w1}");
+    assert!(n0 > w0 + 4, "the narrower time starts further right: {n0} vs {w0}");
 }
 
 #[test]

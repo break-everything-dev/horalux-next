@@ -200,7 +200,16 @@ fn opacity_and_scale_apply() {
     assert_eq!((f.width(), f.height()), (base.width(), base.height()));
     assert!(f.pixels().iter().all(|p| p >> 24 <= 128));
     let double = r.render(&one, day(), Scale::from_f64(2.0));
-    assert!(double.width() >= base.width() * 2 - 2 && double.width() <= base.width() * 2 + 2);
+    // Glyph boxes round to whole pixels at each size, so allow a little
+    // more than exact doubling (how much depends on the installed font).
+    assert!(
+        double.width().abs_diff(base.width() * 2) <= 2 + base.width() / 50,
+        "twice as wide at 2x: {} vs {} (heights {} vs {})",
+        double.width(),
+        base.width(),
+        double.height(),
+        base.height()
+    );
     assert_eq!(double.scale(), Scale::from_f64(2.0));
 }
 
