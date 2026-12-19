@@ -185,6 +185,21 @@ mkdir -p "$SHARE/bash-completion/completions" "$SHARE/zsh/site-functions" "$SHAR
 refresh_caches
 
 echo "Installed Horalux into $DESTDIR$PREFIX."
+
+# An update keeps autostart in step: if `horalux autostart enable` wrote a
+# user unit for this very program and it is enabled, write it again from the
+# new version. (Without a reachable user manager `enable` would fall back to
+# an XDG entry, so that case is left alone.)
+USER_UNIT=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/horalux.service
+if [ -z "$DESTDIR" ] && [ "$(id -u)" -ne 0 ] && [ -f "$USER_UNIT" ] &&
+    grep -qxF "ExecStart=$BIN/horalux daemon" "$USER_UNIT" &&
+    systemctl --user is-enabled --quiet horalux.service 2>/dev/null; then
+    if "$BIN/horalux" --quiet autostart enable --no-start >/dev/null 2>&1; then
+        echo "Updated autostart ($USER_UNIT). 'horalux restart' runs the new version now."
+    else
+        echo "note: could not update $USER_UNIT; run 'horalux autostart enable'" >&2
+    fi
+fi
 if [ -z "$DESTDIR" ]; then
     case ":$PATH:" in
         *":$PREFIX/bin:"*) ;;
