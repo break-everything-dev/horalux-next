@@ -191,10 +191,12 @@ echo "Installed Horalux into $DESTDIR$PREFIX."
 # new version. (Without a reachable user manager `enable` would fall back to
 # an XDG entry, so that case is left alone.)
 USER_UNIT=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/horalux.service
+AUTOSTART_ON=0
 if [ -z "$DESTDIR" ] && [ "$(id -u)" -ne 0 ] && [ -f "$USER_UNIT" ] &&
     grep -qxF "ExecStart=$BIN/horalux daemon" "$USER_UNIT" &&
     systemctl --user is-enabled --quiet horalux.service 2>/dev/null; then
     if "$BIN/horalux" --quiet autostart enable --no-start >/dev/null 2>&1; then
+        AUTOSTART_ON=1
         echo "Updated autostart ($USER_UNIT). 'horalux restart' runs the new version now."
     else
         echo "note: could not update $USER_UNIT; run 'horalux autostart enable'" >&2
@@ -205,7 +207,11 @@ if [ -z "$DESTDIR" ]; then
         *":$PREFIX/bin:"*) ;;
         *) echo "note: $PREFIX/bin is not in your PATH; add it (for example in ~/.profile)." ;;
     esac
-    echo "Next: horalux start        (show the clock now)"
-    echo "      horalux autostart enable   (start it with every login)"
+    if [ "$AUTOSTART_ON" = 1 ]; then
+        echo "Next: horalux restart      (run the new version now)"
+    else
+        echo "Next: horalux start        (show the clock now)"
+        echo "      horalux autostart enable   (start it with every login)"
+    fi
     echo "      horalux gui          (settings window; also in your application menu)"
 fi
