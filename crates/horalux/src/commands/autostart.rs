@@ -162,6 +162,13 @@ fn status(out: &Out) -> Result<i32> {
                 String::new()
             }
         ));
+        if st.unit_outdated {
+            out.say(format!(
+                "  {} the unit is not what this horalux writes (an older version, or another copy); \
+                 `horalux autostart enable` updates it",
+                out.mark(Mark::Warn)
+            ));
+        }
         if !st.systemd_has_display {
             out.say(format!(
                 "  {} the user manager has no WAYLAND_DISPLAY/DISPLAY; run: {IMPORT_HINT}",

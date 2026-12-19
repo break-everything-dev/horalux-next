@@ -313,3 +313,15 @@ fn changes_that_cannot_be_saved_are_reported() {
     assert_eq!(err.matches("Not a directory").count(), 1, "said once: {err}");
     assert!(env.client().is_none(), "stopped anyway");
 }
+
+#[test]
+fn a_daemon_started_before_the_display_is_known_exits_75_for_a_retry() {
+    // At login the session target can come before the compositor exports
+    // its display; systemd restarts on status 75, so it must be that.
+    let env = Env::new("nodisplay");
+    let out = env.cmd(&["daemon"]).env("HORALUX_BACKEND", "auto").env("RUST_LOG", "warn").output().unwrap();
+    assert_eq!(out.status.code(), Some(75), "{out:?}");
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("no display yet") && log.contains("try again"), "{log}");
+    assert!(env.client().is_none(), "nothing left listening");
+}

@@ -27,15 +27,24 @@ notice the first and quit, but it is pointless work):
 
 `horalux autostart enable --no-start` installs without starting the clock
 now. The files point at the absolute path of the `horalux` you ran; run
-`enable` again after moving the program.
+`enable` again after moving the program. `horalux autostart status` says when
+the unit is not what this version writes (after an update), and
+`scripts/install.sh` rewrites it itself when it updates the program the unit
+points at.
 
 ## The display must be known to systemd
 
 The daemon needs to know which display to draw on: `WAYLAND_DISPLAY` on
 Wayland, `DISPLAY` on X11. A systemd service does not inherit your
-terminal's environment; it gets the user manager's. The unit only starts
-when one of those variables is there (`ConditionEnvironment=`), so a missing
-variable shows as a skipped unit rather than an error loop.
+terminal's environment; it gets the user manager's.
+
+The session target can be reached before the compositor has exported its
+display (it has been seen on Plasma 6, where another unit pulled the target
+in a second before KWin started). Without a display the daemon exits with
+status 75, and systemd tries again every 3 seconds, for about half a
+minute: by then the display is known. If it never comes, the unit ends up
+failed (`systemctl --user status horalux` shows the start limit) instead of
+looping all session long.
 
 * **KDE Plasma** (5.25 and later) and **GNOME** start their sessions through
   systemd and import these variables themselves: nothing to do.
@@ -66,10 +75,8 @@ The unit (shipped as `dist/horalux.service`; packagers can install it to
 Description=Horalux on-screen clock
 PartOf=graphical-session.target
 After=graphical-session.target
-ConditionEnvironment=|WAYLAND_DISPLAY
-ConditionEnvironment=|DISPLAY
 StartLimitIntervalSec=120
-StartLimitBurst=5
+StartLimitBurst=10
 
 [Service]
 Type=exec

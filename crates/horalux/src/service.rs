@@ -191,6 +191,9 @@ pub struct AutostartStatus {
     pub unit_path: PathBuf,
     /// It exists.
     pub unit_installed: bool,
+    /// It exists but differs from what this `horalux` writes (an older
+    /// version, or another copy of the program): `autostart enable` updates it.
+    pub unit_outdated: bool,
     /// `systemctl --user is-enabled horalux` (empty without systemd).
     pub unit_enabled: String,
     /// `systemctl --user is-active horalux` (empty without systemd).
@@ -218,10 +221,16 @@ pub fn autostart_status() -> AutostartStatus {
         (false, true) => "xdg",
         (false, false) => "none",
     };
+    let installed_unit = read_small(&unit_path);
+    let unit_outdated = match (&installed_unit, binary_path()) {
+        (Some(text), Ok(binary)) => unit_is_outdated(text, &binary),
+        _ => false,
+    };
     AutostartStatus {
         active: active.into(),
         systemd_available: systemd,
-        unit_installed: unit_path.exists(),
+        unit_installed: installed_unit.is_some() || unit_path.exists(),
+        unit_outdated,
         unit_path,
         unit_enabled,
         unit_active: query("is-active"),
@@ -229,6 +238,20 @@ pub fn autostart_status() -> AutostartStatus {
         autostart_installed: xdg_on,
         autostart_path,
     }
+}
+
+/// Whether an installed unit differs from the one `binary` would write.
+fn unit_is_outdated(installed: &str, binary: &Path) -> bool {
+    installed != render_unit(binary)
+}
+
+/// A unit-sized text file, or `None` when it is missing, unreadable or far
+/// larger than any unit we write (the user may have replaced it).
+fn read_small(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut text = String::new();
+    std::fs::File::open(path).ok()?.take(64 * 1024).read_to_string(&mut text).ok()?;
+    Some(text)
 }
 
 #[cfg(test)]
@@ -245,19 +268,39 @@ mod tests {
         assert!(unit.contains("WantedBy=graphical-session.target"));
         assert!(unit.contains("Restart=on-failure"));
         assert!(unit.contains("RestartPreventExitStatus=78"));
-        assert!(unit.contains("ConditionEnvironment=|WAYLAND_DISPLAY"));
+        // A skipped unit is never retried: no start conditions on the
+        // display; the daemon exits 75 without one and is restarted.
+        assert!(!unit.lines().any(|l| l.starts_with("Condition")), "no start conditions");
         assert!(!unit.contains(PLACEHOLDER));
         for line in unit.lines().filter(|l| l.starts_with('#')) {
             assert!(!line.contains("/usr/bin/horalux"), "comments are not filled: {line}");
         }
-        // A crash loop trips the start limit: 5 starts take at least
-        // 4 x RestartSec, which must fit in the interval.
+        // A crash loop trips the start limit: `burst` starts take at least
+        // (burst - 1) x RestartSec, which must fit in the interval. The
+        // retries must also outlast a slow compositor start at login.
         let value = |key: &str| -> u32 {
             unit.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse().ok()).unwrap()
         };
         let (interval, burst, restart) =
             (value("StartLimitIntervalSec="), value("StartLimitBurst="), value("RestartSec="));
         assert!((burst - 1) * restart < interval);
+        assert!((burst - 1) * restart >= 20, "retries cover at least 20 s");
+    }
+
+    #[test]
+    fn an_older_or_foreign_unit_is_reported_as_outdated() {
+        let bin = Path::new("/home/u/.local/bin/horalux");
+        let current = render_unit(bin);
+        assert!(!unit_is_outdated(&current, bin));
+        // A unit from before the start conditions were dropped.
+        let older = current.replace(
+            "StartLimitIntervalSec=",
+            "ConditionEnvironment=|WAYLAND_DISPLAY\nConditionEnvironment=|DISPLAY\nStartLimitIntervalSec=",
+        );
+        assert!(unit_is_outdated(&older, bin));
+        // Written by another copy of horalux.
+        assert!(unit_is_outdated(&render_unit(Path::new("/usr/bin/horalux")), bin));
+        assert!(read_small(Path::new("/nonexistent/horalux.service")).is_none());
     }
 
     #[test]

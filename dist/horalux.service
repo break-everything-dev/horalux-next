@@ -15,13 +15,15 @@ Documentation=man:horalux(1) https://github.com/break-everything-dev/horalux
 # Needs a graphical session and stops with it.
 PartOf=graphical-session.target
 After=graphical-session.target
-# Only start when the user manager knows a display.
-ConditionEnvironment=|WAYLAND_DISPLAY
-ConditionEnvironment=|DISPLAY
-# Retry a crash or a lost display a few times, then give up instead of
-# looping all session long.
+# No ConditionEnvironment=: graphical-session.target can be reached before
+# the compositor has exported its display (seen on Plasma 6, where another
+# unit pulled the target in a second before KWin started), and a skipped
+# unit is never tried again. Without a display the daemon exits with
+# status 75 and is restarted below, by which time the display is known.
+# Retry that, a crash or a lost display for about half a minute, then give
+# up instead of looping all session long.
 StartLimitIntervalSec=120
-StartLimitBurst=5
+StartLimitBurst=10
 
 [Service]
 Type=exec

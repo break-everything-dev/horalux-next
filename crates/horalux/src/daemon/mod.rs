@@ -30,6 +30,11 @@ pub mod timer;
 pub mod visibility;
 pub mod watch;
 
+/// Whether neither display variable is set (or both are empty).
+fn no_display_variable() -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY"].iter().all(|v| std::env::var_os(v).is_none_or(|x| x.is_empty()))
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -96,7 +101,16 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
     let display = match integration::open_display(&handle, &opts.backend) {
         Ok(d) => d,
         Err(e) => {
-            tracing::error!("{e:#}");
+            if no_display_variable() {
+                // Normal at login when the session target comes before the
+                // compositor: systemd starts the daemon again shortly.
+                tracing::warn!(
+                    "no display yet (neither WAYLAND_DISPLAY nor DISPLAY is set); exiting with status 75 \
+                     so the service manager can try again"
+                );
+            } else {
+                tracing::error!("{e:#}");
+            }
             return Ok(EXIT_TEMPFAIL);
         }
     };
