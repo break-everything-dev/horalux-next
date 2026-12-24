@@ -28,6 +28,7 @@
 //! A newline separates lines; the two characters `\n` typed literally (for
 //! example on a command line) count as a newline too.
 
+pub mod help;
 mod strftime;
 pub mod words;
 

@@ -1,6 +1,8 @@
 //! The pattern cheat-sheet: every token the formatter understands, grouped,
-//! with a description. Examples are computed live with the user's time zone
-//! and language (see `horalux_core::format`, whose documentation this follows).
+//! with a description, plus ready-made patterns. Shared by the settings
+//! window ("All tokens", "Start from") and `horalux config tokens`; values
+//! are computed live with the user's time zone and language (see
+//! [`crate::format`], whose documentation this follows).
 
 /// A group of tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,11 +87,11 @@ mod tests {
     fn every_token_and_example_is_valid() {
         for group in GROUPS {
             for (token, _) in group.tokens {
-                horalux_core::format::validate(token).unwrap_or_else(|e| panic!("{token}: {e}"));
+                crate::format::validate(token).unwrap_or_else(|e| panic!("{token}: {e}"));
             }
         }
         for (name, pattern) in EXAMPLES {
-            horalux_core::format::validate(pattern).unwrap_or_else(|e| panic!("{name}: {e}"));
+            crate::format::validate(pattern).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
     }
 }

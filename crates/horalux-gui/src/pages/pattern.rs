@@ -8,11 +8,11 @@ use horalux_core::format;
 use jiff::Timestamp;
 
 use crate::app::HoraluxApp;
-use crate::format_help;
 use crate::paint::{self, Icon};
 use crate::pickers;
 use crate::theme::{Tokens, fade, font, radius, space};
 use crate::widgets::{self, setting_row};
+use horalux_core::format::help;
 
 impl HoraluxApp {
     pub(super) fn custom_editor(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config) {
@@ -64,7 +64,7 @@ impl HoraluxApp {
         ui.add_space(space::S);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Start from").font(font::caption()).color(tokens.text_dim));
-            for (name, pattern) in format_help::EXAMPLES {
+            for (name, pattern) in help::EXAMPLES {
                 if widgets::chip(ui, tokens, name, st.custom_text == *pattern)
                     .on_hover_text(*pattern)
                     .clicked()
@@ -96,7 +96,7 @@ fn paint_status(ui: &mut Ui, tokens: &Tokens, ok: bool) {
 /// Clicking a token appends it to the pattern.
 fn token_sheet(ui: &mut Ui, tokens: &Tokens, clock: &ClockConfig, text: &mut String, custom: &mut String) {
     let now = Timestamp::now();
-    for group in format_help::GROUPS {
+    for group in help::GROUPS {
         ui.add_space(space::S);
         ui.label(RichText::new(group.title).font(font::label_small()).color(tokens.text_dim));
         let (cols, w) = pickers::tile_size(ui.available_width(), group.tokens.len(), space::S, 250.0);

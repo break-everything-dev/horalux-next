@@ -20,7 +20,6 @@
 mod activate;
 mod app;
 mod desktop;
-mod format_help;
 mod graphics;
 mod instance;
 mod pages;
