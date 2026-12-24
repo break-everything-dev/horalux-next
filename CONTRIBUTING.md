@@ -206,7 +206,8 @@ End-to-end tests of the installed programs are being added in `tests/e2e/`
   more often than once a minute) and in the formatter.
 * **Tests.** Add them in `format/tests.rs`.
 * **Docs and GUI.** Document the token in `docs/formats.md`, the table in
-  `ARCHITECTURE.md`, and the GUI's token help (`crates/horalux-gui/src/format_help.rs`).
+  `ARCHITECTURE.md`, and the token help the GUI shows
+  (`crates/horalux-core/src/format/help.rs`).
 
 ### Add a configuration key
 
