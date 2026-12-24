@@ -113,3 +113,8 @@ edits as you make them; **Apply** keeps them, **Revert** goes back.
 
 MIT. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md) for the fonts
 and palettes Horalux bundles or borrows from.
+
+Horalux is an independent project. The desktops, programs, colour schemes and
+fonts it names (KDE Plasma, GNOME, `osd_clock`, Catppuccin, Dracula and the
+others listed in [THIRD_PARTY.md](THIRD_PARTY.md#names-and-trademarks)) belong
+to their owners, who are not affiliated with Horalux and do not endorse it.

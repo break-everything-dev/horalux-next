@@ -49,3 +49,27 @@ in CI against the allow-list in `deny.toml`.
 * `osd_clock` by Jon Beckham (2001, GPL-2.0) and libxosd: the idea of a
   minimal on-screen clock with a strftime format, a shadow, top/bottom
   placement and "n times per hour" display. Horalux is a clean-room rewrite.
+
+## Names and trademarks
+
+Horalux is an independent project and is not affiliated with, sponsored or
+endorsed by any of the projects, companies or products named in it. Their
+names are used only to say what Horalux works with, which palette a style
+takes its colours from, or what inspired it:
+
+* desktops, compositors and display servers: KDE, Plasma, KWin and Breeze
+  (KDE e.V.), GNOME and Mutter (the GNOME Foundation), sway, Hyprland,
+  COSMIC, Xfce, Openbox, i3, picom, Wayland and X11;
+* colour schemes, for the styles named after them: Catppuccin, Nord,
+  Dracula, Gruvbox, Tokyo Night, Rosé Pine and Solarized; the `material`
+  style ("Tonal") uses tonal colours in the manner of Google's Material
+  Design;
+* fonts: Inter, DM Sans and DM Mono, and the font families that styles ask
+  for by name;
+* `osd_clock` and xosd, the predecessor that inspired Horalux;
+* Swatch Internet Time (Swatch AG), the time scale behind the `%{beat}`
+  token;
+* the word-clock face is an original letter grid; it is not modelled on,
+  and not affiliated with, any commercial word clock.
+
+All names belong to their owners.

@@ -73,7 +73,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("Time and weekday", "%H:%M\\n%A"),
     ("Two zones", "%H:%M  ·  Tokyo %{tz:Asia/Tokyo}"),
     ("Fuzzy", "%{fuzzy}"),
-    ("Swatch beats", "%{beat}"),
+    ("Internet time", "%{beat}"),
     ("Week and day", "Week %{week} · day %{doy}"),
 ];
 
