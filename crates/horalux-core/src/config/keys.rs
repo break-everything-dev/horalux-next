@@ -72,7 +72,11 @@ pub const KEYS: &[KeyDoc] = &[
         "[x, y]",
         "Pixels inwards from the anchored edges; a signed shift on centred axes (+ is right/down).",
     ),
-    k("position.output", "auto | all | primary | <connector> | <index>", "Which monitor(s) show the clock."),
+    k(
+        "position.output",
+        "auto | all | primary | <connector> | <index>",
+        "Which monitor(s) show the clock: auto is the focused monitor on Wayland and the primary one on X11; an index counts from 0, as `horalux outputs` lists them.",
+    ),
     k(
         "position.layer",
         "above | desktop",

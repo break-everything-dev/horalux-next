@@ -102,7 +102,7 @@ seconds).
 | `appearance.opacity` | 0.05 .. 1 | `1.0` | Overall opacity. |
 | `position.anchor` | top-left \| top \| top-right \| left \| center \| right \| bottom-left \| bottom \| bottom-right | `top-right` | Screen position. |
 | `position.offset` | [x, y] | `[24, 24]` | Pixels inwards from the anchored edges; a signed shift on centred axes (+ is right/down). |
-| `position.output` | auto \| all \| primary \| <connector> \| <index> | `auto` | Which monitor(s) show the clock. |
+| `position.output` | auto \| all \| primary \| <connector> \| <index> | `auto` | Which monitor(s) show the clock: auto is the focused monitor on Wayland and the primary one on X11; an index counts from 0, as `horalux outputs` lists them. |
 | `position.layer` | above \| desktop | `above` | On top of every window (above), or on the desktop below every window, like a widget (desktop). |
 | `position.over_fullscreen` | true \| false | `true` | With layer = above: stay above full-screen windows too (false hides under them). |
 | `behavior.mode` | always \| interval | `always` | Always visible, or shown at intervals. |

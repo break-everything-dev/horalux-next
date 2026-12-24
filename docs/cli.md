@@ -126,8 +126,10 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 : `ANCHOR` is one of `top-left`, `top`, `top-right`, `left`, `center`,
   `right`, `bottom-left`, `bottom`, `bottom-right`. The offset is in logical
   pixels, inwards from the anchored edges (a signed shift on centred axes).
-  `--output` picks the monitor: `auto`, `all`, `primary`, a connector name
-  such as `DP-1`, or an index. `--layer above` (the default) keeps the clock
+  `--output` picks the monitor: `auto` (the default: the focused monitor on
+  Wayland, the primary one on X11), `all`, `primary`, a connector name such
+  as `DP-1` (also one that is not connected right now), or an index counted
+  from 0, as `horalux outputs` numbers them. `--layer above` (the default) keeps the clock
   on top of every window; `--layer desktop` puts it on the desktop, below
   every window, like a widget. Give any of them; the rest stay as they are
   (`horalux position --layer desktop`).

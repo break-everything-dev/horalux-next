@@ -85,7 +85,8 @@ pub enum Command {
     // --- visibility -------------------------------------------------------
     /// Show the clock again after `hide` (starts the daemon if needed).
     Show,
-    /// Hide the clock until `show` (also stops interval appearances).
+    /// Hide the clock until `show` (also stops interval appearances). Not
+    /// saved: restarting the clock or logging in again shows it.
     Hide,
     /// Hide the clock if shown, show it if hidden.
     Toggle,
@@ -153,7 +154,9 @@ pub enum Command {
         /// X,Y in logical pixels, inwards from the anchored edges.
         #[arg(long, value_parser = parse_offset, allow_hyphen_values = true, value_name = "X,Y")]
         offset: Option<[i32; 2]>,
-        /// Monitor: auto, all, primary, a connector name (DP-1) or an index.
+        /// Monitor: auto (the focused monitor on Wayland, the primary on X11),
+        /// all, primary, a connector name (DP-1), or an index counted from 0 as
+        /// `horalux outputs` lists them.
         #[arg(long)]
         output: Option<String>,
         /// above: on top of every window; desktop: on the desktop, below every window.
