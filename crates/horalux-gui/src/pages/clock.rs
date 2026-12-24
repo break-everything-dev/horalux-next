@@ -5,7 +5,7 @@
 use eframe::egui::{self, Align2, Color32, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 use horalux_core::config::{
     BinaryLayout, ClockConfig, Config, DateFormat, DatePosition, Face, Numerals, Ticks, TimeFormat,
-    WordLayout, WordPrecision,
+    WordLayout, WordPrecision, limits,
 };
 use horalux_core::format;
 use jiff::Timestamp;
@@ -287,13 +287,15 @@ impl HoraluxApp {
             "Dial diameter, before the overall scale",
             Some("clock.analog.size"),
             |ui| {
+                // The whole range the setting accepts, on a log scale so the
+                // usual sizes keep most of the slider.
+                let range = (*limits::ANALOG_SIZE.start() as f32)..=(*limits::ANALOG_SIZE.end() as f32);
                 let mut size = a.size as f32;
-                if widgets::slider_row(ui, tokens, &mut size, 64.0..=480.0, 4.0, false, |v| {
-                    format!("{v:.0} px")
-                })
-                .changed()
+                if widgets::slider_row(ui, tokens, &mut size, range, 4.0, true, |v| format!("{v:.0} px"))
+                    .changed()
                 {
-                    a.size = size.round() as u32;
+                    a.size =
+                        (size.round() as u32).clamp(*limits::ANALOG_SIZE.start(), *limits::ANALOG_SIZE.end());
                 }
             },
         );
@@ -302,7 +304,7 @@ impl HoraluxApp {
             ui,
             tokens,
             "Second hand",
-            "Moves every second",
+            "Also turns seconds on or off for the digital and binary faces",
             Some("clock.analog.second_hand"),
             |ui| {
                 if widgets::switch(ui, tokens, &mut second).changed() {
@@ -330,6 +332,15 @@ impl HoraluxApp {
     }
 
     fn binary_settings(&mut self, ui: &mut Ui, tokens: &Tokens, config: &mut Config) {
+        // The binary face has no "off": anything but 12-hour is 24-hour.
+        setting_row(ui, tokens, "Hours", "", Some("clock.time"), |ui| {
+            let mut time =
+                if config.clock.time == TimeFormat::H12 { TimeFormat::H12 } else { TimeFormat::H24 };
+            let opts = [(TimeFormat::H12, "12-hour"), (TimeFormat::H24, "24-hour")];
+            if widgets::segmented(ui, tokens, &opts, &mut time) {
+                config.clock.time = time;
+            }
+        });
         let b = &mut config.clock.binary;
         setting_row(ui, tokens, "Layout", "", Some("clock.binary.layout"), |ui| {
             let opts = [(BinaryLayout::Binary, "A row per unit"), (BinaryLayout::Bcd, "A column per digit")];
@@ -484,6 +495,10 @@ impl HoraluxApp {
                                 });
                             }
                         }
+                        // Any other locale the locale data knows, typed by its name.
+                        if let Some(item) = typed_locale(q) {
+                            items.push(item);
+                        }
                         items
                     },
                 );
@@ -494,6 +509,26 @@ impl HoraluxApp {
             },
         );
     }
+}
+
+/// A locale typed into the search box (such as `pt_AO` or `sr_RS@latin`) as
+/// a choice, when the locale data knows it and the common list does not
+/// already hold it.
+fn typed_locale(query: &str) -> Option<PickItem> {
+    let typed = query.trim();
+    let plausible = (2..=32).contains(&typed.len())
+        && typed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'@'));
+    if !plausible || typed.eq_ignore_ascii_case("auto") || format::parse_locale(typed).is_none() {
+        return None;
+    }
+    if pickers::LOCALES.iter().any(|(code, _)| code.eq_ignore_ascii_case(typed)) {
+        return None;
+    }
+    Some(PickItem {
+        value: typed.to_owned(),
+        label: format!("Use “{typed}” as typed"),
+        detail: String::new(),
+    })
 }
 
 /// "UTC+09:30".
@@ -553,6 +588,18 @@ mod tests {
     fn offsets_read_well() {
         assert_eq!(utc_offset(0), "UTC+0");
         assert_eq!(utc_offset(34_200), "UTC+9:30");
+    }
+
+    #[test]
+    fn locales_can_be_typed() {
+        let item = typed_locale(" pt_AO ").unwrap();
+        assert_eq!((item.value.as_str(), item.label.as_str()), ("pt_AO", "Use “pt_AO” as typed"));
+        assert!(typed_locale("de_DE").is_none(), "already in the list");
+        assert!(typed_locale("auto").is_none());
+        assert!(typed_locale("xx_YY").is_none(), "unknown to the locale data");
+        assert!(typed_locale("").is_none());
+        assert!(typed_locale("../../etc").is_none());
+        assert!(typed_locale(&"a".repeat(1000)).is_none());
         assert_eq!(utc_offset(-18_000), "UTC−5");
     }
 }

@@ -62,9 +62,11 @@ miniature of your clock with that face, in your current style.
 
 For the **digital** face, choose 24-hour, 12-hour or no time, seconds, the
 date (short, long, weekday only, ISO, or a pattern of your own) and where the
-date goes. The other faces have their own options: dial size, second hand,
-numerals and tick marks (analog); a column per digit or a row per unit, and
-labels (binary); precision and sentence or letter-grid layout (words).
+date goes. The other faces have their own options: dial size (32 to 2048
+px), second hand, numerals and tick marks (analog; the second hand switch
+turns seconds on or off for every face); 12- or 24-hour, a column per digit
+or a row per unit, and labels (binary); precision and sentence or
+letter-grid layout (words).
 
 A **custom pattern** replaces the time and date settings with a layout of your
 own, written with strftime tokens plus Horalux's extras (`%{fuzzy}`,
@@ -77,7 +79,9 @@ token to add it. See [](formats.md) for the full reference.
 ![The pattern editor and its cheat-sheet](_static/gui/pattern-editor.png)
 
 **Time zone** (searchable, with each zone's current UTC offset) and
-**language** for month and day names complete the page.
+**language** for month and day names complete the page. The language list
+holds common locales; type any other locale name the system knows (such as
+`pt_AO`) and choose *Use … as typed*.
 
 ## Style
 
@@ -120,7 +124,9 @@ keys** (with Shift for 10 px steps). Below:
   a shift from the centre). Type a value, drag the field, use the arrow keys
   in it, or press − and + (with Shift, steps of 10).
 * **Monitor**: automatic (the focused monitor on Wayland, the primary one on
-  X11), all monitors, the primary monitor, or a specific one.
+  X11), all monitors, the primary monitor, or a specific one. Type a
+  connector name to choose a monitor that is not connected right now, or a
+  number counted from 0, as `horalux outputs` numbers them.
 * **Layer**: *On top of windows* (the default) shows the clock over
   everything, like an on-screen display; *On the desktop* puts it above your
   wallpaper and below every window, like a desktop widget, for when a clock
@@ -136,7 +142,8 @@ The clock always lets clicks through to whatever is below it.
 
 Show the clock **always**, or **at intervals**: every 1, 5, 10, 15 or 30
 minutes or every hour (or any period you type, such as `2m30s`), for a few
-seconds each time, with a quick, smooth or slow fade. Intervals are counted
+seconds each time, with a quick (150 ms), smooth (250 ms) or slow (600 ms)
+fade, or one you type (up to 3 s). Intervals are counted
 from midnight, so *every 5 minutes* means :00, :05, :10 and so on. A sentence
 under the settings says in plain words what will happen.
 

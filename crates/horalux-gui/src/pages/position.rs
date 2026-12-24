@@ -301,7 +301,8 @@ impl HoraluxApp {
                     .iter()
                     .find(|o| &o.name == n)
                     .map_or_else(|| format!("{n} (not connected)"), output_label),
-                OutputSelector::Index(i) => format!("Monitor {}", i + 1),
+                // Counted from 0, as `horalux outputs` and the setting count.
+                OutputSelector::Index(i) => format!("Monitor {i}"),
             }
         };
         let current = label_of(&config.position.output);
@@ -310,7 +311,8 @@ impl HoraluxApp {
             ui,
             tokens,
             "Monitor",
-            "Automatic is the focused monitor on Wayland, the primary on X11",
+            "Automatic is the focused monitor on Wayland, the primary on X11. Type a connector name, \
+             or a number counted from 0, for a monitor that is not connected now",
             Some("position.output"),
             |ui| {
                 let width = ui.available_width().min(300.0);
@@ -340,6 +342,7 @@ impl HoraluxApp {
                             });
                         }
                         items.retain(|i| pickers::matches(q, &format!("{} {}", i.label, i.detail)));
+                        items.extend(typed_output(q, &outputs));
                         items
                     },
                 );
@@ -409,6 +412,31 @@ fn output_label(o: &OutputInfo) -> String {
     format!("{what} ({}×{}{primary})", o.width, o.height)
 }
 
+/// A monitor typed into the search box: a connector name (one that is not
+/// connected right now) or a number counted from 0. Names of connected
+/// monitors and the three keywords are listed already.
+fn typed_output(query: &str, outputs: &[OutputInfo]) -> Option<PickItem> {
+    let typed = query.trim();
+    let plausible = (1..=64).contains(&typed.len())
+        && typed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if !plausible {
+        return None;
+    }
+    match typed.parse::<OutputSelector>().ok()? {
+        OutputSelector::Index(i) => Some(PickItem {
+            value: i.to_string(),
+            label: format!("Monitor {i}"),
+            detail: "by number, from 0".into(),
+        }),
+        OutputSelector::Name(n) if !outputs.iter().any(|o| o.name == n) => Some(PickItem {
+            value: n.clone(),
+            label: format!("Use “{n}” as typed"),
+            detail: "connector name".into(),
+        }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,5 +485,20 @@ mod tests {
         assert_eq!(offset_delta(Anchor::BottomRight, [5, 5]), [-5, -5]);
         assert_eq!(offset_delta(Anchor::Top, [5, -3]), [5, -3]);
         assert_eq!(offset_delta(Anchor::Right, [5, 2]), [-5, 2]);
+    }
+
+    #[test]
+    fn monitors_can_be_typed() {
+        let connected = [OutputInfo { name: "DP-1".into(), ..OutputInfo::default() }];
+        let by_number = typed_output(" 1 ", &connected).unwrap();
+        assert_eq!((by_number.value.as_str(), by_number.label.as_str()), ("1", "Monitor 1"));
+        let unplugged = typed_output("HDMI-A-2", &connected).unwrap();
+        assert_eq!(unplugged.value, "HDMI-A-2");
+        assert!(typed_output("DP-1", &connected).is_none(), "already listed");
+        for listed in ["auto", "all", "primary", ""] {
+            assert!(typed_output(listed, &connected).is_none(), "{listed:?}");
+        }
+        assert!(typed_output("a b", &connected).is_none());
+        assert!(typed_output(&"x".repeat(65), &connected).is_none());
     }
 }

@@ -22,12 +22,15 @@ pub struct BehaviourUi {
     duration_text: String,
     every_custom: bool,
     duration_custom: bool,
+    fade_text: String,
+    fade_custom: bool,
 }
 
 const EVERY: [(u64, &str); 6] =
     [(60, "1 min"), (300, "5 min"), (600, "10 min"), (900, "15 min"), (1800, "30 min"), (3600, "1 hour")];
 const DURATION: [(u64, &str); 5] = [(3, "3 s"), (5, "5 s"), (8, "8 s"), (15, "15 s"), (30, "30 s")];
-const FADE: [(u64, &str); 4] = [(0, "None"), (150, "Quick"), (250, "Smooth"), (600, "Slow")];
+const FADE: [(u64, &str); 4] =
+    [(0, "None"), (150, "Quick · 150 ms"), (250, "Smooth · 250 ms"), (600, "Slow · 600 ms")];
 
 /// Parse a duration typed by the user and check it against `range` (ms).
 pub fn parse_in_range(text: &str, range: std::ops::RangeInclusive<u64>) -> Result<Dur, String> {
@@ -96,13 +99,20 @@ impl HoraluxApp {
                 limits::DURATION_MS,
             );
         }
-        setting_row(ui, tokens, "Fade", "In and out", Some("behavior.fade"), |ui| {
-            let mut ms = u64::try_from(b.fade.get().as_millis()).unwrap_or(0);
-            let opts: Vec<(u64, &str)> = FADE.iter().rev().copied().collect();
-            if widgets::segmented(ui, tokens, &opts, &mut ms) {
-                b.fade = Dur::from_millis(ms);
-            }
-        });
+        let st = &mut self.ui.behaviour;
+        preset_row(
+            ui,
+            tokens,
+            "Fade",
+            "How long the clock takes to fade in and out (up to 3 s)",
+            "behavior.fade",
+            &FADE,
+            1,
+            &mut b.fade,
+            &mut st.fade_custom,
+            &mut st.fade_text,
+            limits::FADE_MS,
+        );
         ui.add_space(space::XS);
         Frame::new()
             .fill(tokens.raised)
@@ -170,7 +180,8 @@ impl HoraluxApp {
             let tip = if paused {
                 "Resume the clock"
             } else {
-                "Hide the clock, including interval flashes, until you show it again"
+                "Hide the clock, including interval flashes, until you show it again. \
+                 Not saved: restarting the clock or logging in again shows it."
             };
             if widgets::button_enabled(ui, tokens, Kind::Secondary, Some(icon), text, online)
                 .on_hover_text(tip)
@@ -236,7 +247,7 @@ fn preset_row(
                         .desired_width(80.0)
                         .font(font::mono())
                         .margin(Margin::symmetric(8, 6))
-                        .hint_text("2m30s"),
+                        .hint_text(if unit_ms == 1 { "400ms" } else { "2m30s" }),
                 )
                 .accessible_name(format!("{label}: custom duration"));
             if edit.changed()
