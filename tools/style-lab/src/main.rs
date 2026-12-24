@@ -23,12 +23,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use horalux_core::color::Color;
 use horalux_core::config::{
     BinaryLayout, Config, DateFormat, Face, Numerals, Ticks, TimeFormat, WordLayout, WordPrecision,
 };
 use horalux_core::frame::Scale;
 use horalux_core::placement::Anchor;
-use horalux_core::color::Color;
 use horalux_core::style::{Style, substitute_accent};
 use horalux_render::{Renderer, Scene, encode_png};
 
@@ -56,10 +56,7 @@ const CONFIGS: &[Cfg] = &[
             c.clock.date = DateFormat::Long;
         },
     },
-    Cfg {
-        name: "d-sec",
-        edit: |c| c.clock.seconds = true,
-    },
+    Cfg { name: "d-sec", edit: |c| c.clock.seconds = true },
     Cfg {
         name: "a-quarters",
         edit: |c| {
@@ -120,10 +117,7 @@ const CONFIGS: &[Cfg] = &[
             c.clock.date = DateFormat::Short;
         },
     },
-    Cfg {
-        name: "b-plain",
-        edit: |c| c.clock.face = Face::Binary,
-    },
+    Cfg { name: "b-plain", edit: |c| c.clock.face = Face::Binary },
     Cfg {
         name: "b-rows",
         edit: |c| {
@@ -140,10 +134,7 @@ const CONFIGS: &[Cfg] = &[
             c.clock.date = DateFormat::Short;
         },
     },
-    Cfg {
-        name: "w-plain",
-        edit: |c| c.clock.face = Face::Word,
-    },
+    Cfg { name: "w-plain", edit: |c| c.clock.face = Face::Word },
     Cfg {
         name: "w-grid",
         edit: |c| {
@@ -365,7 +356,11 @@ fn main() {
                 if with_probe {
                     let (scene, _) = Scene::with_style(&c, probe_style.clone());
                     let p = renderer.render(&scene, now, scale);
-                    assert_eq!((p.width(), p.height()), (f.width(), f.height()), "{id} {stem}: probe geometry");
+                    assert_eq!(
+                        (p.width(), p.height()),
+                        (f.width(), f.height()),
+                        "{id} {stem}: probe geometry"
+                    );
                     std::fs::write(dir.join(format!("{stem}.probe.png")), encode_png(&p)).expect("write png");
                 }
                 frames.insert(
@@ -391,7 +386,9 @@ fn main() {
         let id_of = |v: &serde_json::Value| v["id"].as_str().unwrap_or_default().to_owned();
         let mut merged: Vec<serde_json::Value> = Vec::new();
         for id in style_ids(&styles_dir) {
-            if let Some(v) = index.iter().find(|v| id_of(v) == id).or_else(|| old.iter().find(|v| id_of(v) == id)) {
+            if let Some(v) =
+                index.iter().find(|v| id_of(v) == id).or_else(|| old.iter().find(|v| id_of(v) == id))
+            {
                 merged.push(v.clone());
             }
         }
