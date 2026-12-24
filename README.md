@@ -58,7 +58,9 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
 
 You need [Rust](https://rustup.rs) 1.95 or newer and a C linker. No system
 development packages are needed: Horalux talks to the display server in pure
-Rust and loads fontconfig at run time.
+Rust and loads fontconfig at run time. The first build downloads the Rust
+dependencies from crates.io; after that Horalux never uses the network (see
+[Installation](docs/installation.md)).
 
 ```sh
 git clone https://github.com/break-everything-dev/horalux.git
@@ -70,8 +72,10 @@ horalux autostart enable      # start it with every login
 horalux-gui                   # open the settings window (also in your app menu)
 ```
 
-`scripts/install.sh --uninstall` removes it again; `PREFIX` and `DESTDIR` work
-for packagers. See [Installation](docs/installation.md) for details.
+`scripts/install.sh --uninstall` removes what it installed; your settings,
+styles and log stay ([what stays, and how to remove it](docs/installation.md#uninstall)).
+`PREFIX` and `DESTDIR` work for packagers. See [Installation](docs/installation.md)
+for details.
 
 A few more things to try:
 

@@ -14,6 +14,18 @@ into a build folder.
 * To build: [Rust](https://rustup.rs) 1.95 or newer and a C linker (`cc`,
   from `build-essential` on Debian and Ubuntu, `base-devel` on Arch,
   `gcc` on Fedora).
+* For the first build, an internet connection: Cargo downloads Horalux's
+  Rust dependencies from [crates.io](https://crates.io), the Rust package
+  registry (which sees your IP address and which packages are fetched).
+  To build on a machine without one, see
+  [Building without a connection](#building-without-a-connection).
+
+Once installed, Horalux does not use the network: neither the clock nor the
+settings window opens a network connection (they talk only to your display
+server, your session and each other, over local sockets), and nothing is
+collected or sent anywhere. The one exception is a link you click yourself:
+the project page in the settings window's **About** section opens in your
+browser.
 
 ## Install for yourself (recommended)
 
@@ -40,9 +52,13 @@ exists); the installer tells you when that is the case.
 Build as yourself, install as root:
 
 ```text
-cargo build --release --locked
+cargo build --release --locked -p horalux
+cargo build --release --locked -p horalux-gui
 sudo PREFIX=/usr/local scripts/install.sh --no-build
 ```
+
+(Two builds, as `scripts/install.sh` does them: built together, the clock
+would link the system Wayland library that only the settings window needs.)
 
 ## What goes where
 
@@ -78,27 +94,85 @@ horalux restart
 
 ```text
 scripts/install.sh --uninstall                     # or with the PREFIX you installed to
+scripts/install.sh --uninstall --purge             # also delete the log and window state
 ```
 
-This turns autostart off, stops the clock and removes every installed file.
-Your settings stay in `~/.config/horalux/`; delete that folder to forget
-them too.
+This turns your autostart off, stops your clock and removes every file the
+installer put in place (the table above, licences included). It does not
+touch what you made or what the programs keep for you; the script lists
+what exists when it finishes:
+
+| Stays | Where (default) | |
+|---|---|---|
+| Your settings | `~/.config/horalux/` (or `$XDG_CONFIG_HOME/horalux`, or where `HORALUX_CONFIG` points) | delete to forget them |
+| Your own styles | `~/.local/share/horalux/styles/` | delete if you do not want them |
+| The clock's log and the settings window's size, page and appearance | `~/.local/state/horalux/` (`daemon.log`, `daemon.log.old`, `gui.toml`) | `--purge` deletes them |
+| The runtime folder (socket and lock) | `$XDG_RUNTIME_DIR/horalux/`, or `/tmp/horalux-<uid>/` without `XDG_RUNTIME_DIR` | cleared at logout; the `/tmp` one when `/tmp` is cleaned |
+| The application menu's cache | `~/.local/share/applications/mimeinfo.cache` (written by `update-desktop-database`, if your system has it) | shared with other applications; leave it |
+| Empty folders the installer made | for example `~/.local/share/metainfo`, `~/.local/share/licenses` and the completion and icon folders | harmless; delete them if they are empty and you want to |
+| The build | the `target/` folder of your clone, and the crates Cargo downloaded into `~/.cargo/registry` | delete `target/` (or the clone); Cargo's download cache is shared with your other Rust projects |
+
+`horalux config path --all` prints these places for your environment while
+Horalux is still installed.
+
+### Uninstalling an install for every user
+
+An install into `/usr/local` (or any prefix outside your home) is shared by
+every user, but start at login and the running clock belong to each user.
+Before you remove the programs, have every user who uses the clock run
+
+```text
+horalux autostart disable
+horalux stop
+```
+
+then remove the programs as root:
+
+```text
+sudo PREFIX=/usr/local scripts/install.sh --uninstall
+```
+
+The script says what it cannot do for the other users. If a user skipped the
+first step, their `~/.config/systemd/user/horalux.service` (or
+`~/.config/autostart/horalux.desktop`) now points at a program that is gone:
+`systemctl --user disable horalux.service` and deleting those two files
+removes it.
 
 ## Other ways
 
 * **Only the programs:** `cargo install --locked --path crates/horalux` and
   `cargo install --locked --path crates/horalux-gui` put them into
-  `~/.cargo/bin` (no menu entry, icon, man pages or completions).
+  `~/.cargo/bin` (no menu entry, icon, man pages or completions). To remove
+  them, turn autostart off first (it points at the program), then uninstall:
+  `horalux autostart disable && horalux stop && cargo uninstall horalux horalux-gui`.
 * **Trying it out:** `cargo build --release`, then `./target/release/horalux
   start` works without installing. `horalux autostart enable` refuses to run
   from a build folder (`target/`), because the next rebuild, `cargo clean` or
   move would break autostart; install first (or pass `--force` if you really
   mean it).
 
+## Building without a connection
+
+Cargo needs the internet only to download the dependencies. On a machine
+that has a connection, fetch them into Cargo's cache (or vendor them into
+the clone with `cargo vendor`, which prints the configuration to use):
+
+```text
+cargo fetch --locked
+```
+
+Copy `~/.cargo/registry` (or the vendored clone) to the offline machine, and
+build there with Cargo's offline mode:
+
+```text
+CARGO_NET_OFFLINE=true scripts/install.sh
+```
+
 ## For packagers
 
 ```text
-cargo build --release --locked
+cargo build --release --locked -p horalux
+cargo build --release --locked -p horalux-gui
 DESTDIR="$pkgdir" PREFIX=/usr scripts/install.sh --no-build --systemd-unit
 ```
 
