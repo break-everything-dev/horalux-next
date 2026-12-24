@@ -324,8 +324,6 @@ Area: **ci**
     contains a space (see L9).
   * A build of `tools/style-lab`, which is a separate workspace and will rot.
 * **Hygiene gaps:**
-  * No workflow `permissions: contents: read`.
-  * Actions pinned by tag rather than by SHA, and no Dependabot.
   * No `concurrency` cancel.
   * No `rust-toolchain.toml`, so local clippy can differ from CI's 1.97.
 * **Fix:** add an `e2e-x11` job and a `scripts` job (shellcheck plus the

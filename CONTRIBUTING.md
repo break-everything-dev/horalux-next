@@ -109,6 +109,14 @@ If you changed anything that reaches the screen, also run the relevant
 verification script (see below). Say in the pull request which scripts you
 ran.
 
+The workflows run with a read-only token (`permissions: contents: read`) and
+pin every action to a commit, with its version in a comment (`uses:
+owner/action@<commit> # v1.2.3`). `scripts/pin-actions.sh` lists newer
+releases of the same major version; `scripts/pin-actions.sh --write` moves
+the pins to them. Review the action's changes before you commit the result.
+A job that needs more than read access asks for it in its own
+`permissions:` block.
+
 ## Tests
 
 ### Where they live
