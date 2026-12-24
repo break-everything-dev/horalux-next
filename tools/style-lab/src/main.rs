@@ -23,7 +23,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{TimeZone, Utc};
 use horalux_core::config::{
     BinaryLayout, Config, DateFormat, Face, Numerals, Ticks, TimeFormat, WordLayout, WordPrecision,
 };
@@ -305,11 +304,11 @@ fn main() {
         .map(|v| v.iter().filter_map(|s| s.parse().ok()).collect())
         .unwrap_or_else(|| vec![1.0, 2.0]);
     let time = arg_list(&args, "--time").and_then(|v| v.first().cloned()).unwrap_or("10:09:37".into());
-    let hms: Vec<u32> = time.split(':').filter_map(|s| s.parse().ok()).collect();
-    let now = Utc
-        .with_ymd_and_hms(2026, 12, 15, hms[0], *hms.get(1).unwrap_or(&0), *hms.get(2).unwrap_or(&0))
-        .single()
-        .expect("valid time");
+    let hms: Vec<i8> = time.split(':').filter_map(|s| s.parse().ok()).collect();
+    let field = |i: usize| hms.get(i).copied().unwrap_or(0);
+    let now = jiff::civil::DateTime::new(2026, 12, 15, field(0), field(1), field(2), 0)
+        .and_then(|t| jiff::tz::TimeZone::UTC.to_timestamp(t))
+        .expect("--time takes HH:MM[:SS]");
     let anchor = match arg_list(&args, "--anchor").and_then(|v| v.first().cloned()).as_deref() {
         Some("center") => Anchor::Center,
         Some("top-left") => Anchor::TopLeft,

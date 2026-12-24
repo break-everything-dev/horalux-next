@@ -6,6 +6,7 @@ members = [
     "crates/horalux-platform",
     "crates/horalux",
     "crates/horalux-gui",
+    "tools/style-lab",
 ]
 default-members = ["crates/horalux", "crates/horalux-gui"]
 

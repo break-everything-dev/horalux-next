@@ -3118,6 +3118,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "style-lab"
+version = "0.0.0"
+dependencies = [
+ "horalux-core",
+ "horalux-render",
+ "jiff",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"

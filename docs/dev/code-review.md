@@ -322,7 +322,6 @@ Area: **ci**
   * `shellcheck` on `scripts/**/*.sh`.
   * An `install.sh` staging and uninstall test under a `DESTDIR` whose path
     contains a space (see L9).
-  * A build of `tools/style-lab`, which is a separate workspace and will rot.
 * **Hygiene gaps:**
   * No `concurrency` cancel.
   * No `rust-toolchain.toml`, so local clippy can differ from CI's 1.97.

@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 root=$(pwd)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-cargo build --quiet --release --manifest-path tools/style-lab/Cargo.toml
+cargo build --quiet --release --locked -p style-lab
 lab="$CARGO_TARGET_DIR/release/style-lab"
 out=out/lab
 rm -rf "$out"/gallery* "$out/hero"
