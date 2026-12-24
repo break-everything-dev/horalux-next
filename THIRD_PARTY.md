@@ -34,7 +34,7 @@ Rust packaging tooling) produces that file from `Cargo.lock`.
 
 | What | Where | Origin |
 |---|---|---|
-| The 5 × 7 dot-matrix font (`builtin:dotmatrix`) | `crates/horalux-render/src/fonts/dotmatrix_glyphs.rs` | The printable ASCII glyphs follow the classic 5 × 7 character patterns of the Hitachi HD44780 LCD controller (character ROM A00), as found on character LCDs and reproduced in many open-source projects; a few glyphs differ by a dot or two. The descender row (row 7) and the accented letters are Horalux's additions. |
+| The 5 × 7 dot-matrix font (`builtin:dotmatrix`) | `crates/horalux-render/src/fonts/dotmatrix_glyphs.rs` | The printable ASCII glyphs follow the classic 5 × 7 character patterns of the Hitachi HD44780 LCD controller (character ROM A00), as found on character LCDs and reproduced in many open-source projects. Most glyphs are those patterns unchanged and a few differ by a dot or two; about a dozen are redrawn: the comma and `g`, `j`, `p`, `q`, `y`, which drop into the added descender row, and `7`, `@`, `A`, `Y`, `[` and `\`. The descender row (row 7) and the accented letters are Horalux's additions. |
 | The seven-segment font (`builtin:segment`) | `crates/horalux-render/src/fonts/procedural.rs` | Generated from segment geometry in code. |
 | The word clock's letter grid | `crates/horalux-core/src/format/words.rs` (`GRID`) | Horalux's own arrangement of letters. |
 
