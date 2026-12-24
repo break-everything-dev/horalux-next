@@ -112,6 +112,12 @@ fn print_status(out: &Out, s: &StatusInfo, config: &Config) {
     ));
     out.say(format!("  display  {} {} {}", s.backend, out.dim("\u{b7}"), s.environment));
     out.say(format!("  config   {}", pretty_path(std::path::Path::new(&s.config_path))));
+    if s.unsaved {
+        out.say(format!(
+            "  {} Showing unsaved changes: `horalux save` keeps them, `horalux reload` drops them.",
+            out.mark(Mark::Info)
+        ));
+    }
     if let Some(kib) = s.rss_kib {
         out.say(format!("  memory   {:.1} MB", kib as f64 / 1024.0));
     }

@@ -267,3 +267,62 @@ fn style_copy_writes_a_new_style_into_a_fresh_styles_folder() {
     env.run(&["style", "set", "second"]);
     assert_eq!(env.run(&["get", "appearance.style"]).trim(), "second");
 }
+
+#[test]
+fn a_change_can_be_tried_then_kept_or_dropped() {
+    let mut env = Env::new("tryset");
+    // Without a clock there is nothing to try it on.
+    assert!(env.fail(&["set", "--try", "appearance.scale", "2"]).contains("running clock"));
+    env.spawn_daemon(&[]);
+    let tried = env.run(&["set", "--try", "appearance.scale", "2"]);
+    assert!(tried.contains("not saved"), "{tried}");
+    assert_eq!(env.run(&["get", "appearance.scale"]).trim(), "2.0");
+    assert!(!env.read_config().contains("scale"), "not written: {}", env.read_config());
+    assert!(env.run(&["status"]).contains("unsaved changes"));
+    let status: serde_json::Value = serde_json::from_str(&env.run(&["--json", "status"])).unwrap();
+    assert_eq!(status["unsaved"], true);
+    // Dropped: back to the saved settings.
+    env.run(&["reload"]);
+    assert_eq!(env.run(&["get", "appearance.scale"]).trim(), "1.0");
+    assert!(!env.run(&["status"]).contains("unsaved changes"));
+    // Kept.
+    env.run(&["set", "--try", "appearance.scale", "1.5"]);
+    env.run(&["save"]);
+    assert!(env.read_config().contains("scale = 1.5"), "{}", env.read_config());
+    let status: serde_json::Value = serde_json::from_str(&env.run(&["--json", "status"])).unwrap();
+    assert_eq!(status["unsaved"], false);
+    // A value that is not one is refused before anything reaches the screen.
+    assert!(!env.fail(&["set", "--try", "appearance.scale", "huge"]).is_empty());
+    assert!(!env.fail(&["set", "--try", "no.such.key", "1"]).is_empty());
+    assert_eq!(env.run(&["get", "appearance.scale"]).trim(), "1.5");
+}
+
+#[test]
+fn tokens_paths_and_style_filters_on_the_command_line() {
+    let env = Env::new("cliparity");
+    env.write_config("[clock]\ntimezone = \"UTC\"\nlocale = \"en_US\"\n");
+    let tokens = env.run(&["config", "tokens"]);
+    assert!(tokens.contains("%{fuzzy}") && tokens.contains("As people say it"), "{tokens}");
+    assert!(tokens.contains("Patterns to start from"), "{tokens}");
+    let json: serde_json::Value = serde_json::from_str(&env.run(&["--json", "config", "tokens"])).unwrap();
+    let year = json["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["tokens"].as_array().unwrap())
+        .find(|t| t["token"] == "%Y")
+        .unwrap();
+    assert_eq!(year["now"].as_str().unwrap().len(), 4, "{year}");
+    // Every place, with the real folders of this environment.
+    let paths = env.run(&["config", "path", "--all"]);
+    for want in ["config/horalux/config.toml", "data/horalux/styles", "state/horalux", "rt"] {
+        assert!(paths.contains(want), "{want}: {paths}");
+    }
+    assert_eq!(env.run(&["config", "path"]).trim(), env.config_path().display().to_string());
+    // A filter narrows the list; nothing matching is said plainly.
+    let dark = env.run(&["style", "list", "nord"]);
+    assert!(dark.contains("nord") && !dark.contains("glass"), "{dark}");
+    let none = env.output(&["style", "list", "no-such-thing-at-all"]);
+    assert!(none.status.success());
+    assert!(String::from_utf8_lossy(&none.stderr).contains("No matching styles"), "{none:?}");
+}

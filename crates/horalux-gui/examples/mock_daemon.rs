@@ -78,6 +78,7 @@ impl Mock {
             showing_on: if self.visible() { vec!["DP-1".into()] } else { vec![] },
             rss_kib: Some(7_412),
             warnings: Vec::new(),
+            unsaved: false,
         }
     }
 

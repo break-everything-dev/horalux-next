@@ -193,6 +193,10 @@ pub struct StatusInfo {
     /// Warnings worth showing to the user (config problems, missing font ...).
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// What is on screen differs from the saved settings: a change tried
+    /// with `horalux set --try`, or the settings window's live preview.
+    #[serde(default)]
+    pub unsaved: bool,
 }
 
 /// Something the daemon pushes to subscribers.

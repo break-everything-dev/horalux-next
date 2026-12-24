@@ -153,6 +153,43 @@ pub fn set(out: &Out, edits: &[(String, String)]) -> Result<i32> {
     Ok(0)
 }
 
+/// `set --try KEY VALUE`: show a change without saving it.
+pub fn try_set(out: &Out, key: &str, value: &str) -> Result<i32> {
+    let Some(mut c) = crate::client::connect()? else {
+        bail!(
+            "`set --try` needs the running clock (start it with `horalux start`); without it, `set` edits the file"
+        );
+    };
+    let mut config = match c.request(Request::GetConfig)? {
+        Response::Config { config, .. } => *config,
+        other => return Err(unexpected(&other).into()),
+    };
+    let mut warnings = settings::set(&mut config, key, value, &local_styles())?;
+    match c.request(Request::SetConfig { config: Box::new(config), transient: true })? {
+        Response::Config { config, warnings: w } => {
+            warnings.extend(w);
+            out.warnings(&warnings);
+            let shown = config.get_key(key).map(|v| settings::display_value(&v)).unwrap_or_default();
+            out.say(format!("{key} = {shown}   (on screen, not saved)"));
+        }
+        other => return Err(unexpected(&other).into()),
+    }
+    out.note(out.dim("Keep it: horalux save   Go back: horalux reload"));
+    Ok(0)
+}
+
+/// `save`: save what the clock shows now.
+pub fn save(out: &Out) -> Result<i32> {
+    let mut c = crate::client::require()?;
+    match c.request(Request::Save)? {
+        Response::Ok => {
+            out.say(format!("Saved to {}.", pretty_path(&paths::config_file())));
+            Ok(0)
+        }
+        other => Err(unexpected(&other).into()),
+    }
+}
+
 /// `get [KEY]`.
 pub fn get(out: &Out, key: Option<&str>) -> Result<i32> {
     let config = Target::open()?.config()?;
@@ -192,10 +229,22 @@ pub fn reset(out: &Out, key: Option<&str>) -> Result<i32> {
 /// `style list|set|show`.
 pub fn style(out: &Out, action: StyleAction) -> Result<i32> {
     match action {
-        StyleAction::List => {
+        StyleAction::List { filter } => {
             let mut target = Target::open()?;
             let current = target.config()?.appearance.style;
-            let styles = target.styles()?;
+            let mut styles = target.styles()?;
+            if let Some(f) = filter.map(|f| f.to_lowercase()) {
+                styles.retain(|s| {
+                    [s.id.as_str(), s.name.as_str(), s.description.as_str()]
+                        .into_iter()
+                        .chain(s.tags.iter().map(String::as_str))
+                        .any(|t| t.to_lowercase().contains(&f))
+                });
+                if styles.is_empty() && !out.json {
+                    out.note("No matching styles.");
+                    return Ok(0);
+                }
+            }
             if out.json {
                 return out.print_json(&styles).map(|()| 0);
             }

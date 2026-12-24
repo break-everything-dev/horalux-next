@@ -110,7 +110,14 @@ pub enum Command {
         /// The new value.
         #[arg(allow_hyphen_values = true)]
         value: String,
+        /// Show the change on screen without saving it: `horalux save` keeps
+        /// what is shown, `horalux reload` goes back to the saved settings.
+        /// Needs the running clock.
+        #[arg(long = "try")]
+        try_it: bool,
     },
+    /// Save what the clock shows now (changes tried with `set --try`).
+    Save,
     /// Print a setting, or every setting.
     Get {
         /// Dotted key; all keys when absent.
@@ -275,7 +282,15 @@ pub struct DaemonArgs {
 #[derive(Debug, Subcommand)]
 pub enum ConfigAction {
     /// Print the path of the config file.
-    Path,
+    Path {
+        /// Every place Horalux keeps files: settings, your styles, the log and
+        /// window state, the runtime folder and the autostart files.
+        #[arg(long)]
+        all: bool,
+    },
+    /// List the tokens a custom pattern (clock.custom) can use, with what
+    /// each shows right now, and patterns to start from.
+    Tokens,
     /// Print the settings in effect as TOML.
     Show {
         /// Print the defaults instead.
@@ -298,7 +313,11 @@ pub enum ConfigAction {
 #[derive(Debug, Subcommand)]
 pub enum StyleAction {
     /// List the styles (built-in and yours).
-    List,
+    List {
+        /// Only styles whose id, name, description or tags contain this text
+        /// (case-insensitive), such as "dark" or "retro".
+        filter: Option<String>,
+    },
     /// Use a style.
     Set {
         /// Style id from `horalux style list`.

@@ -114,6 +114,14 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
   screen, and `horalux status` warns until a later save works (the next
   change, or `horalux stop`, saves everything still pending).
 
+`horalux set --try KEY VALUE` / `horalux save`
+: Try a change without saving it: the clock shows it at once, but the file
+  is not written. `horalux save` keeps what the clock shows; `horalux
+  reload` goes back to the saved settings (so does a restart). `horalux
+  status` says when unsaved changes are on screen. Needs the running clock;
+  a plain `set` (or the settings window's **Apply**) saves as usual and
+  replaces whatever was being tried.
+
 `horalux get [KEY]`
 : Print one setting, or all of them (`--json` for the whole configuration).
 
@@ -147,8 +155,9 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 : Always on screen, or shown every `--every` (aligned to the clock: every
   5 minutes means :00, :05, :10 ...) for `--for`, fading in and out.
 
-`horalux style list` / `style set ID` / `style show ID` / `style copy ID NEW_ID [--force]`
-: The styles (built-in and yours, the current one marked), choose one, print
+`horalux style list [FILTER]` / `style set ID` / `style show ID` / `style copy ID NEW_ID [--force]`
+: The styles (built-in and yours, the current one marked; a filter keeps
+  those whose id, name, description or tags contain it), choose one, print
   one's definition, or copy one into your styles folder as a starting point
   for your own: `horalux style copy glass mine` writes `mine.toml` there
   (making the folder if needed; `--force` replaces an existing file) and
@@ -161,8 +170,16 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 
 ### The config file
 
-`horalux config path`
-: Where the config file is.
+`horalux config path [--all]`
+: Where the config file is. With `--all`, every place Horalux keeps files:
+  the settings file, your styles folder, the state folder (the clock's log
+  and the settings window's preferences), the runtime folder and the
+  autostart files, with the real paths for your environment.
+
+`horalux config tokens`
+: Every token a custom pattern (`clock.custom`) can use, what it means and
+  what it shows right now, and ready-made patterns to start from (the
+  settings window's **All tokens** sheet).
 
 `horalux config show [--defaults]`
 : The settings in effect (or the defaults) as TOML.

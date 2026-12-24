@@ -510,6 +510,7 @@ impl Daemon {
             showing_on,
             rss_kib: rss_kib(),
             warnings,
+            unsaved: self.configs.live != self.configs.persistent,
         }
     }
 

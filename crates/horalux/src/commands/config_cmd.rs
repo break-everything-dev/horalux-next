@@ -16,10 +16,12 @@ use crate::settings;
 /// Run a `config` action.
 pub fn run(out: &Out, action: ConfigAction) -> Result<i32> {
     match action {
-        ConfigAction::Path => {
+        ConfigAction::Path { all: false } => {
             crate::output::outln!("{}", paths::config_file().display());
             Ok(0)
         }
+        ConfigAction::Path { all: true } => all_paths(out),
+        ConfigAction::Tokens => tokens(out),
         ConfigAction::Show { defaults } => {
             let config = if defaults { Config::default() } else { Target::open()?.config()? };
             if out.json {
@@ -54,6 +56,87 @@ pub fn run(out: &Out, action: ConfigAction) -> Result<i32> {
             Ok(0)
         }
     }
+}
+
+/// Every place Horalux keeps files, as `(what, path, note)`.
+pub fn places() -> Vec<(&'static str, std::path::PathBuf, &'static str)> {
+    vec![
+        ("settings file", paths::config_file(), "your settings"),
+        ("your styles", paths::user_styles_dir(), "style files you wrote or copied"),
+        (
+            "state",
+            paths::state_dir(),
+            "the clock's log (daemon.log) and the settings window's size and page (gui.toml)",
+        ),
+        ("runtime", paths::runtime_dir(), "socket and lock while the clock runs; cleared at logout"),
+        ("autostart", paths::systemd_user_unit(), "systemd user unit, when autostart uses systemd"),
+        ("autostart", paths::autostart_entry(), "XDG autostart entry, when autostart does not use systemd"),
+    ]
+}
+
+/// `config path --all`.
+fn all_paths(out: &Out) -> Result<i32> {
+    let places = places();
+    if out.json {
+        let list: Vec<serde_json::Value> = places
+            .iter()
+            .map(|(what, path, note)| serde_json::json!({ "what": what, "path": path, "note": note }))
+            .collect();
+        return out.print_json(&list).map(|()| 0);
+    }
+    let width = places.iter().map(|(w, _, _)| w.len()).max().unwrap_or(0);
+    for (what, path, note) in &places {
+        crate::output::outln!("{what:width$}  {}  {}", path.display(), out.dim(note));
+    }
+    Ok(0)
+}
+
+/// `config tokens`: every pattern token, what it means and shows now, and
+/// the ready-made patterns (the settings window's cheat-sheet).
+fn tokens(out: &Out) -> Result<i32> {
+    use horalux_core::format::{self, help};
+    let clock = Target::open()?.config()?.clock;
+    let now = jiff::Timestamp::now();
+    if out.json {
+        let groups: Vec<serde_json::Value> = help::GROUPS
+            .iter()
+            .map(|g| {
+                let tokens: Vec<serde_json::Value> = g
+                    .tokens
+                    .iter()
+                    .map(|(t, m)| serde_json::json!({ "token": t, "meaning": m, "now": format::format(t, &clock, now) }))
+                    .collect();
+                serde_json::json!({ "group": g.title, "tokens": tokens })
+            })
+            .collect();
+        let examples: Vec<serde_json::Value> = help::EXAMPLES
+            .iter()
+            .map(|(n, p)| serde_json::json!({ "name": n, "pattern": p, "now": format::format(p, &clock, now) }))
+            .collect();
+        return out.print_json(&serde_json::json!({ "groups": groups, "examples": examples })).map(|()| 0);
+    }
+    let width = help::GROUPS.iter().flat_map(|g| g.tokens).map(|(t, _)| t.len()).max().unwrap_or(0);
+    let mwidth =
+        help::GROUPS.iter().flat_map(|g| g.tokens).map(|(_, m)| m.chars().count()).max().unwrap_or(0);
+    for g in help::GROUPS {
+        crate::output::outln!("{}", out.bold(g.title));
+        for (t, m) in g.tokens {
+            let pad = mwidth.saturating_sub(m.chars().count());
+            crate::output::outln!(
+                "  {t:width$}  {m}{}  {}",
+                " ".repeat(pad),
+                out.dim(&format::format(t, &clock, now))
+            );
+        }
+        crate::output::outln!("");
+    }
+    crate::output::outln!("{}", out.bold("Patterns to start from"));
+    for (n, p) in help::EXAMPLES {
+        let shown = format::format(p, &clock, now).replace('\n', " / ");
+        crate::output::outln!("  {n}: {p}  {}", out.dim(&shown));
+    }
+    out.note(out.dim("Use one with: horalux set clock.custom 'PATTERN'   (\\n starts a new line)"));
+    Ok(0)
 }
 
 /// Every key as a Markdown table (the body of `docs/configuration.md`).
