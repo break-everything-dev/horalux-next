@@ -125,6 +125,8 @@ pub struct HoraluxApp {
     pub(crate) toasts: Vec<Toast>,
     pub(crate) autostart: Option<bool>,
     pub(crate) autostart_busy: bool,
+    /// A stop or restart is running.
+    pub(crate) daemon_busy: bool,
     pub(crate) ui: PagesUi,
     pub(crate) backdrop: Backdrop,
     pub(crate) closing: Closing,
@@ -188,6 +190,7 @@ impl HoraluxApp {
             toasts: Vec::new(),
             autostart: None,
             autostart_busy: false,
+            daemon_busy: false,
             ui: PagesUi::default(),
             backdrop,
             closing: Closing::No,
@@ -276,6 +279,17 @@ impl HoraluxApp {
     pub(crate) fn run_task(&mut self, ctx: &egui::Context, task: Task) {
         match task {
             Task::StartDaemon => {
+                self.starting_since = Some(Instant::now());
+                self.session.set_starting(true);
+            }
+            Task::StopDaemon => {
+                self.daemon_busy = true;
+                // Stopped on purpose: do not start it again on disconnect.
+                self.start_attempted = true;
+            }
+            Task::RestartDaemon => {
+                self.daemon_busy = true;
+                self.start_attempted = true;
                 self.starting_since = Some(Instant::now());
                 self.session.set_starting(true);
             }
@@ -453,6 +467,27 @@ impl HoraluxApp {
                 self.starting_since = None;
                 self.session.disconnected(e.clone());
                 self.toast(format!("Couldn't start Horalux. {e}"), ToastKind::Error);
+            }
+            (Task::StopDaemon, result) => {
+                self.daemon_busy = false;
+                match result {
+                    Ok(_) => self.toast(
+                        "Horalux stopped. Start it again from here or with horalux start.",
+                        ToastKind::Info,
+                    ),
+                    Err(e) => self.toast(format!("Couldn't stop Horalux. {e}"), ToastKind::Error),
+                }
+            }
+            (Task::RestartDaemon, Ok(_)) => {
+                self.daemon_busy = false;
+                self.worker.send(Command::ReconnectNow);
+                self.toast("Horalux restarted.", ToastKind::Info);
+            }
+            (Task::RestartDaemon, Err(e)) => {
+                self.daemon_busy = false;
+                self.starting_since = None;
+                self.session.disconnected(e.clone());
+                self.toast(format!("Couldn't restart Horalux. {e}"), ToastKind::Error);
             }
             (Task::AutostartStatus, Ok(out)) => {
                 self.autostart_busy = false;

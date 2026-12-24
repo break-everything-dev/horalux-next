@@ -16,6 +16,10 @@ use crate::theme::Appearance;
 pub enum Task {
     /// `horalux start`: start the daemon and wait until it answers.
     StartDaemon,
+    /// `horalux stop`.
+    StopDaemon,
+    /// `horalux restart`: stop the daemon and start it again.
+    RestartDaemon,
     /// `horalux autostart enable`.
     EnableAutostart,
     /// `horalux autostart disable`.
@@ -29,6 +33,8 @@ impl Task {
     pub fn args(self) -> &'static [&'static str] {
         match self {
             Self::StartDaemon => &["start"],
+            Self::StopDaemon => &["stop"],
+            Self::RestartDaemon => &["restart"],
             Self::EnableAutostart => &["autostart", "enable"],
             Self::DisableAutostart => &["autostart", "disable"],
             Self::AutostartStatus => &["--json", "autostart", "status"],
@@ -39,6 +45,8 @@ impl Task {
     pub fn label(self) -> &'static str {
         match self {
             Self::StartDaemon => "start Horalux",
+            Self::StopDaemon => "stop Horalux",
+            Self::RestartDaemon => "restart Horalux",
             Self::EnableAutostart => "turn on start at login",
             Self::DisableAutostart => "turn off start at login",
             Self::AutostartStatus => "check start at login",
@@ -189,6 +197,14 @@ mod tests {
         prefs.save(&path);
         assert_eq!(GuiPrefs::load(&path), prefs);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn daemon_tasks_are_the_matching_commands() {
+        assert_eq!(Task::StartDaemon.args(), ["start"]);
+        assert_eq!(Task::StopDaemon.args(), ["stop"]);
+        assert_eq!(Task::RestartDaemon.args(), ["restart"]);
+        assert_eq!(Task::RestartDaemon.label(), "restart Horalux");
     }
 
     #[test]

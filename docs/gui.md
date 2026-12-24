@@ -1,10 +1,12 @@
 # The settings window
 
 `horalux-gui` (or `horalux gui`, or **Horalux** in your application menu)
-opens a window for every setting of the on-screen clock. It is a settings
+opens a window for the settings of the on-screen clock. It is a settings
 window like the pages of KDE System Settings: open it, change things, apply,
 close it. Nothing of it stays running afterwards; the clock itself is drawn by
-the Horalux daemon, which the window controls.
+the Horalux daemon, which the window controls. A few jobs that are not
+settings are done in a terminal instead; see
+[Only on the command line](#only-on-the-command-line).
 
 ![The Clock page in the dark theme](_static/gui/clock-dark.png)
 
@@ -151,7 +153,10 @@ settings.
 * **Background clock**: whether it runs, its version, the display backend
   (`layer-shell` on KDE Plasma and other wlroots-style compositors, `x11` or
   `xwayland` elsewhere), whether it is on screen, and how much memory it uses.
-  **Start Horalux** appears when it is not running.
+  **Start Horalux** appears when it is not running; while it runs,
+  **Restart** stops it and starts it again (after an update, for example) and
+  **Stop** stops it until you start it again or log in again with **Start at
+  login** on.
 * **Start at login** runs `horalux autostart enable` or `disable` (see
   [](autostart.md)).
 * **Files**: open the settings file, its folder, or your styles folder; after
@@ -159,6 +164,22 @@ settings.
 * **This window**: follow the system's light or dark appearance, or choose
   one.
 * **About**: version, licence and links.
+
+## Only on the command line
+
+The window covers every setting and the everyday controls (start, stop,
+restart, show, hide, flash). These jobs are done with `horalux` in a terminal
+(see [](cli.md)):
+
+| Job | Command |
+|---|---|
+| Find out why the clock does not appear (session, compositor, fonts, autostart) | `horalux doctor` |
+| Save a picture of the clock to a file | `horalux preview --out FILE [--style ID] [--scale N]` |
+| Print a style, or copy one into your styles folder to start your own | `horalux style show ID`, `horalux style copy ID NEW_ID` |
+| Reset one setting or one section (the window's **Defaults** resets everything; font and colours have their own reset buttons) | `horalux reset KEY` |
+| Check the settings file, or print the settings in effect or the defaults | `horalux config check`, `horalux config show [--defaults]` |
+| Choose how autostart works (an XDG entry instead of systemd, without starting now, from a build folder) and see whether the unit is out of date | `horalux autostart enable --xdg`, `--no-start`, `--force`; `horalux autostart status` |
+| Flash the clock for a time given on the spot (**Flash now** uses the **For** setting) | `horalux flash 10s` |
 
 ## Looks
 

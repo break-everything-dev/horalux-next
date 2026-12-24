@@ -132,6 +132,32 @@ impl HoraluxApp {
             ui.painter().circle_filled(r.center(), 4.5, dot);
             ui.label(RichText::new(headline).font(font::title()).color(tokens.text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if matches!(link, Link::Online { .. }) {
+                    // Right to left: Stop ends up rightmost.
+                    let idle = !self.daemon_busy;
+                    if widgets::button_enabled(ui, tokens, Kind::Secondary, Some(Icon::Power), "Stop", idle)
+                        .on_hover_text(
+                            "Stop the clock. It starts again when you press Start Horalux, \
+                             or at the next login if Start at login is on.",
+                        )
+                        .clicked()
+                    {
+                        self.run_task(ctx, Task::StopDaemon);
+                    }
+                    if widgets::button_enabled(
+                        ui,
+                        tokens,
+                        Kind::Secondary,
+                        Some(Icon::Revert),
+                        "Restart",
+                        idle,
+                    )
+                    .on_hover_text("Stop the clock and start it again, for example after an update.")
+                    .clicked()
+                    {
+                        self.run_task(ctx, Task::RestartDaemon);
+                    }
+                }
                 if !matches!(link, Link::Online { .. }) {
                     let starting = matches!(link, Link::Connecting { starting: true });
                     if widgets::button_enabled(
