@@ -100,8 +100,8 @@ WantedBy=graphical-session.target
 ```
 
 * `Restart=on-failure` restarts the daemon when it exits with status 75
-  (display lost) or crashes; five failed starts within two minutes stop the
-  retries. Status 78 (a configuration problem such as an unknown backend or
+  (display lost) or crashes, every 3 seconds; ten starts within two minutes
+  (`StartLimitBurst=10`) stop the retries. Status 78 (a configuration problem such as an unknown backend or
   an unsafe runtime directory, see `horalux doctor`) is not retried: a
   restart cannot fix it.
 * The sandboxing options need no user namespaces, so they work in every

@@ -30,8 +30,12 @@ the Horalux daemon, which the window controls.
   Discarding restores the saved settings on screen before the window closes.
 * **Changes made elsewhere show up live.** If you run `horalux set …` in a
   terminal, or edit the file and run `horalux reload`, the window updates
-  immediately. (Should that happen while the window has unsaved changes, the
-  daemon's settings win and the window tells you so.)
+  immediately. Should that happen while the window has unsaved changes, the
+  window keeps your unsaved edits on top of the new settings: settings you
+  did not touch take the new values, and where both sides changed the same
+  setting your edit is kept and the window lists those settings. **Apply**
+  then saves the window's values, including over the change made elsewhere;
+  **Revert** takes the new saved settings instead.
 
 The preview's backdrop can be switched with the buttons in its top-right
 corner: an abstract wallpaper, a dark desktop, a light desktop, or a
