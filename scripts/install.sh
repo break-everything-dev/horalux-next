@@ -13,6 +13,8 @@
 #                    PREFIX/lib/systemd/user (for packages; users run
 #                    `horalux autostart enable` instead)
 #   --uninstall      remove the installed files (your settings stay)
+#   --purge          with --uninstall: also delete the clock's log and the
+#                    settings window's preferences (settings and styles stay)
 #   -h, --help       this text
 #
 # Packagers: DESTDIR=/tmp/pkg PREFIX=/usr scripts/install.sh --no-build
@@ -29,6 +31,7 @@ DESTDIR=${DESTDIR:-}
 BUILD=1
 UNIT=0
 MODE=install
+PURGE=0
 
 # The comment block at the top of this file, up to the first line of code.
 usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; }
@@ -40,6 +43,7 @@ while [ $# -gt 0 ]; do
         --no-build) BUILD=0 ;;
         --systemd-unit) UNIT=1 ;;
         --uninstall) MODE=uninstall ;;
+        --purge) PURGE=1 ;;
         -h | --help) usage; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
@@ -117,9 +121,31 @@ refresh_caches() {
     fi
 }
 
+# The XDG folder in $1 if it holds an absolute path, else ~/$2 (as the
+# programs resolve it).
+xdg_dir() {
+    case $1 in
+        /*) printf '%s' "$1" ;;
+        *) printf '%s' "$HOME/$2" ;;
+    esac
+}
+
+if [ "$PURGE" = 1 ] && [ "$MODE" != uninstall ]; then
+    echo "--purge goes with --uninstall (see --help)" >&2
+    exit 2
+fi
+
 if [ "$MODE" = uninstall ]; then
-    if [ -z "$DESTDIR" ] && [ -x "$BIN/horalux" ]; then
-        # Autostart would point at the program that is about to go.
+    # Removing a copy for every user (as root, or outside your home): the
+    # per-user autostart files and running clocks belong to each user.
+    SHARED=0
+    [ "$(id -u)" = 0 ] && SHARED=1
+    case $PREFIX/ in
+        "${HOME:-/nonexistent}"/*) ;;
+        *) SHARED=1 ;;
+    esac
+    if [ -z "$DESTDIR" ] && [ "$(id -u)" != 0 ] && [ -x "$BIN/horalux" ]; then
+        # Your own autostart would point at the program that is about to go.
         "$BIN/horalux" --quiet autostart disable >/dev/null 2>&1 || true
         "$BIN/horalux" --quiet stop >/dev/null 2>&1 || true
     fi
@@ -138,7 +164,35 @@ if [ "$MODE" = uninstall ]; then
     echo "removed the man pages from $MAN"
     rmdir -- "$LICENSES" 2>/dev/null || true
     refresh_caches
-    echo "Horalux is uninstalled. Your settings stay in ~/.config/horalux (delete it to forget them)."
+    [ -n "$DESTDIR" ] && exit 0
+    if [ "$SHARED" = 1 ]; then
+        echo "Removed Horalux from $PREFIX. Each user's own files are not touched:"
+        echo "  - anyone who turned on start at login still has ~/.config/systemd/user/horalux.service"
+        echo "    or ~/.config/autostart/horalux.desktop, which now points at a program that is gone;"
+        echo "    remove it with: systemctl --user disable horalux.service, then delete those two files"
+        echo "  - a clock that is running keeps running until its user logs out"
+        echo "  - settings, styles, log and window state in each home folder stay"
+        echo "    (~/.config/horalux, ~/.local/share/horalux, ~/.local/state/horalux)"
+        echo "Next time, have each user run 'horalux autostart disable' and 'horalux stop' first."
+        exit 0
+    fi
+    STATE=$(xdg_dir "${XDG_STATE_HOME:-}" .local/state)/horalux
+    if [ "$PURGE" = 1 ]; then
+        for f in "$STATE/daemon.log" "$STATE/daemon.log.old" "$STATE/gui.toml"; do
+            if [ -e "$f" ]; then rm -f -- "$f" && echo "removed $f"; fi
+        done
+        rmdir -- "$STATE" 2>/dev/null || true
+    fi
+    echo "Horalux is uninstalled. What stays, if it exists (delete it to remove everything):"
+    CONFIG_DIR=$(xdg_dir "${XDG_CONFIG_HOME:-}" .config)/horalux
+    if [ -n "${HORALUX_CONFIG:-}" ]; then CONFIG_DIR=$(dirname -- "$HORALUX_CONFIG"); fi
+    STYLES=$(xdg_dir "${XDG_DATA_HOME:-}" .local/share)/horalux/styles
+    [ -e "$CONFIG_DIR" ] && echo "  your settings:          $CONFIG_DIR"
+    [ -e "$STYLES" ] && echo "  your styles:            $STYLES"
+    [ -e "$STATE" ] && echo "  log and window state:   $STATE   (--purge removes it)"
+    BUILT=${CARGO_TARGET_DIR:-$ROOT/target}
+    [ -e "$BUILT" ] && echo "  the build folder:       $BUILT   (and Cargo's download cache in ~/.cargo)"
+    echo "Folders the installer made under $PREFIX stay if they are now empty; see docs/installation.md."
     exit 0
 fi
 
@@ -155,6 +209,8 @@ if [ "$BUILD" = 1 ]; then
         echo "run this script again." >&2
         exit 1
     fi
+    echo "Building Horalux. The first build downloads its Rust dependencies from crates.io"
+    echo "(docs/installation.md says how to build without a connection)."
     # Two builds on purpose: cargo unifies features across the packages of one
     # build, and the GUI's windowing needs the system libwayland. Built alone,
     # the daemon keeps its pure-Rust Wayland client and no extra libraries.
