@@ -56,6 +56,7 @@ With the default prefix `~/.local` (or the `PREFIX` you chose):
 | Software-centre description | `share/metainfo/io.github.break_everything_dev.horalux.metainfo.xml` |
 | Man pages | `share/man/man1/horalux.1`, `horalux-*.1` |
 | Completions | `share/bash-completion/completions/horalux`, `share/zsh/site-functions/_horalux`, `share/fish/vendor_completions.d/horalux.fish` |
+| Licences | `share/licenses/horalux/` (Horalux's MIT licence, `THIRD_PARTY.md`, and the OFL licences of the fonts built into the programs) |
 
 Outside `/usr` and `/usr/local`, the menu entry runs the programs by their
 full path, so it works even when `~/.local/bin` is not on your session's

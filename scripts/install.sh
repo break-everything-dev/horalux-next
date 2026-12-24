@@ -63,6 +63,7 @@ fi
 BIN=$DESTDIR$PREFIX/bin
 SHARE=$DESTDIR$PREFIX/share
 MAN=$SHARE/man/man1
+LICENSES=$SHARE/licenses/horalux
 UNIT_FILE=$DESTDIR$PREFIX/lib/systemd/user/horalux.service
 
 # Every file an install puts in place, one per line (never word-split).
@@ -77,6 +78,10 @@ installed_files() {
         "$SHARE/bash-completion/completions/horalux" \
         "$SHARE/zsh/site-functions/_horalux" \
         "$SHARE/fish/vendor_completions.d/horalux.fish" \
+        "$LICENSES/LICENSE" \
+        "$LICENSES/THIRD_PARTY.md" \
+        "$LICENSES/LICENSE-Inter.txt" \
+        "$LICENSES/OFL-DM-Sans-DM-Mono.txt" \
         "$UNIT_FILE"
 }
 
@@ -130,6 +135,7 @@ if [ "$MODE" = uninstall ]; then
     done
     set -f
     echo "removed the man pages from $MAN"
+    rmdir -- "$LICENSES" 2>/dev/null || true
     refresh_caches
     echo "Horalux is uninstalled. Your settings stay in ~/.config/horalux (delete it to forget them)."
     exit 0
@@ -169,6 +175,12 @@ chmod 644 "$SHARE/applications/$APP_ID.desktop"
 install -Dm644 "$ROOT/dist/$APP_ID.svg" "$SHARE/icons/hicolor/scalable/apps/$APP_ID.svg"
 install -Dm644 "$ROOT/dist/$APP_ID.png" "$SHARE/icons/hicolor/128x128/apps/$APP_ID.png"
 install -Dm644 "$ROOT/dist/$APP_ID.metainfo.xml" "$SHARE/metainfo/$APP_ID.metainfo.xml"
+# The licences travel with the programs: MIT for the code, OFL-1.1 for the
+# fonts compiled into both programs.
+install -Dm644 "$ROOT/LICENSE" "$LICENSES/LICENSE"
+install -Dm644 "$ROOT/THIRD_PARTY.md" "$LICENSES/THIRD_PARTY.md"
+install -Dm644 "$ROOT/crates/horalux-render/assets/fonts/LICENSE-Inter.txt" "$LICENSES/LICENSE-Inter.txt"
+install -Dm644 "$ROOT/crates/horalux-gui/assets/fonts/OFL.txt" "$LICENSES/OFL-DM-Sans-DM-Mono.txt"
 if [ "$UNIT" = 1 ]; then
     mkdir -p "$(dirname -- "$UNIT_FILE")"
     sed "s|@HORALUX_BIN@|$(sed_escape "$PREFIX/bin/horalux")|g" "$ROOT/dist/horalux.service" >"$UNIT_FILE"

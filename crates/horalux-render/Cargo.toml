@@ -4,7 +4,8 @@ description = "Software renderer for Horalux: fonts, clock faces, styles and eff
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The code is MIT; the Inter subset in assets/fonts is OFL-1.1 (see THIRD_PARTY.md).
+license = "MIT AND OFL-1.1"
 authors.workspace = true
 repository.workspace = true
 publish = false

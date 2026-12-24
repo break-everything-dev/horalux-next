@@ -96,6 +96,8 @@ jobs:
           DESTDIR="$RUNNER_TEMP/stage" PREFIX=/usr scripts/install.sh --no-build
           test -x "$RUNNER_TEMP/stage/usr/bin/horalux"
           test -x "$RUNNER_TEMP/stage/usr/bin/horalux-gui"
+          test -f "$RUNNER_TEMP/stage/usr/share/licenses/horalux/LICENSE"
+          test -f "$RUNNER_TEMP/stage/usr/share/licenses/horalux/LICENSE-Inter.txt"
 
   desktop:
     name: overlays on real compositors (Xvfb + Openbox + picom, sway)

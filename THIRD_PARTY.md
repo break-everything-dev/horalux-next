@@ -1,9 +1,17 @@
 # Third-party material
 
-Horalux is MIT-licensed. This file lists everything in the repository that
-was written by someone else, or adapted from someone else's work, with its
+Horalux's code is MIT-licensed; the fonts it bundles are under the SIL Open
+Font License 1.1. This file lists everything in the repository that was
+written by someone else, or adapted from someone else's work, with its
 licence. Rust crate dependencies are listed by `cargo deny list` and checked
 in CI against the allow-list in `deny.toml`.
+
+`scripts/install.sh` installs this file, Horalux's licence and the font
+licences into `share/licenses/horalux/`. Anyone who redistributes built
+programs (a package, an archive) must also ship the licence notices of the
+Rust crates compiled into them, as their MIT, BSD, ISC, Zlib, Unicode and
+Apache licences require; `cargo about generate` (or the distribution's usual
+Rust packaging tooling) produces that file from `Cargo.lock`.
 
 ## Code
 

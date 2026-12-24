@@ -4,7 +4,8 @@ description = "Settings window for the Horalux on-screen clock"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The code is MIT; DM Sans and DM Mono in assets/fonts is OFL-1.1 (see THIRD_PARTY.md).
+license = "MIT AND OFL-1.1"
 authors.workspace = true
 repository.workspace = true
 publish = false
