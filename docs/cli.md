@@ -145,11 +145,13 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 : Always on screen, or shown every `--every` (aligned to the clock: every
   5 minutes means :00, :05, :10 ...) for `--for`, fading in and out.
 
-`horalux style list` / `style set ID` / `style show ID`
-: The styles (built-in and yours, the current one marked), choose one, or
-  print one's definition as a starting point for your own:
-  `horalux style show glass > ~/.local/share/horalux/styles/mine.toml`, edit,
-  then `horalux style set mine`.
+`horalux style list` / `style set ID` / `style show ID` / `style copy ID NEW_ID [--force]`
+: The styles (built-in and yours, the current one marked), choose one, print
+  one's definition, or copy one into your styles folder as a starting point
+  for your own: `horalux style copy glass mine` writes `mine.toml` there
+  (making the folder if needed; `--force` replaces an existing file) and
+  prints its path; edit it, then `horalux style set mine`. A running clock
+  loads the copy at once; after editing, `horalux reload` loads the changes.
 
 `horalux font list [FILTER]` / `font set FAMILY`
 : Installed font families (plus the built-in `builtin:*` fonts), and use one

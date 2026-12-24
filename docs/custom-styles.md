@@ -20,6 +20,17 @@ style's **id**, the value of `appearance.style`. A user style with the same id
 as a built-in replaces it. A broken file is reported (by `horalux config check`
 and in the daemon's log) and skipped; the clock keeps running.
 
+The quickest start is a copy of a style you like:
+
+```console
+$ horalux style copy glass mine
+Wrote ~/.local/share/horalux/styles/mine.toml
+```
+
+That creates the styles folder if it does not exist yet. Edit the file, run
+`horalux reload` (or press **Reload** in the settings window), and choose it
+with `horalux style set mine`.
+
 Every key is optional: a style only states what differs from the defaults
 below. Sizes are logical pixels at `appearance.scale = 1`; Horalux scales
 everything for `appearance.scale` and for HiDPI outputs.

@@ -210,9 +210,13 @@ pub fn style(out: &Out, action: StyleAction) -> Result<i32> {
                     out.dim(&s.tags.join(", "))
                 ));
             }
-            out.note(out.dim("Use one with: horalux style set ID   (your own: horalux style show ID > ~/.local/share/horalux/styles/mine.toml)"));
+            out.note(out.dim(&format!(
+                "Use one with: horalux style set ID   (your own: horalux style copy ID NEW_ID, in {})",
+                pretty_path(&paths::user_styles_dir())
+            )));
             Ok(0)
         }
+        StyleAction::Copy { id, new_id, force } => copy_style(out, &id, &new_id, force),
         StyleAction::Set { id } => {
             set(out, &[("appearance.style".into(), crate::commands::toml_string(&id))])
         }
@@ -230,6 +234,51 @@ pub fn style(out: &Out, action: StyleAction) -> Result<i32> {
             Ok(0)
         }
     }
+}
+
+/// Whether `id` can be a style file's name: 1 to 64 ASCII letters, digits,
+/// `-` and `_` (no separators, dots or spaces).
+fn valid_style_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// `style copy ID NEW_ID`: write a style to the user's styles folder (made
+/// if missing) as NEW_ID.toml, and tell a running daemon to load it.
+fn copy_style(out: &Out, id: &str, new_id: &str, force: bool) -> Result<i32> {
+    if !valid_style_id(new_id) {
+        bail!("a style id is 1 to 64 letters, digits, '-' or '_' (got {new_id:?})");
+    }
+    let styles = local_styles();
+    let Some(entry) = styles.get(id) else {
+        bail!("no style {id:?} (see `horalux style list`)");
+    };
+    let path = paths::user_styles_dir().join(format!("{new_id}.toml"));
+    if path.exists() && !force {
+        bail!("{} already exists; pass --force to replace it", pretty_path(&path));
+    }
+    let mut table = entry.table.clone();
+    if new_id != id {
+        table.insert("name".into(), toml::Value::String(new_id.to_owned()));
+    }
+    let text = format!(
+        "# Copied from the style {id:?}. Every key is optional: delete what you do not\n\
+         # want to change. Reference: https://github.com/break-everything-dev/horalux/blob/main/docs/custom-styles.md\n\n{}",
+        toml::to_string_pretty(&table)?
+    );
+    persist::write_atomically(&path, &text)?;
+    out.say(format!("Wrote {}", pretty_path(&path)));
+    if styles.get(new_id).is_some_and(|e| matches!(e.source, horalux_core::style::StyleSource::Builtin)) {
+        out.note(format!("It replaces the built-in style {new_id:?} while the file exists."));
+    }
+    // A running clock only reads the styles folder at start and on reload.
+    if let Some(mut c) = crate::client::connect()? {
+        match c.request(Request::Reload)? {
+            Response::Config { warnings, .. } => out.warnings(&warnings),
+            other => return Err(unexpected(&other).into()),
+        }
+    }
+    out.note(out.dim(&format!("Edit it, then use it with: horalux style set {new_id}")));
+    Ok(0)
 }
 
 /// `font list|set`.

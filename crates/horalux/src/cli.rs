@@ -306,6 +306,18 @@ pub enum StyleAction {
         /// Style id.
         id: String,
     },
+    /// Copy a style into your styles folder as a new style to edit.
+    #[command(after_help = "Example: horalux style copy glass mine   (then edit the file it names)")]
+    Copy {
+        /// The style to start from.
+        id: String,
+        /// Id of the new style (letters, digits, - and _); the file is
+        /// NEW_ID.toml. A built-in's own id replaces that built-in.
+        new_id: String,
+        /// Replace NEW_ID.toml if it already exists.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 /// `font` actions.

@@ -234,3 +234,36 @@ fn plain_answers_for_common_mistakes() {
     assert!(out.status.success(), "{out:?}");
     assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"), "{out:?}");
 }
+
+#[test]
+fn style_copy_writes_a_new_style_into_a_fresh_styles_folder() {
+    let mut env = Env::new("stylecopy");
+    let styles = env.dir.join("data/horalux/styles");
+    assert!(!styles.exists(), "a fresh install has no styles folder");
+    let out = env.run(&["style", "copy", "glass", "mine"]);
+    assert!(out.contains("mine.toml"), "{out}");
+    let text = std::fs::read_to_string(styles.join("mine.toml")).unwrap();
+    assert!(text.starts_with("# Copied from the style \"glass\""), "{text}");
+    assert!(text.contains("name = \"mine\""), "{text}");
+    // Never overwritten by accident.
+    assert!(env.fail(&["style", "copy", "glass", "mine"]).contains("--force"));
+    env.run(&["style", "copy", "neon", "mine", "--force"]);
+    assert!(env.fail(&["style", "copy", "no-such-style", "other"]).contains("no style"));
+    // An id is a file name in that folder, nothing else.
+    let long = "x".repeat(65);
+    for bad in ["../escape", "a/b", "", ".hidden", "a b", "a.b", long.as_str()] {
+        let err = env.fail(&["style", "copy", "glass", bad]);
+        assert!(err.contains("style id"), "{bad:?}: {err}");
+    }
+    assert_eq!(std::fs::read_dir(&styles).unwrap().count(), 1, "only mine.toml");
+    // The list marks it, and the hint names the real folder.
+    let list = env.output(&["style", "list"]);
+    let both = format!("{}{}", String::from_utf8_lossy(&list.stdout), String::from_utf8_lossy(&list.stderr));
+    assert!(both.lines().any(|l| l.contains("mine") && l.contains("(yours)")), "{both}");
+    assert!(both.contains("style copy ID NEW_ID") && both.contains("data/horalux/styles"), "{both}");
+    // A running clock can use a new copy straight away.
+    env.spawn_daemon(&[]);
+    env.run(&["style", "copy", "glass", "second"]);
+    env.run(&["style", "set", "second"]);
+    assert_eq!(env.run(&["get", "appearance.style"]).trim(), "second");
+}
