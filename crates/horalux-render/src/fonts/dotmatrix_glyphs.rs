@@ -1,7 +1,9 @@
-//! Glyph bitmaps of `builtin:dotmatrix`: Horalux's own 5 × 7 font with a
-//! descender row. Each row is 5 bits (bit 4 = the left column); row 7 is
-//! below the baseline. Accented lowercase letters are the base letter with
-//! the accent in rows 0 and 1.
+//! Glyph bitmaps of `builtin:dotmatrix`: a 5 × 7 font whose printable ASCII
+//! glyphs follow the classic character patterns of the Hitachi HD44780 LCD
+//! controller (ROM A00; see THIRD_PARTY.md), with a descender row added.
+//! Each row is 5 bits (bit 4 = the left column); row 7 is below the
+//! baseline. Accented lowercase letters are the base letter with the accent
+//! in rows 0 and 1.
 
 /// `(character, rows)` sorted by character for binary search.
 pub(super) const GLYPHS: [(char, [u8; 8]); 129] = [

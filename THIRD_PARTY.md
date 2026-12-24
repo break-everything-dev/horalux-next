@@ -22,8 +22,13 @@ in CI against the allow-list in `deny.toml`.
 | DM Sans, the settings window's UI font: static instances (450 at 14 pt, 600 at 14 pt, 700 at 28 pt optical size) made from the variable font with fontTools, subset to Latin, punctuation and arrows | `crates/horalux-gui/assets/fonts/DMSans-*.ttf` (licence text in `OFL.txt` next to them) | [DM Sans](https://github.com/googlefonts/dm-fonts) by The DM Sans Project Authors | OFL-1.1 |
 | DM Mono Regular, the settings window's monospace font (patterns, TOML), subset to Latin, punctuation and arrows with fontTools | `crates/horalux-gui/assets/fonts/DMMono-Regular.ttf` (licence text in `OFL.txt` next to it) | [DM Mono](https://github.com/googlefonts/dm-mono) by The DM Mono Project Authors | OFL-1.1 |
 
-The 5 × 7 dot-matrix and seven-segment fonts (`builtin:dotmatrix`,
-`builtin:segment`) and the word-clock letter grid are Horalux's own designs.
+## Built-in fonts and the word-clock grid
+
+| What | Where | Origin |
+|---|---|---|
+| The 5 × 7 dot-matrix font (`builtin:dotmatrix`) | `crates/horalux-render/src/fonts/dotmatrix_glyphs.rs` | The printable ASCII glyphs follow the classic 5 × 7 character patterns of the Hitachi HD44780 LCD controller (character ROM A00), as found on character LCDs and reproduced in many open-source projects; a few glyphs differ by a dot or two. The descender row (row 7) and the accented letters are Horalux's additions. |
+| The seven-segment font (`builtin:segment`) | `crates/horalux-render/src/fonts/procedural.rs` | Generated from segment geometry in code. |
+| The word clock's letter grid | `crates/horalux-core/src/format/words.rs` (`GRID`) | Horalux's own arrangement of letters. |
 
 ## Colour palettes (colours only; no theme code or assets)
 
