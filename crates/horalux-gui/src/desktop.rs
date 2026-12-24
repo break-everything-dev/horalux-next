@@ -139,11 +139,26 @@ fn kde_theme(text: &str) -> Option<Theme> {
     Some(if crate::theme::luminance(bg) < 0.2 { Theme::Dark } else { Theme::Light })
 }
 
-/// Open a file or folder with the desktop's default application. A missing
-/// file opens its folder instead.
-pub fn open_path(path: &Path) -> anyhow::Result<()> {
-    let target = if path.exists() { path } else { path.parent().unwrap_or(path) };
-    xdg_open(target.as_os_str())
+/// Open a folder in the file manager, creating it first: on a fresh install
+/// neither the settings folder nor the styles folder exists yet, and
+/// `xdg-open` on a missing path fails without a word.
+pub fn open_folder(path: &Path) -> anyhow::Result<()> {
+    ensure_folder(path)?;
+    xdg_open(path.as_os_str())
+}
+
+fn ensure_folder(path: &Path) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    std::fs::create_dir_all(path).with_context(|| format!("couldn't create {}", path.display()))
+}
+
+/// Open a file with the desktop's default application. A file that is not
+/// there is an error (`missing` says why), never some other folder.
+pub fn open_file(path: &Path, missing: &str) -> anyhow::Result<()> {
+    if !path.is_file() {
+        anyhow::bail!("{missing}");
+    }
+    xdg_open(path.as_os_str())
 }
 
 /// Open a web address in the default browser.
@@ -166,6 +181,19 @@ fn xdg_open(target: &std::ffi::OsStr) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_are_created_and_missing_files_are_reported() {
+        let dir = std::env::temp_dir().join(format!("horalux-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join("share/horalux/styles");
+        ensure_folder(&folder).unwrap();
+        assert!(folder.is_dir());
+        let err = open_file(&dir.join("config.toml"), "there is no settings file yet").unwrap_err();
+        assert_eq!(err.to_string(), "there is no settings file yet");
+        assert!(open_file(&folder, "not a file").is_err(), "a folder is not a file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn portal_replies_parse() {

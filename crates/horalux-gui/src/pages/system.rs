@@ -54,6 +54,7 @@ impl HoraluxApp {
                 ),
                 ("Your styles", paths::user_styles_dir(), Icon::Folder),
             ] {
+                let is_file = icon == Icon::File;
                 let shown = path.display().to_string();
                 let home = std::env::var("HOME").unwrap_or_default();
                 let shown = if !home.is_empty() && shown.starts_with(&home) {
@@ -64,8 +65,18 @@ impl HoraluxApp {
                 setting_row(ui, tokens, label, &shown, None, |ui| {
                     let open = widgets::button(ui, tokens, Kind::Secondary, Some(icon), "Open")
                         .accessible_name(format!("Open {}", label.to_lowercase()));
+                    let opened = || {
+                        if is_file {
+                            desktop::open_file(
+                                &path,
+                                "there is none yet; it is written the first time you apply a change",
+                            )
+                        } else {
+                            desktop::open_folder(&path)
+                        }
+                    };
                     if open.clicked()
-                        && let Err(e) = desktop::open_path(&path)
+                        && let Err(e) = opened()
                     {
                         self.toast(format!("Couldn't open {label}: {e:#}"), ToastKind::Error);
                     }
