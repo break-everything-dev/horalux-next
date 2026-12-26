@@ -2,11 +2,12 @@
 # Horalux is MIT-licensed; dependencies must use a permissive licence.
 
 [graph]
-# Horalux only runs on Linux: crates for other platforms do not matter.
+# What Horalux runs on: crates for other platforms do not matter.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
     "x86_64-unknown-linux-musl",
+    "x86_64-pc-windows-msvc",
 ]
 all-features = false
 
@@ -22,6 +23,9 @@ allow = [
     "ISC",
     "Zlib",
     "Unicode-3.0",
+    # Boost: like MIT, without the notice in binaries. The settings window's
+    # clipboard on Windows (`clipboard-win`).
+    "BSL-1.0",
 ]
 confidence-threshold = 0.9
 # No exceptions: the one MPL-2.0 crate (`option-ext`, through `directories`)
