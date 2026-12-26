@@ -27,7 +27,7 @@ rustix.workspace = true
 [target.'cfg(windows)'.dependencies]
 uds_windows.workspace = true
 windows-registry.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_IO"] }
 
 [lints]
 workspace = true

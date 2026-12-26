@@ -44,6 +44,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -51,7 +52,7 @@ use serde::de::DeserializeOwned;
 
 use super::protocol::{ClientMessage, ErrorKind, Event, Request, Response, ServerMessage};
 use super::{MAX_MESSAGE_BYTES, PROTOCOL_VERSION};
-use crate::local::{LocalStream, Shared};
+use crate::local::{LocalStream, Shared, hang_up};
 
 /// How long a [`Client`] waits for an answer by default. The daemon answers
 /// every request from its single-threaded loop within milliseconds; this only
@@ -405,7 +406,7 @@ impl Client {
             Response::Ok => {}
             other => return Err(unexpected(&other)),
         }
-        let shutdown = ShutdownHandle(self.stream.clone());
+        let shutdown = ShutdownHandle { stream: self.stream.clone(), done: Arc::default() };
         Ok(EventStream { client: self, shutdown })
     }
 }
@@ -428,7 +429,10 @@ impl EventStream {
     /// [`IpcError::Timeout`] (the stream stays usable), the end of the
     /// connection [`IpcError::Closed`].
     pub fn recv_timeout(&mut self, timeout: Option<Duration>) -> Result<Event, IpcError> {
-        self.client.next_event(timeout)
+        // How a read that was cut short fails differs between systems.
+        self.client
+            .next_event(timeout)
+            .map_err(|e| if self.shutdown.is_done() { IpcError::Closed } else { e })
     }
 
     /// A handle that ends a blocking [`EventStream::recv_timeout`] from another thread.
@@ -440,12 +444,20 @@ impl EventStream {
 /// Closes an [`EventStream`]'s connection from any thread; the stream's
 /// pending and future `next` calls then return [`IpcError::Closed`].
 #[derive(Debug, Clone)]
-pub struct ShutdownHandle(Arc<LocalStream>);
+pub struct ShutdownHandle {
+    stream: Arc<LocalStream>,
+    done: Arc<AtomicBool>,
+}
 
 impl ShutdownHandle {
     /// Close the connection (idempotent).
     pub fn shutdown(&self) {
-        let _ = self.0.shutdown(std::net::Shutdown::Both);
+        self.done.store(true, Ordering::Release);
+        hang_up(&self.stream);
+    }
+
+    fn is_done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
     }
 }
 

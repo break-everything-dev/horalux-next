@@ -194,3 +194,35 @@ fn event_streams_keep_early_events_and_can_be_shut_down() {
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn shutting_down_does_not_wait_for_the_server() {
+    let (dir, path) = temp_socket("hangup");
+    let listener = LocalListener::bind(&path).unwrap();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    // A server that never hangs up, such as one that is stuck.
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let msg: ClientMessage =
+            read_message(&mut BufReader::new(stream.try_clone().unwrap())).unwrap().unwrap();
+        write_message(&mut &stream, &ServerMessage::response(msg.id, Response::Ok)).unwrap();
+        let _ = wait.recv();
+    });
+    let mut events = Client::connect(&path).unwrap().subscribe().unwrap();
+    let handle = events.shutdown_handle();
+    let reader = std::thread::spawn(move || {
+        let waiting = events.recv_timeout(None);
+        (waiting, events.recv_timeout(None))
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    handle.shutdown();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reader.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(reader.is_finished(), "the reader still waits");
+    assert!(matches!(reader.join().unwrap(), (Err(IpcError::Closed), Err(IpcError::Closed))));
+    done.send(()).unwrap();
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

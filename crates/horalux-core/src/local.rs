@@ -43,6 +43,15 @@ impl<P: Deref<Target = LocalStream>> std::os::windows::io::AsSocket for Shared<P
     }
 }
 
+/// End `stream` in both directions, also for a thread that waits in a read.
+pub fn hang_up(stream: &LocalStream) {
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+    // Later reads end at once now, but Windows leaves one that waits already
+    // waiting for the other side to hang up too.
+    #[cfg(windows)]
+    windows::cancel_reads(stream);
+}
+
 /// Whether `meta` (from [`std::fs::symlink_metadata`]) describes a socket.
 #[cfg(unix)]
 pub fn is_socket(meta: &std::fs::Metadata) -> bool {
@@ -76,6 +85,17 @@ mod windows {
         pub fn bind(path: impl AsRef<Path>) -> std::io::Result<Self> {
             uds_windows::UnixListener::bind(path).map(Self)
         }
+    }
+
+    /// Have every read and write that waits on `stream` fail.
+    #[allow(unsafe_code)]
+    pub(super) fn cancel_reads(stream: &uds_windows::UnixStream) {
+        use windows_sys::Win32::Foundation::HANDLE;
+        // SAFETY: an open socket, which Windows also takes as a handle; null
+        // means "all operations".
+        unsafe {
+            windows_sys::Win32::System::IO::CancelIoEx(stream.as_raw_socket() as HANDLE, std::ptr::null())
+        };
     }
 
     impl std::ops::Deref for LocalListener {
