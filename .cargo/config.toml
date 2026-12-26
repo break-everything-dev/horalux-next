@@ -1,0 +1,4 @@
+# Windows: link the C runtime into the programs. Without this they need
+# Microsoft's "Visual C++ Redistributable", which a fresh Windows lacks.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
