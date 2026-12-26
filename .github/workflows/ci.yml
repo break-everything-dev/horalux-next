@@ -128,11 +128,16 @@ jobs:
       - run: cargo clippy --workspace --locked --lib --bins --tests -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast --lib --bins --tests
         timeout-minutes: 15
+      # The checks below also run when a test failed: a run takes long, and
+      # they find other things.
       - run: cargo build --release --locked -p horalux -p horalux-gui
+        if: ${{ !cancelled() }}
       - name: On a real desktop
+        if: ${{ !cancelled() }}
         shell: cmd
         run: powershell -ExecutionPolicy Bypass -File scripts\verify-windows.ps1
       - name: Installer and portable zip
+        if: ${{ !cancelled() }}
         shell: cmd
         run: |
           if not exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" choco install innosetup --no-progress -y || exit /b 1
