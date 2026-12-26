@@ -6,7 +6,8 @@
 //!    else `[Colors:Selection] BackgroundNormal` (`r,g,b` or `#rrggbb`).
 //! 2. GNOME 47+: `gsettings get org.gnome.desktop.interface accent-color`,
 //!    one of GNOME's named accents.
-//! 3. [`DEFAULT_ACCENT`].
+//! 3. Windows: the accent colour of Settings > Personalisation > Colours.
+//! 4. [`DEFAULT_ACCENT`].
 //!
 //! In styles, a colour may be written `"accent"` or `"accent/NN"` (`NN`
 //! percent opacity, `"accent/60"`; `"accent/0.6"` works too). The style
@@ -64,6 +65,21 @@ pub fn refresh_accent() {
 }
 
 /// The desktop's accent colour, if it has one, looked up now (uncached).
+#[cfg(windows)]
+pub fn accent_color() -> Option<Color> {
+    let dwm = windows_registry::CURRENT_USER.open(r"Software\Microsoft\Windows\DWM").ok()?;
+    dwm.get_u32("AccentColor").ok().map(windows_accent)
+}
+
+/// The registry's `AccentColor` (`0xAABBGGRR`) as an opaque colour.
+#[cfg(any(windows, test))]
+fn windows_accent(abgr: u32) -> Color {
+    let [r, g, b, _] = abgr.to_le_bytes();
+    Color::rgb(r, g, b)
+}
+
+/// The desktop's accent colour, if it has one, looked up now (uncached).
+#[cfg(not(windows))]
 pub fn accent_color() -> Option<Color> {
     let gnome_first =
         std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_ascii_lowercase().contains("gnome"));
@@ -77,8 +93,12 @@ pub fn accent_or_default() -> Color {
 
 /// Files whose changes may change the accent (watch them and rebuild scenes
 /// that use it). GNOME's setting lives in dconf; watch
-/// `$XDG_CONFIG_HOME/dconf/user` for it.
+/// `$XDG_CONFIG_HOME/dconf/user` for it. Windows keeps its accent in the
+/// registry and announces changes: no files there.
 pub fn accent_sources() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     vec![kdeglobals_path(), config_home().join("dconf/user")]
 }
 
@@ -214,6 +234,8 @@ mod tests {
         for no in ["#ffffff", "accented", "accent/", "accent/x", "Accent"] {
             assert_eq!(accent_ref(no), None, "{no}");
         }
+        assert_eq!(windows_accent(0xff_d4_78_00), Color::rgb(0, 0x78, 0xd4), "Windows' default blue");
+        #[cfg(unix)]
         assert!(accent_sources()[0].ends_with("kdeglobals"));
     }
 
@@ -229,6 +251,7 @@ mod tests {
         assert_eq!(accent(), a, "same desktop, same accent");
     }
 
+    #[cfg(unix)]
     #[test]
     fn slow_commands_are_given_up() {
         let t = Instant::now();

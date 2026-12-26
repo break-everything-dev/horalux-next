@@ -35,11 +35,13 @@
 //! [`Client::connect`] therefore checks the serving process's user id with
 //! `SO_PEERCRED` and refuses anyone but ourselves (or root); the daemon checks
 //! its clients the same way ([`is_trusted_uid`]).
+//!
+//! Windows has no user ids. There, connecting needs write access to the
+//! socket's file, and the folder it is in belongs to the user's profile, which
+//! Windows keeps from other users: whoever could connect is trusted.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
-use std::os::fd::AsFd;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -49,6 +51,7 @@ use serde::de::DeserializeOwned;
 
 use super::protocol::{ClientMessage, ErrorKind, Event, Request, Response, ServerMessage};
 use super::{MAX_MESSAGE_BYTES, PROTOCOL_VERSION};
+use crate::local::LocalStream;
 
 /// How long a [`Client`] waits for an answer by default. The daemon answers
 /// every request from its single-threaded loop within milliseconds; this only
@@ -253,10 +256,18 @@ impl<R: BufRead> LineReader<R> {
 // Peer credentials
 // ---------------------------------------------------------------------------
 
-/// The user id of the process at the other end of a Unix socket (`SO_PEERCRED`).
-pub fn peer_uid<Fd: AsFd>(socket: Fd) -> std::io::Result<u32> {
+/// The user id of the process at the other end of a local socket (`SO_PEERCRED`).
+#[cfg(unix)]
+pub fn peer_uid(socket: &LocalStream) -> std::io::Result<u32> {
     let cred = rustix::net::sockopt::socket_peercred(socket)?;
     Ok(cred.uid.as_raw())
+}
+
+/// The user id of the process at the other end of a local socket: on Windows
+/// always our own (see the [module documentation](self), "Trust").
+#[cfg(windows)]
+pub fn peer_uid(_socket: &LocalStream) -> std::io::Result<u32> {
+    Ok(crate::paths::current_uid())
 }
 
 /// Whether a peer with user id `uid` may be trusted: ourselves, or root.
@@ -277,8 +288,8 @@ pub fn is_trusted_uid(uid: u32) -> bool {
 /// connection that only listens to events, use [`Client::subscribe`].
 #[derive(Debug)]
 pub struct Client {
-    reader: LineReader<BufReader<UnixStream>>,
-    stream: Arc<UnixStream>,
+    reader: LineReader<BufReader<LocalStream>>,
+    stream: Arc<LocalStream>,
     next_id: u64,
     timeout: Option<Duration>,
     pending: VecDeque<Event>,
@@ -289,7 +300,7 @@ impl Client {
     /// Gives [`IpcError::NotRunning`] when nobody listens there and refuses a
     /// socket served by another user ([`IpcError::Untrusted`]).
     pub fn connect(path: &Path) -> Result<Self, IpcError> {
-        let stream = UnixStream::connect(path).map_err(|e| match e.kind() {
+        let stream = LocalStream::connect(path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
                 IpcError::NotRunning(path.display().to_string())
             }
@@ -425,7 +436,7 @@ impl EventStream {
 /// Closes an [`EventStream`]'s connection from any thread; the stream's
 /// pending and future `next` calls then return [`IpcError::Closed`].
 #[derive(Debug, Clone)]
-pub struct ShutdownHandle(Arc<UnixStream>);
+pub struct ShutdownHandle(Arc<LocalStream>);
 
 impl ShutdownHandle {
     /// Close the connection (idempotent).

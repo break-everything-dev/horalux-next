@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ipc::protocol::StatusInfo;
+use crate::local::LocalListener;
 
 fn temp_socket(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("horalux-ipc-{name}-{}", std::process::id()));
@@ -96,7 +97,7 @@ fn connecting_to_nothing_is_not_running() {
     let err = Client::connect(&path).unwrap_err();
     assert!(err.is_not_running(), "{err:?}");
     // A stale socket file with nobody listening behind it.
-    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    drop(LocalListener::bind(&path).unwrap());
     assert!(Client::connect(&path).unwrap_err().is_not_running());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -104,7 +105,7 @@ fn connecting_to_nothing_is_not_running() {
 #[test]
 fn client_talks_to_a_server_and_maps_remote_errors() {
     let (dir, path) = temp_socket("client");
-    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let listener = LocalListener::bind(&path).unwrap();
     let server = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         assert_eq!(peer_uid(&stream).unwrap(), crate::paths::current_uid());
@@ -135,7 +136,7 @@ fn client_talks_to_a_server_and_maps_remote_errors() {
 #[test]
 fn requests_time_out_even_while_events_keep_arriving() {
     let (dir, path) = temp_socket("timeout");
-    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let listener = LocalListener::bind(&path).unwrap();
     let server = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let mut writer = stream;
@@ -163,7 +164,7 @@ fn requests_time_out_even_while_events_keep_arriving() {
 #[test]
 fn event_streams_keep_early_events_and_can_be_shut_down() {
     let (dir, path) = temp_socket("events");
-    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let listener = LocalListener::bind(&path).unwrap();
     let server = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());

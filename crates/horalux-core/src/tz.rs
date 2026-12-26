@@ -4,7 +4,8 @@
 //! no database on Linux (Horalux builds it without its bundled copy), so a
 //! tzdata update applies without rebuilding Horalux and the binaries carry
 //! no tables (the embedded `chrono-tz` database cost about 2 MB of resident
-//! memory in every process). jiff caches zones and checks the files again
+//! memory in every process). Windows has no such database: there jiff brings its
+//! own copy, as current as the Horalux release. jiff caches zones and checks the files again
 //! every few minutes; [`reset`] forgets them at once (the daemon calls it
 //! when the system time zone changes).
 //!

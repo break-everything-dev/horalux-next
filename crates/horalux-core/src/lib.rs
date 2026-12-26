@@ -11,7 +11,8 @@
 //! * [`output`]: monitor descriptions.
 //! * [`placement`]: anchor + offset maths.
 //! * [`ipc`]: the daemon's control protocol.
-//! * [`paths`]: XDG locations.
+//! * [`local`]: the sockets it runs over.
+//! * [`paths`]: where files go (XDG locations; `AppData` on Windows).
 //! * [`tz`]: time zones from the system's tz database.
 //!
 //! See `docs/dev/ARCHITECTURE.md` for how the pieces fit together.
@@ -23,6 +24,7 @@ pub mod duration;
 pub mod format;
 pub mod frame;
 pub mod ipc;
+pub mod local;
 pub mod output;
 pub mod paths;
 pub mod placement;

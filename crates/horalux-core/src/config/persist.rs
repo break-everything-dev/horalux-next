@@ -381,7 +381,7 @@ fn to_item(v: &toml::Value) -> Item {
 /// it over the original. A symlinked config (dotfile managers) is followed so
 /// the link survives; the original file's permissions are kept.
 pub fn write_atomically(path: &Path, text: &str) -> Result<(), ConfigError> {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let target = crate::paths::real_path(path);
     let io = |source: std::io::Error| ConfigError::Io { path: target.display().to_string(), source };
     let dir = target
         .parent()
@@ -415,8 +415,7 @@ pub fn write_atomically(path: &Path, text: &str) -> Result<(), ConfigError> {
 /// it would be created in) must be writable. Lets a caller say at once that
 /// a change will not be saved instead of losing it quietly later.
 pub fn check_writable(path: &Path) -> Result<(), ConfigError> {
-    use rustix::fs::Access;
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let target = crate::paths::real_path(path);
     let mut dir = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let found = loop {
         match std::fs::metadata(dir) {
@@ -427,11 +426,38 @@ pub fn check_writable(path: &Path) -> Result<(), ConfigError> {
             },
         }
     };
-    let io = |e: rustix::io::Errno| ConfigError::Io { path: dir.display().to_string(), source: e.into() };
+    let io = |source| ConfigError::Io { path: dir.display().to_string(), source };
     if found.is_some_and(|m| !m.is_dir()) {
-        return Err(io(rustix::io::Errno::NOTDIR));
+        return Err(io(not_a_directory()));
     }
-    rustix::fs::access(dir, Access::WRITE_OK | Access::EXEC_OK).map_err(io)
+    dir_writable(dir).map_err(io)
+}
+
+#[cfg(unix)]
+fn not_a_directory() -> std::io::Error {
+    rustix::io::Errno::NOTDIR.into()
+}
+
+#[cfg(unix)]
+fn dir_writable(dir: &Path) -> std::io::Result<()> {
+    use rustix::fs::Access;
+    Ok(rustix::fs::access(dir, Access::WRITE_OK | Access::EXEC_OK)?)
+}
+
+#[cfg(windows)]
+fn not_a_directory() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::NotADirectory, "Not a directory")
+}
+
+/// Ask for the right to add files to `dir` by opening it with that right;
+/// nothing is created.
+#[cfg(windows)]
+fn dir_writable(dir: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    /// `FILE_ADD_FILE`, and the flag that lets a directory be opened.
+    const ADD_FILE: u32 = 0x2;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new().access_mode(ADD_FILE).custom_flags(BACKUP_SEMANTICS).open(dir).map(drop)
 }
 
 #[cfg(test)]

@@ -26,9 +26,15 @@ horalux-render = { path = "crates/horalux-render", version = "0.1.0" }
 horalux-platform = { path = "crates/horalux-platform", version = "0.1.0" }
 
 anyhow = "1"
-# Instants, civil times and time zones. No bundled tz database: on Linux jiff
-# reads the system's tzdata (`TZDIR`, /usr/share/zoneinfo). Unlicense OR MIT.
-jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# Instants, civil times and time zones. No bundled tz database on Linux: jiff
+# reads the system's tzdata (`TZDIR`, /usr/share/zoneinfo). Windows has none, so
+# `tzdb-bundle-platform` embeds one there (and only there). Unlicense OR MIT.
+jiff = { version = "1.1", default-features = false, features = [
+    "std",
+    "tz-system",
+    "tzdb-zoneinfo",
+    "tzdb-bundle-platform",
+] }
 # Month and day names from glibc's locale data (what chrono's
 # `unstable-locales` used). MIT OR Apache-2.0.
 pure-rust-locales = "0.8"
@@ -43,6 +49,13 @@ toml = { version = "1", features = ["preserve_order"] }
 toml_edit = "0.25"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+# Windows only. Unix-domain sockets, which Windows has but Rust's standard
+# library does not offer yet (MIT); the registry (accent colour, light or dark,
+# start at login) through Microsoft's safe wrapper, and plain bindings to the
+# system libraries (both MIT OR Apache-2.0).
+uds_windows = "1.2"
+windows-registry = "0.6"
+windows-sys = "0.61"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

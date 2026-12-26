@@ -286,3 +286,13 @@ fn next_tick_boundaries() {
     let frac = now + jiff::SignedDuration::from_millis(300);
     assert_eq!(Tick::Second.next_after(frac), utc(10, 23, 46));
 }
+
+#[test]
+fn windows_locale_names_are_understood() {
+    for (windows, posix) in
+        [("en-GB", "en_GB"), ("zh-Hans-CN", "zh_CN"), ("sr-Latn-RS", "sr_RS"), ("de", "de"), ("", "")]
+    {
+        assert_eq!(windows_locale_to_posix(windows), posix);
+    }
+    assert_eq!(parse_locale(&windows_locale_to_posix("fr-FR")), Some(Locale::fr_FR));
+}

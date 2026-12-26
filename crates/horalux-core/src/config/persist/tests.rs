@@ -163,6 +163,7 @@ fn a_broken_file_is_left_alone() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn symlinks_are_followed() {
     let dir = std::env::temp_dir().join(format!("horalux-persist-link-{}", std::process::id()));

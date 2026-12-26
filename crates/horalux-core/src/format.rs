@@ -200,20 +200,55 @@ fn has_am_pm(locale: Locale) -> bool {
 // ---------------------------------------------------------------------------
 
 /// The locale for month and day names: `setting` (such as `"de_DE"`,
-/// `"fr_FR.UTF-8"`, `"pt-BR"`, or just `"de"`), or with `"auto"` the first
-/// set of `LC_ALL`, `LC_TIME` and `LANG`. Unknown or `C`/`POSIX` locales give
-/// English ([`Locale::POSIX`]).
+/// `"fr_FR.UTF-8"`, `"pt-BR"`, or just `"de"`), or with `"auto"` the system's
+/// ([`system_locale_name`]). Unknown or `C`/`POSIX` locales give English
+/// ([`Locale::POSIX`]).
 pub fn resolve_locale(setting: &str) -> Locale {
     let setting = setting.trim();
     if setting.is_empty() || setting.eq_ignore_ascii_case("auto") {
-        let env = ["LC_ALL", "LC_TIME", "LANG"]
-            .iter()
-            .filter_map(|k| std::env::var(k).ok())
-            .find(|v| !v.trim().is_empty())
-            .unwrap_or_default();
-        return parse_locale(&env).unwrap_or(Locale::POSIX);
+        let system = system_locale_name().unwrap_or_default();
+        return parse_locale(&system).unwrap_or(Locale::POSIX);
     }
     parse_locale(setting).unwrap_or(Locale::POSIX)
+}
+
+/// The name of the locale the user's system uses for dates: the first set of
+/// `LC_ALL`, `LC_TIME` and `LANG`; on Windows, where these are rarely set, else
+/// the regional format of the Windows settings (such as `"en-GB"`).
+pub fn system_locale_name() -> Option<String> {
+    let env = ["LC_ALL", "LC_TIME", "LANG"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.trim().is_empty());
+    #[cfg(windows)]
+    let env = env.or_else(windows_locale_name);
+    env
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_locale_name() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    /// `LOCALE_NAME_MAX_LENGTH`.
+    const MAX: i32 = 85;
+    let mut name = [0u16; MAX as usize];
+    // SAFETY: `name` has room for the MAX characters the call may write; it
+    // returns how many it wrote, with the final NUL.
+    let n = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), MAX) };
+    let len = usize::try_from(n).ok()?.checked_sub(1)?;
+    Some(windows_locale_to_posix(&String::from_utf16_lossy(name.get(..len)?)))
+}
+
+/// `"zh-Hans-CN"` as `"zh_CN"`: Windows may put a script between language and
+/// region.
+#[cfg(any(windows, test))]
+fn windows_locale_to_posix(name: &str) -> String {
+    let mut parts = name.split('-');
+    let lang = parts.next().unwrap_or_default();
+    match parts.find(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic())) {
+        Some(region) => format!("{lang}_{region}"),
+        None => lang.to_owned(),
+    }
 }
 
 /// Parse a locale name leniently; `None` if it is unknown.
