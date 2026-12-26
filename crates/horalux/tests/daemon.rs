@@ -307,7 +307,13 @@ fn a_saved_change_discards_a_transient_preview() {
 fn a_deleted_runtime_directory_is_made_again() {
     let mut env = Env::new("rtgone");
     let pid = env.spawn_daemon(&[]);
-    std::fs::remove_dir_all(env.runtime_dir()).unwrap();
+    // The daemon can put its socket back while the folder is still being
+    // emptied, which then cannot be removed: it has recovered already.
+    match std::fs::remove_dir_all(env.runtime_dir()) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+        Err(e) => panic!("cannot remove the runtime directory: {e}"),
+    }
     env.wait_until("the socket is back", || env.client().is_some());
     assert_eq!(env.status().pid, pid, "the same daemon, reachable again");
     // The new lock is held: a second daemon still gives way.
