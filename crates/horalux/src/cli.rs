@@ -264,13 +264,14 @@ pub const ANCHORS: [&str; 9] =
 pub struct StartArgs {
     /// Do not use systemd even when the user unit is installed.
     #[arg(long)]
+    #[cfg_attr(windows, arg(hide = true))]
     pub no_systemd: bool,
 }
 
 /// Options of `daemon`.
 #[derive(Debug, Clone, Args)]
 pub struct DaemonArgs {
-    /// Display backend: auto, layer-shell, x11, or none (headless).
+    /// Display backend: auto, layer-shell, x11, windows, or none (headless).
     #[arg(long, env = "HORALUX_BACKEND", default_value = "auto")]
     pub backend: String,
     /// Pretend the clock reads this RFC 3339 time at start (tests).
@@ -361,10 +362,12 @@ pub enum FontAction {
 #[derive(Debug, Subcommand)]
 pub enum AutostartAction {
     /// Start with every graphical login (systemd user unit, or an XDG
-    /// autostart entry without a systemd user session); starts it now too.
+    /// autostart entry without a systemd user session; on Windows, an entry
+    /// in Settings > Apps > Startup); starts it now too.
     Enable {
         /// Use an XDG autostart entry even when systemd is available.
         #[arg(long)]
+        #[cfg_attr(windows, arg(hide = true))]
         xdg: bool,
         /// Do not start the daemon now.
         #[arg(long)]
@@ -373,7 +376,7 @@ pub enum AutostartAction {
         #[arg(long)]
         force: bool,
     },
-    /// Do not start at login any more (removes the unit and the entry).
+    /// Do not start at login any more (removes the unit or the entry).
     Disable,
     /// Show how the clock is started at login.
     Status,

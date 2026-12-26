@@ -120,7 +120,7 @@ fn map_event(event: PlatformEvent) -> DisplayEvent {
 }
 
 /// Open the display backend named `backend` (`auto`, `layer-shell`, `x11`,
-/// `none`) and register it with the loop.
+/// `windows`, `none`) and register it with the loop.
 pub fn open_display(handle: &LoopHandle<'static, Daemon>, backend: &str) -> anyhow::Result<Box<dyn Display>> {
     let choice: BackendChoice = backend.parse().map_err(|e: String| anyhow::anyhow!(e))?;
     let overlay = Overlay::new(handle, OverlayOptions::new(choice), |event, daemon: &mut Daemon| {
@@ -138,7 +138,7 @@ pub fn outputs_now() -> anyhow::Result<Vec<OutputInfo>> {
         if !overlay.outputs().is_empty() {
             break;
         }
-        event_loop.dispatch(Some(std::time::Duration::from_millis(100)), &mut ())?;
+        horalux_platform::dispatch(&mut event_loop, Some(std::time::Duration::from_millis(100)), &mut ())?;
     }
     Ok(overlay.outputs())
 }

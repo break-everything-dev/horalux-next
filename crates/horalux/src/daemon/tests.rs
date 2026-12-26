@@ -70,7 +70,12 @@ impl Rig {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !cond(&self.display.borrow()) {
             assert!(Instant::now() < deadline, "timed out waiting until {what}");
-            self.event_loop.dispatch(Some(Duration::from_millis(50)), &mut self.daemon).unwrap();
+            horalux_platform::dispatch(
+                &mut self.event_loop,
+                Some(Duration::from_millis(50)),
+                &mut self.daemon,
+            )
+            .unwrap();
         }
     }
 }
@@ -171,7 +176,8 @@ fn a_display_that_stays_away_ends_with_status_75() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while r.daemon.exit.is_none() {
         assert!(Instant::now() < deadline, "never gave up");
-        r.event_loop.dispatch(Some(Duration::from_millis(50)), &mut r.daemon).unwrap();
+        horalux_platform::dispatch(&mut r.event_loop, Some(Duration::from_millis(50)), &mut r.daemon)
+            .unwrap();
     }
     assert_eq!(r.daemon.exit, Some(75));
     let attempts = r.display.borrow().reopen_attempts;

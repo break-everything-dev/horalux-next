@@ -34,16 +34,7 @@ use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction};
 use rustix::fs::inotify::{self, ReadFlags, WatchFlags};
 
-/// What a watch is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WatchKind {
-    /// The system time zone.
-    TimeZone,
-    /// The desktop's accent colour.
-    Accent,
-    /// The runtime directory, its socket and its lock file.
-    Runtime,
-}
+use super::reactions::WatchKind;
 
 #[derive(Debug, Clone)]
 enum Target {

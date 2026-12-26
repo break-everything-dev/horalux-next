@@ -15,6 +15,7 @@ mod client;
 mod commands;
 mod daemon;
 mod output;
+#[cfg_attr(windows, path = "service_windows.rs")]
 mod service;
 mod settings;
 
@@ -36,7 +37,7 @@ fn init_logging(daemon: bool) {
     let env = std::env::var("HORALUX_LOG").ok().filter(|v| !v.trim().is_empty());
     let builder = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_ansi(std::io::stderr().is_terminal())
+        .with_ansi(std::io::stderr().is_terminal() && output::terminal_has_colors())
         .with_target(false);
     let journal = std::env::var_os("JOURNAL_STREAM").is_some();
     match env.as_deref().map(str::parse::<LevelFilter>) {

@@ -64,6 +64,11 @@ impl Env {
             .env("NO_COLOR", "1")
             .env("TZ", "UTC")
             .stdin(Stdio::null());
+        // Windows programs need to find the system, and their profile.
+        #[cfg(windows)]
+        c.env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+            .env("TEMP", std::env::temp_dir())
+            .env("USERPROFILE", self.dir.join("home"));
         c
     }
 
@@ -153,6 +158,7 @@ impl Env {
     }
 
     /// Send a signal to process `pid`.
+    #[cfg(unix)]
     pub fn signal(pid: u32, sig: rustix::process::Signal) {
         let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
         rustix::process::kill_process(pid, sig).unwrap();
@@ -169,6 +175,11 @@ impl Drop for Env {
         }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// `text` with the `/` that tests write in paths, whatever the system uses.
+pub fn slashes(text: &str) -> String {
+    text.replace('\\', "/")
 }
 
 /// Whether `path` exists.

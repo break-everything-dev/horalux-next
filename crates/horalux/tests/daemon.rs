@@ -5,6 +5,7 @@
 
 mod common;
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use common::{Env, exists};
 use horalux_core::config::Mode;
 use horalux_core::ipc::transport::Client;
 use horalux_core::ipc::{Event, Request, Response};
+#[cfg(unix)]
 use rustix::process::Signal;
 
 #[test]
@@ -27,8 +29,11 @@ fn only_one_daemon_runs_and_everyone_talks_to_it() {
     assert_eq!(env.client().unwrap().ping().unwrap().1, pid);
     assert_eq!(env.status().pid, pid);
     // The runtime directory is private.
-    let mode = std::fs::metadata(env.runtime_dir()).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o700);
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(env.runtime_dir()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
 }
 
 #[test]
@@ -146,6 +151,22 @@ fn changes_are_saved_debounced_and_survive_restarts() {
     assert_eq!(env.run(&["get", "clock.face"]).trim(), "binary");
 }
 
+/// What signals do on Linux, `horalux stop` does with a window message when the
+/// socket is gone: the daemon saves, stops normally and cleans up.
+#[cfg(windows)]
+#[test]
+fn a_daemon_without_its_socket_is_still_stopped_and_saves() {
+    let mut env = Env::new("nosocket");
+    let pid = env.spawn_daemon(&[]);
+    env.run(&["set", "clock.seconds", "true"]);
+    std::fs::remove_file(env.socket()).unwrap();
+    assert!(env.client().is_none());
+    assert!(env.run(&["stop"]).contains(&format!("pid {pid}")));
+    assert_eq!(env.wait_daemon_exit(), Some(0));
+    assert!(env.read_config().contains("seconds = true"), "{}", env.read_config());
+}
+
+#[cfg(unix)]
 #[test]
 fn a_pending_save_is_written_at_exit() {
     let mut env = Env::new("exitsave");
@@ -156,6 +177,7 @@ fn a_pending_save_is_written_at_exit() {
     assert!(env.read_config().contains("seconds = true"), "{}", env.read_config());
 }
 
+#[cfg(unix)]
 #[test]
 fn sigterm_and_sigint_exit_cleanly_and_remove_the_socket() {
     for sig in [Signal::TERM, Signal::INT] {
@@ -169,6 +191,7 @@ fn sigterm_and_sigint_exit_cleanly_and_remove_the_socket() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn sighup_reloads_hand_edits() {
     let mut env = Env::new("hup");
@@ -197,19 +220,25 @@ fn sighup_reloads_hand_edits() {
 fn a_stale_socket_is_replaced() {
     let mut env = Env::new("stale");
     std::fs::create_dir_all(env.runtime_dir()).unwrap();
-    std::fs::set_permissions(env.runtime_dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    drop(std::os::unix::net::UnixListener::bind(env.socket()).unwrap());
+    drop(horalux_core::local::LocalListener::bind(env.socket()).unwrap());
     assert!(env.client().is_none(), "nobody behind the stale socket");
-    // A directory others can read is refused, not quietly changed (it may
-    // be one the user named, such as their home).
+    #[cfg(unix)]
+    refuses_an_open_runtime_directory(&env);
+    env.spawn_daemon(&[]);
+    assert!(env.status().visible);
+}
+
+/// A directory others can read is refused, not quietly changed (it may be one
+/// the user named, such as their home).
+#[cfg(unix)]
+fn refuses_an_open_runtime_directory(env: &Env) {
+    std::fs::set_permissions(env.runtime_dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let out = env.output(&["daemon", "--backend", "none"]);
     assert_eq!(out.status.code(), Some(78));
     assert!(String::from_utf8_lossy(&out.stderr).contains("chmod 700"), "{out:?}");
     let mode = std::fs::metadata(env.runtime_dir()).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o755, "left alone");
     std::fs::set_permissions(env.runtime_dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    env.spawn_daemon(&[]);
-    assert!(env.status().visible);
 }
 
 #[test]
@@ -273,6 +302,7 @@ fn a_saved_change_discards_a_transient_preview() {
     assert_eq!(env.run(&["get", "appearance.style"]).trim(), "nixie");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_deleted_runtime_directory_is_made_again() {
     let mut env = Env::new("rtgone");
@@ -314,6 +344,7 @@ fn changes_that_cannot_be_saved_are_reported() {
     assert!(env.client().is_none(), "stopped anyway");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_daemon_started_before_the_display_is_known_exits_75_for_a_retry() {
     // At login the session target can come before the compositor exports

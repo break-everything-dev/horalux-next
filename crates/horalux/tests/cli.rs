@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::Env;
+use common::{Env, slashes};
 
 #[test]
 fn settings_commands_edit_the_file_without_a_daemon() {
@@ -104,10 +104,11 @@ fn every_command_round_trips_through_the_daemon() {
     assert!(env.run(&["status"]).contains("visible on HEADLESS-1"));
     assert!(env.run(&["reload"]).contains("Reloaded"));
     assert!(env.run(&[]).contains("horalux"));
-    // Exit status 1 here: the test environment has no display.
+    // Exit status 1 on Linux: the test environment has no display.
     let doctor = env.output(&["--json", "doctor"]);
     let doctor: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
-    assert!(doctor.as_array().unwrap().iter().any(|c| c["area"] == "session" && c["state"] == "fail"));
+    let session = if cfg!(windows) { "ok" } else { "fail" };
+    assert!(doctor.as_array().unwrap().iter().any(|c| c["area"] == "session" && c["state"] == session));
     assert!(doctor.as_array().unwrap().iter().any(|c| c["area"] == "daemon" && c["state"] == "ok"));
     // restart keeps the settings
     let old = env.status().pid;
@@ -123,7 +124,7 @@ fn preview_completions_and_man_pages() {
     env.run(&["preview", "--out", png.to_str().unwrap(), "--scale", "2"]);
     let bytes = std::fs::read(&png).unwrap();
     assert!(bytes.starts_with(b"\x89PNG"));
-    for shell in ["bash", "zsh", "fish"] {
+    for shell in ["bash", "zsh", "fish", "powershell"] {
         assert!(env.run(&["completions", shell]).contains("horalux"));
     }
     assert!(env.run(&["man"]).contains(".TH horalux"));
@@ -135,6 +136,9 @@ fn preview_completions_and_man_pages() {
     assert!(help.contains("Examples:") && help.contains("horalux flash 5s"));
 }
 
+// On Windows this would change the registry of whoever runs the tests;
+// scripts/verify-windows.ps1 covers it.
+#[cfg(unix)]
 #[test]
 fn autostart_without_systemd_uses_an_xdg_entry() {
     let env = Env::new("autostart");
@@ -260,7 +264,10 @@ fn style_copy_writes_a_new_style_into_a_fresh_styles_folder() {
     let list = env.output(&["style", "list"]);
     let both = format!("{}{}", String::from_utf8_lossy(&list.stdout), String::from_utf8_lossy(&list.stderr));
     assert!(both.lines().any(|l| l.contains("mine") && l.contains("(yours)")), "{both}");
-    assert!(both.contains("style copy ID NEW_ID") && both.contains("data/horalux/styles"), "{both}");
+    assert!(
+        both.contains("style copy ID NEW_ID") && slashes(&both).contains("data/horalux/styles"),
+        "{both}"
+    );
     // A running clock can use a new copy straight away.
     env.spawn_daemon(&[]);
     env.run(&["style", "copy", "glass", "second"]);
@@ -314,7 +321,7 @@ fn tokens_paths_and_style_filters_on_the_command_line() {
         .unwrap();
     assert_eq!(year["now"].as_str().unwrap().len(), 4, "{year}");
     // Every place, with the real folders of this environment.
-    let paths = env.run(&["config", "path", "--all"]);
+    let paths = slashes(&env.run(&["config", "path", "--all"]));
     for want in ["config/horalux/config.toml", "data/horalux/styles", "state/horalux", "rt"] {
         assert!(paths.contains(want), "{want}: {paths}");
     }

@@ -12,8 +12,10 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufReader, Read, Write as _};
+#[cfg(unix)]
 use std::os::fd::{AsFd, BorrowedFd};
-use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+use std::os::windows::io::{AsSocket, BorrowedSocket};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +25,9 @@ use horalux_core::ipc::transport::{IpcError, LineReader, encode_line, is_trusted
 use horalux_core::ipc::{
     ClientMessage, ErrorKind, Event, PROTOCOL_VERSION, Request, Response, ServerMessage,
 };
+use horalux_core::local::{LocalListener, LocalStream};
+#[cfg(windows)]
+use horalux_platform::system;
 
 /// Most bytes queued for one slow client before it is dropped.
 pub const MAX_QUEUED: usize = 4 << 20;
@@ -51,7 +56,7 @@ pub trait IpcHost: Sized + 'static {
 /// registration: one descriptor per client, and no `dup` that could fail
 /// when descriptors run short.
 #[derive(Clone)]
-struct Shared(Rc<UnixStream>);
+struct Shared(Rc<LocalStream>);
 
 impl Read for Shared {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -59,9 +64,17 @@ impl Read for Shared {
     }
 }
 
+#[cfg(unix)]
 impl AsFd for Shared {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
+    }
+}
+
+#[cfg(windows)]
+impl AsSocket for Shared {
+    fn as_socket(&self) -> BorrowedSocket<'_> {
+        self.0.as_socket()
     }
 }
 
@@ -97,7 +110,7 @@ impl<D> std::fmt::Debug for Server<D> {
 
 impl<D: IpcHost> Server<D> {
     /// Start serving `listener` (already bound and non-blocking).
-    pub fn listen(handle: &LoopHandle<'static, D>, listener: UnixListener) -> anyhow::Result<Self> {
+    pub fn listen(handle: &LoopHandle<'static, D>, listener: LocalListener) -> anyhow::Result<Self> {
         let mut server = Self {
             handle: handle.clone(),
             clients: BTreeMap::new(),
@@ -113,10 +126,12 @@ impl<D: IpcHost> Server<D> {
 
     /// Serve `listener` from now on instead of the current one (the socket
     /// was deleted and bound again). Connected clients stay.
-    pub fn replace_listener(&mut self, listener: UnixListener) -> anyhow::Result<()> {
+    pub fn replace_listener(&mut self, listener: LocalListener) -> anyhow::Result<()> {
         if let Some(old) = self.listener.take() {
             self.handle.remove(old);
         }
+        #[cfg(windows)]
+        system::watch_socket(&listener)?;
         let source = Generic::new(listener, Interest::READ, Mode::Level);
         let token = self
             .handle
@@ -150,6 +165,8 @@ impl<D: IpcHost> Server<D> {
         if self.handle.disable(&token).is_err() {
             return;
         }
+        #[cfg(windows)]
+        system::wake_within(ACCEPT_PAUSE);
         let timer = calloop::timer::Timer::from_duration(ACCEPT_PAUSE);
         let resumed = self.handle.insert_source(timer, |_, (), data: &mut D| {
             let server = data.server();
@@ -285,6 +302,8 @@ impl<D: IpcHost> Server<D> {
                 continue;
             }
             let stream = &*c.writer.0;
+            #[cfg(windows)]
+            let _ = system::unwatch_socket(stream);
             let _ = stream.set_nonblocking(false);
             let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(200)));
             let _ = (&mut &*stream).write_all(&c.out);
@@ -331,7 +350,7 @@ impl<D: IpcHost> Server<D> {
         }
     }
 
-    fn add(&mut self, stream: UnixStream) {
+    fn add(&mut self, stream: LocalStream) {
         if !self.make_room() {
             if !self.warned_full {
                 tracing::warn!("{MAX_CLIENTS} IPC clients are connected; refusing more");
@@ -360,7 +379,10 @@ impl<D: IpcHost> Server<D> {
                 return;
             }
         }
-        if let Err(e) = stream.set_nonblocking(true) {
+        let ready = stream.set_nonblocking(true);
+        #[cfg(windows)]
+        let ready = ready.and_then(|()| system::watch_socket(&stream));
+        if let Err(e) = ready {
             tracing::warn!("cannot set up an IPC client: {e}");
             return;
         }
@@ -381,7 +403,7 @@ impl<D: IpcHost> Server<D> {
     }
 }
 
-fn accept_all<D: IpcHost>(listener: &UnixListener, data: &mut D) {
+fn accept_all<D: IpcHost>(listener: &LocalListener, data: &mut D) {
     loop {
         match listener.accept() {
             Ok((stream, _)) => data.server().add(stream),
@@ -466,6 +488,7 @@ fn read_requests<D: IpcHost>(data: &mut D, id: ClientId) {
 #[cfg(test)]
 mod tests {
     use horalux_core::ipc::transport::Client as IpcClient;
+    use horalux_platform::dispatch;
 
     use super::*;
 
@@ -502,7 +525,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s.sock");
-        let listener = UnixListener::bind(&path).unwrap();
+        let listener = LocalListener::bind(&path).unwrap();
         listener.set_nonblocking(true).unwrap();
         let mut event_loop: calloop::EventLoop<'static, Host> = calloop::EventLoop::try_new().unwrap();
         let server = Server::listen(&event_loop.handle(), listener).unwrap();
@@ -522,7 +545,7 @@ mod tests {
             assert_eq!(ev, Event::VisibilityChanged { visible: true, paused: false });
             // Garbage gets an error with the id it carried, and the
             // connection stays usable.
-            let mut raw = UnixStream::connect(&p).unwrap();
+            let mut raw = LocalStream::connect(&p).unwrap();
             raw.write_all(b"{\"v\":1,\"id\":9,\"request\":{\"type\":\"warp\"}}\n").unwrap();
             raw.write_all(b"{\"v\":7,\"id\":10,\"request\":{\"type\":\"warp\"}}\n").unwrap();
             let mut r = LineReader::new(BufReader::new(raw.try_clone().unwrap()));
@@ -535,13 +558,13 @@ mod tests {
         });
         let started = std::time::Instant::now();
         while !stop.load(std::sync::atomic::Ordering::SeqCst) && started.elapsed() < Duration::from_secs(10) {
-            event_loop.dispatch(Some(Duration::from_millis(20)), &mut host).unwrap();
+            dispatch(&mut event_loop, Some(Duration::from_millis(20)), &mut host).unwrap();
         }
         clients.join().unwrap();
         assert!(host.seen.contains(&Request::Subscribe));
         // Disconnected clients are cleaned up.
         for _ in 0..10 {
-            event_loop.dispatch(Some(Duration::from_millis(10)), &mut host).unwrap();
+            dispatch(&mut event_loop, Some(Duration::from_millis(10)), &mut host).unwrap();
         }
         assert_eq!(host.server().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
@@ -553,24 +576,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s.sock");
-        let listener = UnixListener::bind(&path).unwrap();
+        let listener = LocalListener::bind(&path).unwrap();
         listener.set_nonblocking(true).unwrap();
         let mut event_loop: calloop::EventLoop<'static, Host> = calloop::EventLoop::try_new().unwrap();
         let server = Server::listen(&event_loop.handle(), listener).unwrap();
         let mut host = Host { server: Some(server), seen: vec![] };
         let mut held = Vec::new();
         for _ in 0..MAX_CLIENTS {
-            held.push(UnixStream::connect(&path).unwrap());
-            event_loop.dispatch(Some(Duration::from_millis(5)), &mut host).unwrap();
+            held.push(LocalStream::connect(&path).unwrap());
+            dispatch(&mut event_loop, Some(Duration::from_millis(5)), &mut host).unwrap();
         }
         for _ in 0..5 {
-            event_loop.dispatch(Some(Duration::from_millis(10)), &mut host).unwrap();
+            dispatch(&mut event_loop, Some(Duration::from_millis(10)), &mut host).unwrap();
         }
         assert_eq!(host.server().len(), MAX_CLIENTS);
         // One more: told why, then closed; the others are unaffected.
-        let extra = UnixStream::connect(&path).unwrap();
+        let extra = LocalStream::connect(&path).unwrap();
         for _ in 0..5 {
-            event_loop.dispatch(Some(Duration::from_millis(10)), &mut host).unwrap();
+            dispatch(&mut event_loop, Some(Duration::from_millis(10)), &mut host).unwrap();
         }
         assert_eq!(host.server().len(), MAX_CLIENTS);
         extra.set_read_timeout(Some(Duration::from_secs(2))).unwrap();

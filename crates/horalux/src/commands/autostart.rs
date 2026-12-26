@@ -2,14 +2,27 @@
 //! `graphical-session.target`, or an XDG autostart entry where there is no
 //! systemd user session. Only one of them is installed at a time (with both,
 //! two daemons would race at every login; the loser would exit at once).
+//! Windows has a registry value instead (`autostart_windows.rs`).
 
 use anyhow::Result;
+#[cfg(unix)]
 use horalux_core::paths;
 
 use crate::cli::AutostartAction;
+#[cfg(unix)]
 use crate::client;
-use crate::output::{Mark, Out, pretty_path};
-use crate::service::{self, UNIT_NAME};
+#[cfg(unix)]
+use crate::output::Mark;
+use crate::output::{Out, pretty_path};
+use crate::service;
+#[cfg(unix)]
+use crate::service::UNIT_NAME;
+
+#[cfg(windows)]
+#[path = "autostart_windows.rs"]
+mod windows;
+#[cfg(windows)]
+use self::windows::{disable, enable, status};
 
 /// Run an `autostart` action.
 pub fn run(out: &Out, action: AutostartAction) -> Result<i32> {
@@ -35,16 +48,19 @@ fn refuse_dev_build(binary: &std::path::Path, force: bool) -> Result<()> {
     if is_dev_build(binary) && !force {
         anyhow::bail!(
             "{} is a development build: autostart would break when the build folder changes.\n\
-             Install Horalux first (`scripts/install.sh`, see docs/installation.md), then run \
+             Install Horalux first ({}see docs/installation.md), then run \
              `horalux autostart enable` from the installed copy. (`--force` enables it anyway.)",
-            pretty_path(binary)
+            pretty_path(binary),
+            if cfg!(unix) { "`scripts/install.sh`, " } else { "" }
         );
     }
     Ok(())
 }
 
+#[cfg(unix)]
 const IMPORT_HINT: &str = "systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP";
 
+#[cfg(unix)]
 fn enable(out: &Out, force_xdg: bool, no_start: bool) -> Result<i32> {
     let binary = service::binary_path()?;
     if !force_xdg && service::systemd_available() {
@@ -104,6 +120,7 @@ fn enable(out: &Out, force_xdg: bool, no_start: bool) -> Result<i32> {
     Ok(0)
 }
 
+#[cfg(unix)]
 fn disable(out: &Out) -> Result<i32> {
     let unit = paths::systemd_user_unit();
     let mut removed = false;
@@ -136,6 +153,7 @@ fn disable(out: &Out) -> Result<i32> {
     Ok(0)
 }
 
+#[cfg(unix)]
 fn status(out: &Out) -> Result<i32> {
     let st = service::autostart_status();
     if out.json {

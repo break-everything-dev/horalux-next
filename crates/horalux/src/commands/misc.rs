@@ -1,6 +1,5 @@
 //! `preview`, `gui`, `completions`, `man`.
 
-use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -104,7 +103,15 @@ pub fn gui(out: &Out) -> Result<i32> {
         out.note(format!("Started the clock (pid {}).", started.pid()));
     }
     let binary = horalux_core::paths::sibling_binary("horalux-gui", "HORALUX_GUI_BIN");
-    let err = std::process::Command::new(&binary).exec();
+    let mut cmd = std::process::Command::new(&binary);
+    // Windows cannot replace a program by another: start it and be done.
+    #[cfg(windows)]
+    let err = match cmd.spawn() {
+        Ok(_) => return Ok(0),
+        Err(e) => e,
+    };
+    #[cfg(unix)]
+    let err = std::os::unix::process::CommandExt::exec(&mut cmd);
     bail!("cannot run {}: {err} (is the settings window installed?)", binary.display())
 }
 

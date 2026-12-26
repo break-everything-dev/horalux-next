@@ -60,7 +60,7 @@ pub fn run(out: &Out, action: ConfigAction) -> Result<i32> {
 
 /// Every place Horalux keeps files, as `(what, path, note)`.
 pub fn places() -> Vec<(&'static str, std::path::PathBuf, &'static str)> {
-    vec![
+    let mut places = vec![
         ("settings file", paths::config_file(), "your settings"),
         ("your styles", paths::user_styles_dir(), "style files you wrote or copied"),
         (
@@ -68,10 +68,23 @@ pub fn places() -> Vec<(&'static str, std::path::PathBuf, &'static str)> {
             paths::state_dir(),
             "the clock's log (daemon.log) and the settings window's size and page (gui.toml)",
         ),
+    ];
+    #[cfg(unix)]
+    places.extend([
         ("runtime", paths::runtime_dir(), "socket and lock while the clock runs; cleared at logout"),
         ("autostart", paths::systemd_user_unit(), "systemd user unit, when autostart uses systemd"),
         ("autostart", paths::autostart_entry(), "XDG autostart entry, when autostart does not use systemd"),
-    ]
+    ]);
+    #[cfg(windows)]
+    places.extend([
+        ("runtime", paths::runtime_dir(), "socket and lock while the clock runs"),
+        (
+            "autostart",
+            std::path::Path::new("HKEY_CURRENT_USER").join(crate::service::RUN_KEY),
+            "registry key with a value called Horalux, when start at login is on",
+        ),
+    ]);
+    places
 }
 
 /// `config path --all`.
@@ -218,6 +231,9 @@ fn check(out: &Out) -> Result<i32> {
 fn editor() -> Option<String> {
     ["VISUAL", "EDITOR"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty())).or_else(
         || {
+            if cfg!(windows) {
+                return Some("notepad.exe".to_owned());
+            }
             ["nano", "vim", "vi"]
                 .iter()
                 .find(|e| {

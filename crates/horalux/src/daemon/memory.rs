@@ -5,11 +5,11 @@
 //! listing at start-up, RSS would stay high for the life of the daemon.
 //! `malloc_trim(0)` returns the free pages. The daemon calls [`release`]
 //! after start-up, after a configuration change has been drawn, and when the
-//! clock is hidden. Other C libraries (musl) return memory on their own:
-//! there it does nothing.
+//! clock is hidden. Other allocators (musl's, Windows') return memory on
+//! their own: there it does nothing.
 
 /// Return the heap's free memory to the system (glibc only).
-#[cfg(target_env = "gnu")]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub fn release() {
     unsafe extern "C" {
         fn malloc_trim(pad: usize) -> std::ffi::c_int;
@@ -23,5 +23,5 @@ pub fn release() {
 }
 
 /// Return the heap's free memory to the system (glibc only).
-#[cfg(not(target_env = "gnu"))]
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub fn release() {}

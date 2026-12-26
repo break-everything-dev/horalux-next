@@ -10,8 +10,29 @@ use jiff::{SignedDuration, Timestamp};
 use super::backend::{Detached, DisplayEvent};
 use super::instance::Recovery;
 use super::state::{ACCENT_RECHECK_MS, Daemon, RECONNECT_DELAYS_MS, Reconnect, Shown, TZ_RECHECK_MS};
-use super::timer::Wake;
-use super::watch::{WatchKind, Watcher};
+use super::watch::Watcher;
+
+/// Why the timer woke us.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wake {
+    /// The armed deadline passed.
+    Deadline,
+    /// The wall clock was set (the timer was cancelled).
+    ClockChanged,
+}
+
+/// What a watch is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WatchKind {
+    /// The system time zone.
+    TimeZone,
+    /// The desktop's accent colour.
+    Accent,
+    /// The runtime directory, its socket and its lock file (Linux only: on
+    /// Windows the lock file cannot be deleted while we have it open).
+    #[cfg_attr(windows, allow(dead_code))]
+    Runtime,
+}
 
 impl Daemon {
     /// Watch the accent colour's files while the picture uses the accent.
@@ -179,7 +200,22 @@ impl Daemon {
         }
     }
 
+    /// Stop, normally; `why` is for the log.
+    pub fn on_stop(&mut self, why: &str) {
+        tracing::info!("{why}: shutting down");
+        self.exit = Some(0);
+    }
+
+    /// The session may end any moment: save what is not saved yet.
+    #[cfg(windows)]
+    pub fn on_session_ending(&mut self) {
+        if self.save_at.is_some() {
+            let _ = self.save_now();
+        }
+    }
+
     /// A signal arrived.
+    #[cfg(unix)]
     pub fn on_signal(&mut self, signal: calloop::signals::Signal) {
         use calloop::signals::Signal;
         match signal {
@@ -187,10 +223,7 @@ impl Daemon {
                 tracing::info!("SIGHUP: reloading the configuration");
                 let _ = self.reload();
             }
-            other => {
-                tracing::info!("{other:?}: shutting down");
-                self.exit = Some(0);
-            }
+            other => self.on_stop(&format!("{other:?}")),
         }
     }
 }

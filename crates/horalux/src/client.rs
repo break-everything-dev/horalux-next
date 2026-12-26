@@ -2,12 +2,11 @@
 //!
 //! [`start_daemon`] uses the systemd user unit when it is installed and a
 //! user manager runs (so systemd supervises it), otherwise it spawns
-//! `horalux daemon` as a detached process (new session, stdio to
-//! `$XDG_STATE_HOME/horalux/daemon.log`). Either way it waits until the
-//! daemon answers `Ping`.
+//! `horalux daemon` as a detached process (new session, or without a console
+//! on Windows; stdio to `$XDG_STATE_HOME/horalux/daemon.log`). Either way it
+//! waits until the daemon answers `Ping`.
 
 use std::io::{Read as _, Seek as _, SeekFrom};
-use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -166,14 +165,42 @@ fn spawn_detached() -> Result<std::process::Child> {
     let log = open_log()?;
     let err = log.try_clone()?;
     let mut cmd = Command::new(exe);
-    cmd.arg("daemon").stdin(Stdio::null()).stdout(log).stderr(err).current_dir("/");
+    cmd.arg("daemon").stdin(Stdio::null()).stdout(log).stderr(err);
+    detach(&mut cmd);
+    cmd.spawn().context("cannot start the daemon")
+}
+
+/// Detach the daemon from our terminal and process group, so that closing the
+/// terminal does not stop the clock.
+#[cfg(unix)]
+fn detach(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt as _;
+    cmd.current_dir("/");
     // SAFETY: `setsid` is async-signal-safe and touches no memory of the
-    // parent; it detaches the daemon from our terminal and process group so
-    // closing the terminal does not stop the clock.
+    // parent.
     unsafe {
         cmd.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(std::io::Error::from));
     }
-    cmd.spawn().context("cannot start the daemon")
+}
+
+/// Start the daemon without a console window, and not as a part of ours.
+#[cfg(windows)]
+fn detach(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
+    // A new process gets every inheritable handle, also those it is not told
+    // about. With ours, a program that reads our output through a pipe would
+    // wait for the daemon to end.
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: handles owned by the process, or none (then this fails).
+        unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
+    }
+    // Not the folder we happen to be in: it could not be deleted meanwhile.
+    cmd.current_dir(paths::home()).creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
 }
 
 /// Ask the daemon to quit and wait until it is gone. Returns its pid, or
@@ -213,14 +240,11 @@ pub fn stop_daemon() -> Result<Option<u32>> {
     Ok(Some(pid))
 }
 
-/// No socket answers, but a daemon may still hold the lock: stop it with
-/// SIGTERM (it saves and exits as usual).
+/// No socket answers, but a daemon may still hold the lock: ask it to stop
+/// with a signal (it saves and exits as usual).
 fn stop_unreachable() -> Result<Option<u32>> {
     let Some(pid) = unreachable_daemon() else { return Ok(None) };
-    let target = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw);
-    let target = target.ok_or_else(|| anyhow::anyhow!("the lock file names no valid pid ({pid})"))?;
-    rustix::process::kill_process(target, rustix::process::Signal::TERM)
-        .with_context(|| format!("cannot stop the daemon (pid {pid})"))?;
+    terminate(pid)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     while unreachable_daemon().is_some() {
         if Instant::now() >= deadline {
@@ -229,6 +253,22 @@ fn stop_unreachable() -> Result<Option<u32>> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok(Some(pid))
+}
+
+#[cfg(unix)]
+fn terminate(pid: u32) -> Result<()> {
+    let target = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw);
+    let target = target.ok_or_else(|| anyhow::anyhow!("the lock file names no valid pid ({pid})"))?;
+    rustix::process::kill_process(target, rustix::process::Signal::TERM)
+        .with_context(|| format!("cannot stop the daemon (pid {pid})"))
+}
+
+#[cfg(windows)]
+fn terminate(pid: u32) -> Result<()> {
+    if !horalux_platform::system::stop_daemon(pid) {
+        bail!("cannot reach the daemon (pid {pid}); end horalux.exe in the Task Manager");
+    }
+    Ok(())
 }
 
 /// The last `max` bytes of a file (for `doctor`).

@@ -11,6 +11,7 @@
 
 mod common;
 
+#[cfg(unix)]
 use std::time::Duration;
 
 use common::Env;
@@ -20,6 +21,7 @@ fn utc_ms(s: &str) -> i64 {
 }
 
 /// Context switches (voluntary and involuntary) of process `pid` so far.
+#[cfg(unix)]
 fn context_switches(pid: u32) -> u64 {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     status
@@ -57,6 +59,7 @@ fn interval_appearances_follow_the_local_wall_clock_across_dst() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn an_idle_daemon_sleeps_between_ticks() {
     // Paused: no timer at all.

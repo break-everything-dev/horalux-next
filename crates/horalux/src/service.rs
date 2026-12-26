@@ -76,7 +76,7 @@ pub fn render_autostart(binary: &Path) -> String {
 /// The absolute path of this binary.
 pub fn binary_path() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("cannot find the horalux binary")?;
-    Ok(exe.canonicalize().unwrap_or(exe))
+    Ok(paths::real_path(&exe))
 }
 
 fn systemctl(args: &[&str]) -> Result<std::process::Output> {

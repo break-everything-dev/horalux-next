@@ -10,6 +10,10 @@
 //! * inotify watches for time-zone and accent-colour changes and for the
 //!   runtime directory being deleted under it ([`watch`]).
 //!
+//! On Windows the last three are other mechanisms with the same roles (see
+//! `windows.rs`, and `horalux_platform::system` for how one thread waits for
+//! all of them).
+//!
 //! Start-up order: signals are blocked (before any thread could exist), the
 //! runtime directory is checked, the single-instance lock is taken
 //! ([`instance`]), the display is opened, then the socket is bound. Exit
@@ -26,13 +30,22 @@ pub mod memory;
 mod reactions;
 mod requests;
 pub mod state;
+#[cfg(unix)]
 pub mod timer;
 pub mod visibility;
+#[cfg(unix)]
 pub mod watch;
+#[cfg(windows)]
+mod windows;
 
-/// Whether neither display variable is set (or both are empty).
+#[cfg(windows)]
+pub use self::windows::{timer, watch};
+
+/// Whether neither display variable is set (or both are empty). Windows needs
+/// none.
 fn no_display_variable() -> bool {
-    ["WAYLAND_DISPLAY", "DISPLAY"].iter().all(|v| std::env::var_os(v).is_none_or(|x| x.is_empty()))
+    cfg!(unix)
+        && ["WAYLAND_DISPLAY", "DISPLAY"].iter().all(|v| std::env::var_os(v).is_none_or(|x| x.is_empty()))
 }
 
 #[cfg(test)]
@@ -40,6 +53,7 @@ mod tests;
 
 use anyhow::{Context, Result};
 use calloop::EventLoop;
+#[cfg(unix)]
 use calloop::signals::{Signal, Signals};
 use horalux_core::config::Config;
 use horalux_core::paths;
@@ -58,7 +72,7 @@ pub const EXIT_CONFIG: i32 = 78;
 /// Options of `horalux daemon`.
 #[derive(Debug, Clone, Default)]
 pub struct DaemonOptions {
-    /// `auto`, `layer-shell`, `x11` or `none`.
+    /// `auto`, `layer-shell`, `x11`, `windows` or `none`.
     pub backend: String,
     /// Pretend the wall clock reads this at start (tests).
     pub fake_time: Option<jiff::Timestamp>,
@@ -69,6 +83,7 @@ pub struct DaemonOptions {
 pub fn run(opts: &DaemonOptions) -> Result<i32> {
     // Block the signals before anything else (in particular before any
     // library could start a thread that would inherit them unblocked).
+    #[cfg(unix)]
     let signals = Signals::new(&[Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP])
         .context("cannot set up signal handling")?;
 
@@ -94,6 +109,9 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
     let mut event_loop: EventLoop<'static, Daemon> =
         EventLoop::try_new().context("cannot create the event loop")?;
     let handle = event_loop.handle();
+    #[cfg(windows)]
+    windows::register_stop(&handle)?;
+    #[cfg(unix)]
     handle
         .insert_source(signals, |event, (), daemon: &mut Daemon| daemon.on_signal(event.signal()))
         .map_err(|e| anyhow::anyhow!("cannot register signals: {}", e.error))?;
@@ -170,7 +188,7 @@ pub fn run(opts: &DaemonOptions) -> Result<i32> {
     daemon.watch_runtime();
     daemon.start();
     while daemon.exit.is_none() {
-        if let Err(e) = event_loop.dispatch(None, &mut daemon) {
+        if let Err(e) = horalux_platform::dispatch(&mut event_loop, None, &mut daemon) {
             tracing::error!("event loop failed: {e}");
             daemon.exit = Some(1);
         }

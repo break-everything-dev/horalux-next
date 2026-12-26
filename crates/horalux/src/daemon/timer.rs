@@ -20,14 +20,7 @@ use calloop::{Interest, LoopHandle, Mode, PostAction};
 use jiff::Timestamp;
 use rustix::time::{Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec};
 
-/// Why the timer woke us.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wake {
-    /// The armed deadline passed.
-    Deadline,
-    /// The wall clock was set (the timer was cancelled).
-    ClockChanged,
-}
+use super::reactions::Wake;
 
 /// Handle used to (re)arm the timer; the loop owns the other end.
 #[derive(Debug)]

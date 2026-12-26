@@ -1,5 +1,7 @@
 //! `scripts/install.sh`: the parts that can be checked without installing.
 
+#![cfg(unix)]
+
 use std::path::PathBuf;
 use std::process::Command;
 

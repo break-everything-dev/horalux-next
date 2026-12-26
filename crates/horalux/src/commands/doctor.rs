@@ -52,7 +52,7 @@ fn session_checks(
 ) {
     let wayland = env("WAYLAND_DISPLAY");
     let x11 = env("DISPLAY");
-    if wayland.is_none() && x11.is_none() {
+    if cfg!(unix) && wayland.is_none() && x11.is_none() {
         out.push(check(
             "session",
             Mark::Fail,
@@ -66,6 +66,7 @@ fn session_checks(
     let desktop = info.desktop.clone().unwrap_or_else(|| "unknown desktop".into());
     let server = info.compositor.clone().or_else(|| info.x11_wm.clone());
     let summary = match &server {
+        _ if cfg!(windows) => desktop,
         Some(s) => format!("{desktop} ({kind}), {s}"),
         None => format!("{desktop} ({kind})"),
     };
@@ -77,6 +78,9 @@ fn session_checks(
                 format!("{summary}: layer-shell overlay, click-through"),
                 None,
             ));
+        }
+        Some("windows") => {
+            out.push(check("session", Mark::Ok, format!("{summary}: layered window, click-through"), None));
         }
         Some(b) => out.push(check("session", Mark::Ok, format!("{summary}: {b} overlay"), None)),
         None => out.push(check(
@@ -149,6 +153,10 @@ fn runtime_checks(out: &mut Vec<Check>) {
     let dir = paths::runtime_dir();
     // The daemon's own rules (it refuses to start otherwise).
     out.push(match paths::check_private_dir(&dir) {
+        // Windows: private because the profile is, which nothing here checks.
+        Ok(()) if cfg!(windows) => {
+            check("daemon", Mark::Ok, format!("runtime directory {}", dir.display()), None)
+        }
         Ok(()) => check("daemon", Mark::Ok, format!("runtime directory {} is private", dir.display()), None),
         Err(PrivateDirError::Create { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
             check("daemon", Mark::Info, format!("runtime directory {} not created yet", dir.display()), None)
@@ -280,10 +288,12 @@ fn font_checks(out: &mut Vec<Check>, config: &horalux_core::config::Config) {
 
 /// What a systemd-started daemon would see, compared with this session.
 /// `WAYLAND_DISPLAY` and `DISPLAY`.
+#[cfg(unix)]
 type DisplayVars = (Option<String>, Option<String>);
 
 /// Compare the display variables systemd would give the daemon (`systemd`)
 /// with this session's (`session`).
+#[cfg(unix)]
 fn systemd_display_finding(
     systemd: &DisplayVars,
     session: &DisplayVars,
@@ -324,6 +334,7 @@ fn systemd_display_finding(
     }
 }
 
+#[cfg(unix)]
 fn systemd_checks(out: &mut Vec<Check>, st: &service::AutostartStatus, kde: bool) {
     let uses_systemd = matches!(st.active.as_str(), "systemd" | "both") || st.unit_active == "active";
     let session = (env("WAYLAND_DISPLAY"), env("DISPLAY"));
@@ -338,6 +349,7 @@ fn systemd_checks(out: &mut Vec<Check>, st: &service::AutostartStatus, kde: bool
     }
 }
 
+#[cfg_attr(windows, allow(unused_variables))]
 fn autostart_checks(out: &mut Vec<Check>, kde: bool) {
     let st = service::autostart_status();
     match st.active.as_str() {
@@ -353,8 +365,10 @@ fn autostart_checks(out: &mut Vec<Check>, kde: bool) {
             "both a systemd unit and an XDG entry are installed",
             Some("run `horalux autostart enable` again to keep only one".into()),
         )),
+        "windows" => out.push(check("autostart", Mark::Ok, "enabled", None)),
         how => out.push(check("autostart", Mark::Ok, format!("enabled ({how})"), None)),
     }
+    #[cfg(unix)]
     if st.systemd_available {
         systemd_checks(out, &st, kde);
     }
@@ -367,7 +381,7 @@ pub fn run(out: &Out) -> Result<i32> {
     // yet), else the file's.
     let config = super::settings_cmd::Target::open().ok().and_then(|mut t| t.config().ok());
     // One look at the session for every check that depends on it.
-    let has_display = env("WAYLAND_DISPLAY").is_some() || env("DISPLAY").is_some();
+    let has_display = cfg!(windows) || env("WAYLAND_DISPLAY").is_some() || env("DISPLAY").is_some();
     let info = has_display.then(crate::daemon::integration::environment);
     session_checks(&mut checks, info.as_ref(), config.as_ref());
     runtime_checks(&mut checks);
@@ -399,7 +413,7 @@ pub fn run(out: &Out) -> Result<i32> {
     Ok(i32::from(failed))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

@@ -75,7 +75,9 @@ impl Out {
             ColorChoice::Always => true,
             ColorChoice::Never => false,
             ColorChoice::Auto => {
-                std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && std::io::stdout().is_terminal()
+                std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+                    && std::io::stdout().is_terminal()
+                    && terminal_has_colors()
             }
         };
         Self { color, quiet: global.quiet, json: global.json }
@@ -161,9 +163,37 @@ pub enum Mark {
     Info,
 }
 
+/// Whether the terminal understands colour codes: every one on Linux.
+#[cfg(unix)]
+pub fn terminal_has_colors() -> bool {
+    true
+}
+
+/// Whether the console understands colour codes. Windows Terminal does; the
+/// older console has to be asked to.
+#[cfg(windows)]
+pub fn terminal_has_colors() -> bool {
+    use windows_sys::Win32::System::Console::{
+        ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE,
+        STD_OUTPUT_HANDLE, SetConsoleMode,
+    };
+    // Both belong to the same console, unless one is redirected.
+    [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].into_iter().any(|which| {
+        let mut mode = 0;
+        // SAFETY: handles owned by the process, and a live `mode`; for
+        // anything but a console the calls fail.
+        unsafe {
+            let handle = GetStdHandle(which);
+            GetConsoleMode(handle, &mut mode) != 0
+                && SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0
+        }
+    })
+}
+
 /// `path` with the home directory shown as `~`.
 pub fn pretty_path(path: &Path) -> String {
-    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty())
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    if let Some(home) = std::env::var_os(home).filter(|h| !h.is_empty())
         && let Ok(rest) = path.strip_prefix(&home)
     {
         return Path::new("~").join(rest).display().to_string();
