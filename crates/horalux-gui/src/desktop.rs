@@ -4,16 +4,21 @@
 //! The accent colour comes from `horalux_core::desktop`, shared with the
 //! renderer's `"accent"` colours.
 //!
-//! winit does not report the system theme on most Linux desktops, so the
+//! On Windows both come from the registry. winit does not report the system
+//! theme on most Linux desktops, so the
 //! preference is read from the XDG desktop portal (`color-scheme`, served by
 //! both KDE and GNOME), then KDE's `kdeglobals`, then GNOME's gsettings. The
 //! caller falls back to whatever egui/winit report. Detection spawns
 //! short-lived processes: call it off the UI thread.
 
+// The Linux ways of asking are compiled (and tested) on Windows, not used.
+#![cfg_attr(windows, allow(dead_code))]
+
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use eframe::egui::{Color32, Theme};
+#[cfg(unix)]
 use horalux_core::paths::config_home;
 
 /// What the desktop says about appearance.
@@ -26,7 +31,18 @@ pub struct DesktopLook {
     pub accent: Option<horalux_core::color::Color>,
 }
 
+/// Ask Windows.
+#[cfg(windows)]
+pub fn detect() -> DesktopLook {
+    let light = windows_registry::CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|k| k.get_u32("AppsUseLightTheme"));
+    let theme = light.ok().map(|light| if light == 0 { Theme::Dark } else { Theme::Light });
+    DesktopLook { theme, accent: horalux_core::desktop::accent_color() }
+}
+
 /// Ask the desktop (blocking; spawns `busctl`/`gdbus`/`gsettings`).
+#[cfg(unix)]
 pub fn detect() -> DesktopLook {
     let kde = is_kde();
     let kdeglobals = kde.then(|| std::fs::read_to_string(config_home().join("kdeglobals")).ok()).flatten();
@@ -144,7 +160,7 @@ fn kde_theme(text: &str) -> Option<Theme> {
 /// `xdg-open` on a missing path fails without a word.
 pub fn open_folder(path: &Path) -> anyhow::Result<()> {
     ensure_folder(path)?;
-    xdg_open(path.as_os_str())
+    system_open(path.as_os_str())
 }
 
 fn ensure_folder(path: &Path) -> anyhow::Result<()> {
@@ -158,15 +174,49 @@ pub fn open_file(path: &Path, missing: &str) -> anyhow::Result<()> {
     if !path.is_file() {
         anyhow::bail!("{missing}");
     }
-    xdg_open(path.as_os_str())
+    system_open(path.as_os_str())
 }
 
 /// Open a web address in the default browser.
 pub fn open_url(url: &str) -> anyhow::Result<()> {
-    xdg_open(std::ffi::OsStr::new(url))
+    system_open(std::ffi::OsStr::new(url))
 }
 
-fn xdg_open(target: &std::ffi::OsStr) -> anyhow::Result<()> {
+/// What a double click in Explorer does.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn system_open(target: &std::ffi::OsStr) -> anyhow::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let target: Vec<u16> = target.encode_wide().chain([0]).collect();
+    // SAFETY: a NUL-terminated string; null means "open", without arguments.
+    let answer = unsafe { ShellExecuteW(null_mut(), null(), target.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    // "If the function succeeds, it returns a value greater than 32."
+    if answer as usize > 32 {
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!("Windows found no program to open it with"))
+    }
+}
+
+/// Show a message in a window of its own: this program has no console on
+/// Windows, so a reason not to start would go unseen.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn show_error(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
+    // SAFETY: NUL-terminated strings, no owner window.
+    unsafe {
+        let title = windows_sys::core::w!("Horalux");
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title, MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(unix)]
+fn system_open(target: &std::ffi::OsStr) -> anyhow::Result<()> {
     use anyhow::Context as _;
     Command::new("xdg-open")
         .arg(target)

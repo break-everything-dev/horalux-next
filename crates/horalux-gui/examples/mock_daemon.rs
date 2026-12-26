@@ -16,8 +16,8 @@
 //! `--interval` (start in interval mode), `--set KEY=VALUE` after N seconds
 //! with `--later N` (simulates a change from the command line).
 
+use horalux_core::local::{LocalListener, LocalStream};
 use std::io::BufReader;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -36,7 +36,7 @@ struct Mock {
     file: Option<PathBuf>,
     outputs: Vec<OutputInfo>,
     registry: StyleRegistry,
-    subscribers: Vec<UnixStream>,
+    subscribers: Vec<LocalStream>,
     started: Instant,
     paused: bool,
     flashing_until: Option<Instant>,
@@ -236,7 +236,7 @@ fn main() -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path)?;
+    let listener = LocalListener::bind(&path)?;
     eprintln!("mock daemon listening on {}", path.display());
 
     if let (Some(set), Some(later)) = (value("--set"), value("--later").and_then(|s| s.parse::<u64>().ok())) {
@@ -258,7 +258,7 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 
-fn serve(stream: UnixStream, shared: &Shared) {
+fn serve(stream: LocalStream, shared: &Shared) {
     let Ok(read) = stream.try_clone() else { return };
     let mut reader = LineReader::new(BufReader::new(read));
     let mut writer = stream;

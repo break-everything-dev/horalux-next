@@ -311,8 +311,13 @@ impl HoraluxApp {
             ui,
             tokens,
             "Monitor",
-            "Automatic is the focused monitor on Wayland, the primary on X11. Type a connector name, \
-             or a number counted from 0, for a monitor that is not connected now",
+            if cfg!(windows) {
+                "Automatic is the primary monitor. Type a name such as DISPLAY2, or a number counted \
+                 from 0, for a monitor that is not connected now"
+            } else {
+                "Automatic is the focused monitor on Wayland, the primary on X11. Type a connector name, \
+                 or a number counted from 0, for a monitor that is not connected now"
+            },
             Some("position.output"),
             |ui| {
                 let width = ui.available_width().min(300.0);

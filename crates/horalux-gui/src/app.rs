@@ -641,7 +641,13 @@ impl eframe::App for HoraluxApp {
         self.layout(ui);
     }
 
+    #[cfg(unix)]
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_prefs();
+    }
+
+    #[cfg(windows)]
+    fn on_exit(&mut self) {
         self.save_prefs();
     }
 }

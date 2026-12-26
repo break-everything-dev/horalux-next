@@ -1,5 +1,7 @@
 //! Bringing the window to the front when `horalux-gui` is launched again.
 //!
+//! * **Windows**: un-minimise, then ask for the focus. The second launch, which
+//!   the user just started, passes its right to take it on (`instance.rs`).
 //! * **X11**: un-minimise, then `_NET_ACTIVE_WINDOW` (winit's focus request).
 //! * **Wayland**: a client cannot raise itself; it needs an activation token
 //!   from the compositor. The second launch forwards the token its launcher
@@ -10,10 +12,20 @@
 //!   compositors show as a highlighted taskbar entry.
 
 use eframe::egui::{self, ViewportCommand};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+/// Bring the window forward.
+#[cfg(windows)]
+pub fn bring_forward(ctx: &egui::Context, _frame: &eframe::Frame, _token: Option<&str>) {
+    tracing::info!("launched again: bringing the window forward");
+    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(ViewportCommand::Focus);
+}
 
 /// Bring the window forward, with the launcher's `token` if there is one.
+#[cfg(unix)]
 pub fn bring_forward(ctx: &egui::Context, frame: &eframe::Frame, token: Option<&str>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     tracing::info!("launched again: bringing the window forward (token: {})", token.is_some());
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
@@ -37,6 +49,7 @@ pub fn bring_forward(ctx: &egui::Context, frame: &eframe::Frame, token: Option<&
     }
 }
 
+#[cfg(unix)]
 mod wayland {
     use anyhow::Context as _;
     use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};

@@ -446,10 +446,7 @@ impl HoraluxApp {
         });
         let loc = config.clock.locale.clone();
         let auto = loc.eq_ignore_ascii_case("auto");
-        let env = ["LC_ALL", "LC_TIME", "LANG"]
-            .iter()
-            .filter_map(|k| std::env::var(k).ok())
-            .find(|v| !v.trim().is_empty());
+        let env = format::system_locale_name();
         let auto_label = match &env {
             Some(e) => format!("Automatic ({})", e.split('.').next().unwrap_or(e)),
             None => "Automatic".to_owned(),

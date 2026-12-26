@@ -1,5 +1,5 @@
+use horalux_core::local::LocalListener;
 use std::io::BufReader;
-use std::os::unix::net::UnixListener;
 use std::time::Instant;
 
 use horalux_core::ipc::transport::{LineReader, write_message};
@@ -8,8 +8,8 @@ use horalux_core::ipc::{ClientMessage, ErrorKind, ServerMessage};
 use super::*;
 
 /// A tiny daemon: answers every request and echoes config changes to subscribers.
-fn serve(listener: UnixListener, requests: Sender<Request>) {
-    let subscribers: Arc<Mutex<Vec<std::os::unix::net::UnixStream>>> = Arc::default();
+fn serve(listener: LocalListener, requests: Sender<Request>) {
+    let subscribers: Arc<Mutex<Vec<horalux_core::local::LocalStream>>> = Arc::default();
     for stream in listener.incoming() {
         let Ok(stream) = stream else { return };
         let requests = requests.clone();
@@ -72,7 +72,7 @@ fn temp_socket(tag: &str) -> PathBuf {
 #[test]
 fn connects_fetches_previews_and_reports_events() {
     let path = temp_socket("connect");
-    let listener = UnixListener::bind(&path).unwrap();
+    let listener = LocalListener::bind(&path).unwrap();
     let (req_tx, req_rx) = mpsc::channel();
     std::thread::spawn(move || serve(listener, req_tx));
 
@@ -131,7 +131,7 @@ fn reports_a_missing_daemon_and_connects_when_it_appears() {
     worker.request(Request::Toggle, Purpose::Other, "toggle");
     wait_for(&rx, |m| matches!(m, WorkerMsg::Failed { label, .. } if label == "toggle"));
 
-    let listener = UnixListener::bind(&path).unwrap();
+    let listener = LocalListener::bind(&path).unwrap();
     let (req_tx, _req_rx) = mpsc::channel();
     std::thread::spawn(move || serve(listener, req_tx));
     worker.send(Command::ReconnectNow);
@@ -143,7 +143,7 @@ fn reports_a_missing_daemon_and_connects_when_it_appears() {
 #[test]
 fn queued_requests_run_before_shutdown() {
     let path = temp_socket("drain");
-    let listener = UnixListener::bind(&path).unwrap();
+    let listener = LocalListener::bind(&path).unwrap();
     let (req_tx, req_rx) = mpsc::channel();
     std::thread::spawn(move || serve(listener, req_tx));
     let (worker, rx) = Worker::spawn(path.clone(), || {}).unwrap();

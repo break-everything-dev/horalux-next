@@ -94,6 +94,13 @@ fn run_with(bin: &Path, args: &[&str], socket: Option<&Path>) -> Result<String, 
     if let Some(socket) = socket {
         cmd.env("HORALUX_SOCKET", socket);
     }
+    // `horalux` is a console program: without this a console window flashes.
+    #[cfg(windows)]
+    {
+        /// `CREATE_NO_WINDOW`.
+        const NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, NO_WINDOW);
+    }
     let output = cmd.output().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => {
             "The horalux command wasn't found. Check that Horalux is installed.".to_owned()
@@ -112,18 +119,32 @@ fn run_with(bin: &Path, args: &[&str], socket: Option<&Path>) -> Result<String, 
 }
 
 /// Read `horalux --json autostart status`: whether start at login is on
-/// (`"active"` is `systemd`, `xdg`, `both` or `none`).
+/// (`"active"` is `systemd`, `xdg`, `both`, `windows` or `none`).
 pub fn parse_autostart_status(stdout: &str) -> Option<bool> {
     let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
     match value.get("active")?.as_str()? {
         "none" => Some(false),
-        "systemd" | "xdg" | "both" => Some(true),
+        "systemd" | "xdg" | "both" | "windows" => Some(true),
         _ => None,
     }
 }
 
+/// Without the command: nothing to go by on Windows, so "off".
+#[cfg(windows)]
+pub fn autostart_files_present() -> bool {
+    false
+}
+
+/// `horalux start` for Windows' start at login: this program can do it without
+/// opening a console window.
+#[cfg(windows)]
+pub fn start_clock() -> Result<String, String> {
+    run_with(&horalux_bin(), Task::StartDaemon.args(), None)
+}
+
 /// Without the command: is a systemd user unit enabled or an XDG autostart
 /// entry present?
+#[cfg(unix)]
 pub fn autostart_files_present() -> bool {
     let unit = paths::systemd_user_unit();
     let wants = |target: &str| {
@@ -217,6 +238,7 @@ mod tests {
     fn autostart_status_parses() {
         assert_eq!(parse_autostart_status(r#"{"active": "systemd", "unit_enabled": "enabled"}"#), Some(true));
         assert_eq!(parse_autostart_status(r#"{"active": "xdg"}"#), Some(true));
+        assert_eq!(parse_autostart_status(r#"{"active": "windows"}"#), Some(true));
         assert_eq!(parse_autostart_status(r#"{"active": "none"}"#), Some(false));
         assert_eq!(parse_autostart_status("autostart: enabled"), None);
     }

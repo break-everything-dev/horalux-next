@@ -25,6 +25,12 @@ serde_json.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# Finds installed fonts for characters the bundled ones lack. Installed by
+# hand (not with eframe's `system_fonts`) so that the font enumeration only
+# happens the first time such a character shows up.
+egui_system_font_provider = { version = "0.38", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
 # OpenGL (glow) only: a settings window needs no wgpu. No `links`: its
 # `webbrowser` crate brings `url`, `idna` and ICU data for one About link,
 # which `xdg-open` opens as well (desktop.rs). `clipboard` stays: pasting a
@@ -40,12 +46,6 @@ eframe = { version = "0.38", default-features = false, features = [
     "clipboard",
     "accesskit",
 ] }
-# Finds installed fonts for characters the bundled ones lack. Installed by
-# hand (not with eframe's `system_fonts`) so that the font enumeration only
-# happens the first time such a character shows up.
-egui_system_font_provider = { version = "0.38", default-features = false }
-# Single instance: the lock (flock).
-rustix.workspace = true
 # Bringing the window forward on Wayland: xdg-activation with the launcher's
 # token, on winit's own (libwayland) connection. All already in the tree
 # through winit; no new crates.
@@ -56,6 +56,30 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 # Only to switch on a feature of the provider's dependency: load
 # libfontconfig at run time instead of linking it, as horalux-render does.
 fontique = { version = "0.13", default-features = false, features = ["fontconfig-dlopen"] }
+
+[target.'cfg(windows)'.dependencies]
+# Direct3D 12 instead of OpenGL: every Windows has it, also in virtual machines
+# and remote sessions without a graphics driver (then Windows draws on the
+# CPU), where OpenGL is a version from 1997. The rest as above.
+eframe = { version = "0.38", default-features = false, features = [
+    "wgpu_no_default_features",
+    "clipboard",
+    "accesskit",
+] }
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "dx12"] }
+# Light or dark, as chosen in the Windows settings.
+windows-registry.workspace = true
+# Opening files and folders, and messages for a program without a console.
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+# The program's icon, version and description, as Explorer shows them. MIT.
+winresource = "0.1"
 
 [lints]
 workspace = true

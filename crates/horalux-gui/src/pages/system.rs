@@ -256,7 +256,7 @@ impl HoraluxApp {
                 widgets::caption(
                     ui,
                     tokens,
-                    "A modern on-screen clock for Linux desktops. Free software under the MIT licence.",
+                    "A modern on-screen clock for Linux and Windows. Free software under the MIT licence.",
                 );
                 widgets::caption(
                     ui,

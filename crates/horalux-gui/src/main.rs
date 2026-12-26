@@ -17,6 +17,9 @@
 //! * [`graphics`]: GPU or software rendering, and the retry in software when
 //!   OpenGL cannot start.
 
+// A window, not a console program: Windows would open a console next to it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod activate;
 mod app;
 mod desktop;
@@ -62,11 +65,16 @@ struct Cli {
     /// Do not start the daemon when it is not running.
     #[arg(long)]
     no_start: bool,
-    /// Draw this window on the CPU (Mesa's software renderer) instead of the
-    /// GPU. Also `HORALUX_GUI_SOFTWARE=1`. The on-screen clock never uses
+    /// Draw this window on the CPU (Mesa's or Windows' software renderer)
+    /// instead of the GPU. Also `HORALUX_GUI_SOFTWARE=1`. The on-screen clock never uses
     /// the GPU either way.
     #[arg(long)]
     software_rendering: bool,
+    /// Start the clock without showing anything, and exit (what Windows runs
+    /// at login).
+    #[cfg(windows)]
+    #[arg(long, hide = true)]
+    start_clock: bool,
 }
 
 fn parse_page(s: &str) -> Result<Page, String> {
@@ -79,6 +87,27 @@ fn parse_appearance(s: &str) -> Result<Appearance, String> {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    use_console_of_caller();
+    let result = run();
+    #[cfg(windows)]
+    if let Err(e) = &result {
+        desktop::show_error(&format!("{e:#}"));
+    }
+    result
+}
+
+/// Print to the console this program was started from, if any (`--help`,
+/// `--version`, the log).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn use_console_of_caller() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: a plain call; without such a console it only fails.
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -89,10 +118,17 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
-    if graphics::software_requested(cli.software_rendering) && !graphics::software_active() {
+    #[cfg(windows)]
+    if cli.start_clock {
+        return system::start_clock().map(drop).map_err(anyhow::Error::msg);
+    }
+    let software = graphics::software_requested(cli.software_rendering);
+    #[cfg(unix)]
+    if software && !graphics::software_active() {
         let err = graphics::rerun_in_software();
         tracing::warn!("cannot switch to software rendering ({err}); using the default renderer");
     }
+    #[cfg(unix)]
     if graphics::software_active() {
         tracing::info!("drawing the window in software (Mesa llvmpipe), not on the GPU");
     }
@@ -129,9 +165,8 @@ fn main() -> anyhow::Result<()> {
         .with_inner_size(size)
         .with_min_inner_size(app::MIN_SIZE)
         .with_icon(paint::icon_data());
-    let native = eframe::NativeOptions {
+    let mut native = eframe::NativeOptions {
         viewport,
-        renderer: eframe::Renderer::Glow,
         // A settings window needs no depth/stencil buffers or multisampling.
         depth_buffer: 0,
         stencil_buffer: 0,
@@ -140,6 +175,7 @@ fn main() -> anyhow::Result<()> {
         system_font_fallback: false,
         ..Default::default()
     };
+    graphics::choose_renderer(&mut native, software);
     let result = eframe::run_native(
         "Horalux",
         native,
@@ -151,6 +187,7 @@ fn main() -> anyhow::Result<()> {
         // unplugged external GPU, a half-removed driver): try once more on
         // the CPU before giving up. The single-instance lock is released by
         // the exec, and the new image takes it again.
+        #[cfg(unix)]
         Err(e) if graphics::is_graphics_error(&e) && !graphics::software_active() => {
             tracing::warn!("OpenGL could not start ({e}); retrying with software rendering");
             let err = graphics::rerun_in_software();

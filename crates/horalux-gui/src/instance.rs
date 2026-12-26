@@ -13,16 +13,15 @@
 //! be private to us (as the daemon's runtime directory), and both sides
 //! refuse a peer of another user (`SO_PEERCRED`), like the daemon's clients.
 
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use horalux_core::ipc::transport::{is_trusted_uid, peer_uid};
+use horalux_core::local::{LocalListener, LocalStream};
 
 /// How long a second launch waits for the first window to listen (it may
 /// still be starting).
@@ -100,18 +99,21 @@ pub fn claim(daemon_socket: &Path) -> std::io::Result<Claim> {
     // directory that must be ours alone (another user who owns or can write
     // to it could take the token or keep the window from opening).
     private_dir(lock_path.parent().unwrap_or(Path::new("/")))?;
-    let lock =
-        std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&lock_path)?;
-    match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let lock = options.open(&lock_path)?;
+    match lock.try_lock() {
         Ok(()) => {}
-        Err(e) if e == rustix::io::Errno::WOULDBLOCK => {
+        Err(TryLockError::WouldBlock) => {
             forward(&socket, launch_token())?;
             return Ok(Claim::Forwarded);
         }
-        Err(e) => return Err(e.into()),
+        Err(TryLockError::Error(e)) => return Err(e),
     }
     let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket)?;
+    let listener = LocalListener::bind(&socket)?;
     let (tx, rx) = mpsc::channel();
     let waker: Waker = Arc::default();
     {
@@ -123,7 +125,7 @@ pub fn claim(daemon_socket: &Path) -> std::io::Result<Claim> {
     Ok(Claim::Primary(Primary { _lock: lock, socket, activations: rx, waker }))
 }
 
-fn serve(listener: &UnixListener, tx: &Sender<Activation>, waker: &Waker) {
+fn serve(listener: &LocalListener, tx: &Sender<Activation>, waker: &Waker) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         if !peer_uid(&stream).is_ok_and(is_trusted_uid) {
@@ -166,7 +168,7 @@ fn parse(line: &str) -> Option<Activation> {
 fn forward(socket: &Path, token: Option<String>) -> std::io::Result<()> {
     let deadline = Instant::now() + CONNECT_WAIT;
     let stream = loop {
-        match UnixStream::connect(socket) {
+        match LocalStream::connect(socket) {
             Ok(s) => break s,
             Err(e) if Instant::now() >= deadline => return Err(e),
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -179,6 +181,15 @@ fn forward(socket: &Path, token: Option<String>) -> std::io::Result<()> {
             std::io::ErrorKind::PermissionDenied,
             format!("{} is served by another user (uid {uid})", socket.display()),
         ));
+    }
+    // Windows lets only the program someone just used bring a window forward:
+    // that is us, so allow the other window to do it in our place.
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    // SAFETY: a plain call; ASFW_ANY means "whoever asks next".
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+        AllowSetForegroundWindow(ASFW_ANY);
     }
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let line = format!("activate {}\n", token.as_deref().unwrap_or("-"));
@@ -196,10 +207,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("horalux-gui-instance-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         dir.join("horalux.sock")
     }
 
+    #[cfg(unix)]
     #[test]
     fn shared_directories_are_refused() {
         use std::os::unix::fs::PermissionsExt;

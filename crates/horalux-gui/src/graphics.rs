@@ -1,6 +1,10 @@
 //! GPU or software rendering for the settings window.
 //!
-//! The window draws with OpenGL. On a normal desktop that means the GPU's
+//! On Windows the window draws with Direct3D 12, for which Windows itself has a
+//! software renderer (WARP): it is one more adapter to choose from, used when
+//! there is no other or when asked for. The rest is about Linux.
+//!
+//! There the window draws with OpenGL. On a normal desktop that means the GPU's
 //! driver; without a usable GPU, Mesa's software rasteriser (llvmpipe) does
 //! the same job on the CPU, and Mesa picks it by itself. Two situations need
 //! help from us:
@@ -22,17 +26,20 @@
 //! The daemon is not involved: it never uses the GPU.
 
 use std::ffi::OsStr;
-use std::os::unix::process::CommandExt as _;
+#[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 
 /// Set by the user to ask for software rendering.
 pub const REQUEST_VAR: &str = "HORALUX_GUI_SOFTWARE";
 
 /// Set by us on the re-run, so it never loops.
+#[cfg(unix)]
 const ACTIVE_VAR: &str = "HORALUX_GUI_SOFTWARE_ACTIVE";
 
 /// Whether this process already runs with software rendering selected.
+#[cfg(unix)]
 pub fn software_active() -> bool {
     std::env::var_os(ACTIVE_VAR).is_some_and(|v| v == "1")
 }
@@ -49,14 +56,40 @@ fn is_truthy(v: &OsStr) -> bool {
     )
 }
 
+/// Choose what the window draws with.
+#[cfg(unix)]
+pub fn choose_renderer(options: &mut eframe::NativeOptions, _software: bool) {
+    options.renderer = eframe::Renderer::Glow;
+}
+
+/// Choose what the window draws with: Direct3D 12, on the CPU for `software`.
+#[cfg(windows)]
+pub fn choose_renderer(options: &mut eframe::NativeOptions, software: bool) {
+    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+    options.renderer = eframe::Renderer::Wgpu;
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    // A settings window does not need the fast card of a laptop.
+    setup.power_preference = wgpu::PowerPreference::LowPower;
+    if software {
+        setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
+            let on_cpu = |a: &&wgpu::Adapter| a.get_info().device_type == wgpu::DeviceType::Cpu;
+            adapters.iter().find(on_cpu).cloned().ok_or_else(|| "Windows offers no software renderer".into())
+        }));
+    }
+    options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
+}
+
 /// Whether a failure to open the window came from OpenGL (and software
 /// rendering might succeed), as opposed to having no display at all.
+#[cfg(unix)]
 pub fn is_graphics_error(e: &eframe::Error) -> bool {
     matches!(e, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
 }
 
 /// Replace this process with a copy of itself that renders in software.
 /// Returns only when that is impossible, with the reason.
+#[cfg(unix)]
 pub fn rerun_in_software() -> std::io::Error {
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
@@ -73,10 +106,11 @@ pub fn rerun_in_software() -> std::io::Error {
         // libglvnd: the same for EGL (Wayland sessions).
         cmd.env("__EGL_VENDOR_LIBRARY_FILENAMES", json);
     }
-    cmd.exec()
+    std::os::unix::process::CommandExt::exec(&mut cmd)
 }
 
 /// Mesa's libglvnd EGL vendor file (normally `50_mesa.json`), if installed.
+#[cfg(unix)]
 fn mesa_egl_vendor() -> Option<PathBuf> {
     const DIRS: [&str; 3] =
         ["/usr/share/glvnd/egl_vendor.d", "/etc/glvnd/egl_vendor.d", "/usr/local/share/glvnd/egl_vendor.d"];
