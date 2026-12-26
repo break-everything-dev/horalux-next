@@ -38,6 +38,34 @@ Copy-Item target\release\horalux.exe, target\release\horalux-gui.exe $stage
 Copy-Item LICENSE, THIRD_PARTY.md, crates\horalux-render\assets\fonts\LICENSE-Inter.txt (Join-Path $stage "licenses")
 Copy-Item crates\horalux-gui\assets\fonts\OFL.txt (Join-Path $stage "licenses\OFL-DM-Sans-DM-Mono.txt")
 
+# The programs contain Rust libraries whose licences ask that their text comes
+# along (on Linux everyone builds from source, which has them all).
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
+$registries = (Get-ChildItem (Join-Path $cargoHome "registry\src") -Directory).FullName
+$tree = cargo tree --locked -p horalux -p horalux-gui -e normal --target x86_64-pc-windows-msvc `
+    --prefix none --format "{p}|{l}|{r}"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$list = @()
+$texts = [ordered]@{}
+foreach ($line in $tree -replace ' \(\*\)$' | Sort-Object -Unique) {
+    # Without a match: an empty line, or one of our own crates (with its folder).
+    if ($line -notmatch '^(\S+) v(\S+?)( \(proc-macro\))?\|(.*)\|(.*)$') { continue }
+    $crate = "$($Matches[1]) $($Matches[2])"
+    $list += "$crate  ($($Matches[4]))  $($Matches[5])"
+    $folder = $registries | ForEach-Object { Join-Path $_ "$($Matches[1])-$($Matches[2])" } |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $folder) { throw "no source of $crate in $cargoHome" }
+    Get-ChildItem $folder -File | Where-Object Name -match '^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|UNLICENSE)' | ForEach-Object {
+        $text = [IO.File]::ReadAllText($_.FullName).Replace("`r`n", "`n").Trim()
+        $texts[$text] = @($texts[$text]) + $crate | Where-Object { $_ } | Select-Object -Unique
+    }
+}
+$rule = "`n`n" + "=" * 78 + "`n"
+$all = "The Rust libraries inside horalux.exe and horalux-gui.exe.`n`n" + ($list -join "`n")
+foreach ($text in $texts.Keys) { $all += $rule + (@($texts[$text]) -join ", ") + "`n`n" + $text }
+[IO.File]::WriteAllText((Join-Path $stage "licenses\LIBRARIES.txt"), $all + "`n")
+"$($list.Count) libraries, $($texts.Count) licence texts"
+
 $repository = (Get-Location).Path
 & $iscc /Qp "/DVersion=$version" "/DSourceDir=$stage" "/DOutputDir=$Out" "$repository\dist\windows\horalux.iss"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
