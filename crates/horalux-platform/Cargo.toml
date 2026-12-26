@@ -1,6 +1,6 @@
 [package]
 name = "horalux-platform"
-description = "On-screen surfaces for Horalux: Wayland layer-shell and X11 overlays, click-through, placement"
+description = "On-screen surfaces for Horalux: Wayland layer-shell, X11 and Windows overlays, click-through, placement"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,10 +13,12 @@ publish = false
 horalux-core.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-rustix.workspace = true
 # The daemon's event loop. Re-exported as `horalux_platform::calloop` so the
 # daemon uses exactly this version.
 calloop = "0.14"
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 # Wayland: pure-Rust protocol implementation (no libwayland), no GL.
 smithay-client-toolkit = { version = "0.21", default-features = false }
 wayland-client = "0.31"
@@ -25,8 +27,29 @@ wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 # X11 (and XWayland): pure-Rust protocol implementation (no Xlib/xcb).
 x11rb = { version = "0.14", features = ["shape", "randr", "xfixes"] }
 
+[target.'cfg(windows)'.dependencies]
+# The clock's windows, the monitors, and what the daemon's thread waits for.
+windows-sys = { workspace = true, features = [
+    "Win32_Devices_Display",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-registry.workspace = true
+
 [dev-dependencies]
 tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
 # x11_probe: per-client pixmap memory (XRes) for the verification scripts.
 x11rb = { version = "0.14", features = ["shape", "res"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

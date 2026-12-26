@@ -15,38 +15,58 @@
 //! arrived meanwhile (a window raised above the clock, say) is handled in one
 //! go. That caps the wake-ups during a drag at about 10 a second, at the cost
 //! of reacting up to 100 ms late to what happens right after a move.
+//!
+//! On Windows there is no connection to read: messages reach the thread's
+//! queue, and `windows::system` wakes the overlay through a `Ping`.
 
+#[cfg(unix)]
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt;
 use std::rc::Rc;
+#[cfg(unix)]
 use std::time::Duration;
 
+#[cfg(unix)]
 use calloop::generic::Generic;
 use calloop::ping::{Ping, make_ping};
+#[cfg(unix)]
 use calloop::timer::{TimeoutAction, Timer};
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+#[cfg(unix)]
+use calloop::{Interest, Mode};
+use calloop::{LoopHandle, PostAction, RegistrationToken};
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
 
-use crate::env::{EnvironmentInfo, Resolved, resolve};
+use crate::env::EnvironmentInfo;
+#[cfg(unix)]
+use crate::env::{Resolved, resolve};
 use crate::error::PlatformError;
 use crate::event::PlatformEvent;
 use crate::headless::Headless;
 use crate::options::{BackendChoice, OverlayOptions, Target};
+#[cfg(unix)]
 use crate::wayland::WlBackend;
+#[cfg(windows)]
+use crate::windows::{WinBackend, system};
+#[cfg(unix)]
 use crate::x11::X11Backend;
 
 /// How long the display connection is left unread after a batch of events
 /// that only moved windows (see the module docs).
+#[cfg(unix)]
 pub(crate) const MOVE_PAUSE: Duration = Duration::from_millis(100);
 
 /// The running backend.
 pub(crate) enum Backend {
     Headless(Box<Headless>),
+    #[cfg(unix)]
     Wayland(Box<WlBackend>),
+    #[cfg(unix)]
     X11(Box<X11Backend>),
+    #[cfg(windows)]
+    Windows(Box<WinBackend>),
 }
 
 /// State shared between the [`Overlay`] and its event sources.
@@ -62,8 +82,12 @@ impl Shared {
     fn collect(&mut self) {
         let new = match &mut self.backend {
             Backend::Headless(_) => Vec::new(),
+            #[cfg(unix)]
             Backend::Wayland(b) => b.take_events(),
+            #[cfg(unix)]
             Backend::X11(b) => b.take_events(),
+            #[cfg(windows)]
+            Backend::Windows(b) => b.take_events(),
         };
         for ev in new {
             if matches!(ev, PlatformEvent::ConnectionLost { .. }) {
@@ -80,19 +104,24 @@ impl Shared {
         }
     }
 
-    /// The display fd is readable: process input. `Remove` once the
+    /// There is input from the display: process it. `Remove` once the
     /// connection is lost (a dead socket would otherwise wake us forever),
     /// `Disable` to pause after a batch of window moves (X11).
     fn readable(&mut self) -> PostAction {
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut pause = false;
         if !self.lost {
             match &mut self.backend {
                 Backend::Headless(_) => {}
+                #[cfg(unix)]
                 Backend::Wayland(b) => b.dispatch(),
+                #[cfg(unix)]
                 Backend::X11(b) => {
                     b.dispatch();
                     pause = b.take_only_moves();
                 }
+                #[cfg(windows)]
+                Backend::Windows(b) => b.dispatch(),
             }
             self.collect();
         }
@@ -210,11 +239,26 @@ impl Overlay {
                 .map_err(loop_err)?,
         );
 
+        #[cfg(windows)]
+        if matches!(shared.borrow().backend, Backend::Windows(_)) {
+            let (ping, source) = make_ping().map_err(|e| PlatformError::EventLoop(e.to_string()))?;
+            let (sh, cb) = (Rc::clone(&shared), Rc::clone(&on_event));
+            let token = handle.insert_source(source, move |(), (), data| {
+                if let Ok(mut s) = sh.try_borrow_mut() {
+                    s.readable();
+                }
+                deliver(&sh, &cb, data);
+            });
+            tokens.push(token.map_err(loop_err)?);
+            system::set_display_ping(Some(ping));
+        }
+        #[cfg(unix)]
         let fd_source = match &shared.borrow().backend {
             Backend::Headless(_) => None,
             Backend::Wayland(b) => Some(b.poll_fd()?),
             Backend::X11(b) => Some(b.poll_fd()?),
         };
+        #[cfg(unix)]
         if let Some(fd) = fd_source {
             let (sh, cb) = (Rc::clone(&shared), Rc::clone(&on_event));
             let source = Generic::new(fd, Interest::READ, Mode::Level);
@@ -258,6 +302,8 @@ impl Overlay {
             for t in tokens {
                 h.remove(t);
             }
+            #[cfg(windows)]
+            system::set_display_ping(None);
         });
         let overlay = Self { shared, wake, unregister: Some(unregister), name };
         overlay.after_call();
@@ -279,8 +325,12 @@ impl Overlay {
     pub fn present(&mut self, target: &Target, render: &mut dyn FnMut(Scale) -> Frame) {
         self.with(|b| match b {
             Backend::Headless(h) => h.present(target, render),
+            #[cfg(unix)]
             Backend::Wayland(w) => w.present(target, render),
+            #[cfg(unix)]
             Backend::X11(x) => x.present(target, render),
+            #[cfg(windows)]
+            Backend::Windows(w) => w.present(target, render),
         });
     }
 
@@ -294,8 +344,12 @@ impl Overlay {
         let opacity = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
         self.with(|b| match b {
             Backend::Headless(_) => {}
+            #[cfg(unix)]
             Backend::Wayland(w) => w.set_opacity(opacity),
+            #[cfg(unix)]
             Backend::X11(x) => x.set_opacity(opacity),
+            #[cfg(windows)]
+            Backend::Windows(w) => w.set_opacity(opacity),
         });
     }
 
@@ -305,8 +359,12 @@ impl Overlay {
     pub fn hide(&mut self) {
         self.with(|b| match b {
             Backend::Headless(h) => h.hide(),
+            #[cfg(unix)]
             Backend::Wayland(w) => w.hide(),
+            #[cfg(unix)]
             Backend::X11(x) => x.hide(),
+            #[cfg(windows)]
+            Backend::Windows(w) => w.hide(),
         });
     }
 
@@ -315,8 +373,12 @@ impl Overlay {
     pub fn showing_on(&self) -> Vec<String> {
         self.read(Vec::new(), |b| match b {
             Backend::Headless(h) => h.showing_on(),
+            #[cfg(unix)]
             Backend::Wayland(w) => w.showing_on(),
+            #[cfg(unix)]
             Backend::X11(x) => x.showing_on(),
+            #[cfg(windows)]
+            Backend::Windows(w) => w.showing_on(),
         })
     }
 
@@ -329,8 +391,12 @@ impl Overlay {
     pub fn outputs(&self) -> Vec<OutputInfo> {
         self.read(Vec::new(), |b| match b {
             Backend::Headless(h) => h.outputs(),
+            #[cfg(unix)]
             Backend::Wayland(w) => w.outputs(),
+            #[cfg(unix)]
             Backend::X11(x) => x.outputs(),
+            #[cfg(windows)]
+            Backend::Windows(w) => w.outputs(),
         })
     }
 
@@ -339,12 +405,16 @@ impl Overlay {
     pub fn environment(&self) -> EnvironmentInfo {
         self.read(EnvironmentInfo::default(), |b| match b {
             Backend::Headless(h) => h.environment(),
+            #[cfg(unix)]
             Backend::Wayland(w) => w.environment(),
+            #[cfg(unix)]
             Backend::X11(x) => x.environment(),
+            #[cfg(windows)]
+            Backend::Windows(w) => w.environment(),
         })
     }
 
-    /// `layer-shell`, `x11`, `xwayland` or `none`.
+    /// `layer-shell`, `x11`, `xwayland`, `windows` or `none`.
     pub fn backend_name(&self) -> &'static str {
         self.name
     }
@@ -375,6 +445,8 @@ impl Overlay {
     fn after_call(&self) {
         if self.shared.try_borrow().is_ok_and(|s| !s.events.is_empty()) {
             self.wake.ping();
+            #[cfg(windows)]
+            system::wake();
         }
     }
 }
@@ -390,13 +462,34 @@ impl Drop for Overlay {
 fn backend_name(b: &Backend) -> &'static str {
     match b {
         Backend::Headless(_) => "none",
+        #[cfg(unix)]
         Backend::Wayland(_) => "layer-shell",
+        #[cfg(unix)]
         Backend::X11(x) if x.is_xwayland() => "xwayland",
+        #[cfg(unix)]
         Backend::X11(_) => "x11",
+        #[cfg(windows)]
+        Backend::Windows(_) => "windows",
+    }
+}
+
+/// Open the backend of this system, or the headless one.
+#[cfg(windows)]
+fn open_backend(opts: &OverlayOptions) -> Result<Backend, PlatformError> {
+    match opts.backend {
+        BackendChoice::Auto | BackendChoice::Windows => {
+            Ok(Backend::Windows(Box::new(WinBackend::connect()?)))
+        }
+        BackendChoice::None => Ok(Backend::Headless(Box::new(Headless::new(opts.headless_outputs.clone())))),
+        BackendChoice::LayerShell | BackendChoice::X11 => Err(PlatformError::Unsupported(format!(
+            "the {} backend is for Linux; use backend windows or auto",
+            opts.backend
+        ))),
     }
 }
 
 /// Connect per `opts.backend` (rule: [`resolve`]).
+#[cfg(unix)]
 fn open_backend(opts: &OverlayOptions) -> Result<Backend, PlatformError> {
     let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let wl = match opts.backend {

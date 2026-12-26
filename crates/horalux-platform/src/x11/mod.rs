@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 
 use horalux_core::frame::{Frame, Scale};
 use horalux_core::output::OutputInfo;
-use horalux_core::placement::place_frame;
 use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::errors::ConnectError;
 use x11rb::protocol::randr::{self, ConnectionExt as _};
@@ -45,7 +44,7 @@ use self::window::{Ctx, Mode, OsdWindow};
 use crate::env::{EnvironmentInfo, SessionType};
 use crate::error::PlatformError;
 use crate::event::PlatformEvent;
-use crate::geometry::{PxRect, crop, opacity_factor};
+use crate::geometry::{opacity_factor, place_on};
 use crate::options::{Stacking, Target};
 use crate::select::{Selection, select};
 
@@ -366,7 +365,6 @@ impl X11Backend {
         }
         let mode = self.mode();
         let k = self.effective_opacity(mode);
-        let size = (frame.width(), frame.height());
         // Stacking only needs a look when a window appears or the rule changes;
         // afterwards events keep it right (no round trips per tick).
         let mut restack = self.target.as_ref().is_none_or(|t| t.stacking != target.stacking);
@@ -383,23 +381,12 @@ impl X11Backend {
                 }
                 other => other,
             };
-            // The visible clock `offset` from the edges; the frame cropped to
-            // the monitor. Physical px: the logical offset is scaled first.
-            let scaled = |v: i32| (f64::from(v) * self.scale).round() as i32; // |offset| is config-bounded
-            let offset = (scaled(target.offset.0), scaled(target.offset.1));
-            let Some(placed) = place_frame(target.anchor, offset, m.px, size, frame.insets()) else {
+            let Some((shown, pos)) = place_on(&frame, target, self.scale, m.px) else {
                 if let Some(j) = existing {
                     let w = self.windows.remove(j);
                     self.ctx().destroy(w);
                 }
                 continue;
-            };
-            let pos = (placed.x, placed.y);
-            let shown = if placed.is_whole(size) {
-                Rc::clone(&frame)
-            } else {
-                let c = placed.crop;
-                Rc::new(crop(&frame, PxRect { x: c.x, y: c.y, w: c.width, h: c.height }))
             };
             let result = match existing {
                 Some(j) => {

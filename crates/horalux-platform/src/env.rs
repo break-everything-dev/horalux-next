@@ -2,9 +2,12 @@
 //! and which backend `auto` picks (`resolve`). Adapted from Sonolux.
 
 use std::fmt;
+#[cfg(unix)]
 use std::os::fd::AsFd;
 
+#[cfg(unix)]
 use crate::error::PlatformError;
+#[cfg(unix)]
 use crate::options::BackendChoice;
 
 /// Kind of graphical session.
@@ -14,6 +17,8 @@ pub enum SessionType {
     Wayland,
     /// Only an X11 server is reachable.
     X11,
+    /// A Windows desktop.
+    Windows,
     /// Nothing graphical is reachable.
     Unknown,
 }
@@ -23,6 +28,7 @@ impl fmt::Display for SessionType {
         f.write_str(match self {
             Self::Wayland => "wayland",
             Self::X11 => "x11",
+            Self::Windows => "windows",
             Self::Unknown => "unknown",
         })
     }
@@ -40,7 +46,7 @@ impl fmt::Display for SessionType {
 pub struct EnvironmentInfo {
     /// Session type, from the reachable display servers.
     pub session: Option<SessionType>,
-    /// `XDG_CURRENT_DESKTOP` (e.g. `KDE`, `GNOME`, `sway`).
+    /// `XDG_CURRENT_DESKTOP` (e.g. `KDE`, `GNOME`, `sway`), or the Windows version.
     pub desktop: Option<String>,
     /// `WAYLAND_DISPLAY`, if set.
     pub wayland_display: Option<String>,
@@ -72,7 +78,7 @@ pub struct EnvironmentInfo {
     pub x11_argb_visual: bool,
     /// X11 desktop scale from `Xft.dpi` (1.0 = 96 dpi).
     pub x11_scale: Option<f64>,
-    /// The backend `auto` uses here (`layer-shell`, `xwayland`, `x11`), or
+    /// The backend `auto` uses here (`layer-shell`, `xwayland`, `x11`, `windows`), or
     /// `None` when nothing works.
     pub backend: Option<&'static str>,
     /// How `position.layer = "desktop"` is shown in this session (for
@@ -89,6 +95,11 @@ impl fmt::Display for EnvironmentInfo {
         let session = self.session.map_or_else(|| "-".to_string(), |s| s.to_string());
         writeln!(f, "session:           {session}")?;
         writeln!(f, "desktop:           {}", opt(&self.desktop))?;
+        if self.session == Some(SessionType::Windows) {
+            // Nothing below exists on Windows but these two.
+            writeln!(f, "desktop layer:     {}", self.desktop_layer.unwrap_or("-"))?;
+            return write!(f, "backend:           {}", self.backend.unwrap_or("unavailable"));
+        }
         writeln!(f, "WAYLAND_DISPLAY:   {}", opt(&self.wayland_display))?;
         writeln!(f, "DISPLAY:           {}", opt(&self.x11_display))?;
         writeln!(f, "compositor:        {}", opt(&self.compositor))?;
@@ -126,6 +137,7 @@ impl EnvironmentInfo {
     }
 
     /// Add the usual remarks for the X11 backend.
+    #[cfg(unix)]
     pub(crate) fn add_x11_notes(&mut self) {
         if !self.x11_input_shape {
             self.notes
@@ -158,6 +170,7 @@ impl EnvironmentInfo {
 }
 
 /// What `auto` (or an explicit choice) resolves to.
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Resolved {
     LayerShell,
@@ -168,6 +181,7 @@ pub(crate) enum Resolved {
 /// Pure backend-selection rule. `wayland`: `None` when no Wayland compositor
 /// is reachable, else whether it has layer-shell. `x11` is called lazily
 /// (probing X11 can start XWayland on demand on GNOME).
+#[cfg(unix)]
 pub(crate) fn resolve(
     choice: BackendChoice,
     wayland: Option<bool>,
@@ -184,6 +198,9 @@ pub(crate) fn resolve(
             )),
             None => Err(PlatformError::Unsupported("the layer-shell backend needs a Wayland session".into())),
         },
+        BackendChoice::Windows => {
+            Err(PlatformError::Unsupported("the windows backend is for Windows; use auto".into()))
+        }
         BackendChoice::X11 => {
             if x11() {
                 Ok(Resolved::X11)
@@ -215,6 +232,7 @@ pub(crate) fn resolve(
 }
 
 /// Name of the process at the other end of a Unix socket (`SO_PEERCRED`).
+#[cfg(unix)]
 pub(crate) fn peer_process_name(fd: impl AsFd) -> Option<String> {
     let cred = rustix::net::sockopt::socket_peercred(fd).ok()?;
     let pid = cred.pid.as_raw_nonzero().get();
@@ -222,10 +240,17 @@ pub(crate) fn peer_process_name(fd: impl AsFd) -> Option<String> {
     Some(comm.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// Describe the session (there is only one kind on Windows).
+#[cfg(windows)]
+pub fn detect_environment() -> EnvironmentInfo {
+    crate::windows::environment()
+}
+
 /// Probe the session: both display servers, compositor and window manager,
 /// protocols, and what `auto` would pick. Never fails; unreachable servers
 /// show up as absent. Opens and closes its own short-lived connections (on
 /// GNOME, probing X11 may start XWayland).
+#[cfg(unix)]
 pub fn detect_environment() -> EnvironmentInfo {
     let mut info = EnvironmentInfo::from_vars();
     let wl = crate::wayland::probe(&mut info);
@@ -259,6 +284,7 @@ pub fn detect_environment() -> EnvironmentInfo {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn auto_selection_table() {
         use Resolved::*;
@@ -273,11 +299,13 @@ mod tests {
         assert!(matches!(resolve(auto, None, || false), Err(PlatformError::NoDisplay)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn explicit_choices() {
         assert_eq!(resolve(BackendChoice::X11, Some(true), || true).unwrap(), Resolved::X11);
         assert!(resolve(BackendChoice::LayerShell, Some(false), || true).is_err());
         assert!(resolve(BackendChoice::LayerShell, None, || true).is_err());
+        assert!(resolve(BackendChoice::Windows, Some(true), || true).is_err());
         assert_eq!(resolve(BackendChoice::None, None, || false).unwrap(), Resolved::Headless);
     }
 
@@ -289,5 +317,7 @@ mod tests {
         assert!(s.contains("backend:           x11"));
         assert!(s.ends_with("note: hello"));
         assert_eq!(s.lines().count(), 19);
+        e = EnvironmentInfo { session: Some(SessionType::Windows), backend: Some("windows"), ..e };
+        assert_eq!(e.to_string().lines().count(), 4, "nothing about display servers");
     }
 }

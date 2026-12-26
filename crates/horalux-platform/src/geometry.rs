@@ -2,7 +2,15 @@
 //! (fractional) scales, copying frames into buffers with an opacity, the
 //! shaped fallback for X11 without a compositor, and blur rectangles.
 
+// Buffers, shapes and blur rectangles are Wayland and X11 matters.
+#![cfg_attr(windows, allow(dead_code))]
+
+use std::rc::Rc;
+
 use horalux_core::frame::{BlurRegion, Frame};
+use horalux_core::placement::{Rect, place_frame};
+
+use crate::options::Target;
 
 /// `v` as an `i32`, saturating. For pixel positions and sizes, which come
 /// from frames and outputs far smaller than `i32::MAX`.
@@ -92,6 +100,30 @@ pub(crate) fn crop(frame: &Frame, r: PxRect) -> Frame {
     });
     out.set_blur_behind(blur);
     out
+}
+
+/// Where `frame` goes on the monitor at `monitor` (physical px, scaled by
+/// `scale`), and the part of it to show there: the visible clock is
+/// `target.offset` from the edges, and what sticks out is cropped. `None` when
+/// nothing of it is on the monitor.
+pub(crate) fn place_on(
+    frame: &Rc<Frame>,
+    target: &Target,
+    scale: f64,
+    monitor: Rect,
+) -> Option<(Rc<Frame>, (i32, i32))> {
+    // The logical offset in physical px; |offset| is bounded by the config.
+    let scaled = |v: i32| (f64::from(v) * scale).round() as i32;
+    let offset = (scaled(target.offset.0), scaled(target.offset.1));
+    let size = (frame.width(), frame.height());
+    let placed = place_frame(target.anchor, offset, monitor, size, frame.insets())?;
+    let shown = if placed.is_whole(size) {
+        Rc::clone(frame)
+    } else {
+        let c = placed.crop;
+        Rc::new(crop(frame, PxRect { x: c.x, y: c.y, w: c.width, h: c.height }))
+    };
+    Some((shown, (placed.x, placed.y)))
 }
 
 /// Copy rows of `frame`, starting at row `y0`, times `opacity`, into `dst`

@@ -9,8 +9,10 @@
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum PlatformError {
-    /// Neither `WAYLAND_DISPLAY` nor `DISPLAY` leads to a display server.
-    #[error("no display server found (neither WAYLAND_DISPLAY nor DISPLAY is usable)")]
+    /// Neither `WAYLAND_DISPLAY` nor `DISPLAY` leads to a display server; on
+    /// Windows, there is no monitor.
+    #[cfg_attr(unix, error("no display server found (neither WAYLAND_DISPLAY nor DISPLAY is usable)"))]
+    #[cfg_attr(windows, error("no monitor found (this is not a desktop session)"))]
     NoDisplay,
     /// The requested backend cannot work in this session.
     #[error("{0}")]
@@ -26,6 +28,7 @@ pub enum PlatformError {
     EventLoop(String),
 }
 
+#[cfg(unix)]
 impl PlatformError {
     pub(crate) fn wayland(e: impl std::fmt::Display) -> Self {
         Self::Wayland(e.to_string())

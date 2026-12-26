@@ -19,13 +19,15 @@ pub enum BackendChoice {
     LayerShell,
     /// X11 only (also through XWayland inside a Wayland session).
     X11,
+    /// Windows' own layered windows (what `Auto` means on Windows).
+    Windows,
     /// Show nothing; accept every call (tests and CI).
     None,
 }
 
 impl BackendChoice {
     /// Every choice, in documentation order.
-    pub const ALL: [Self; 4] = [Self::Auto, Self::LayerShell, Self::X11, Self::None];
+    pub const ALL: [Self; 5] = [Self::Auto, Self::LayerShell, Self::X11, Self::Windows, Self::None];
 
     /// The config / command-line spelling.
     pub const fn as_str(self) -> &'static str {
@@ -33,6 +35,7 @@ impl BackendChoice {
             Self::Auto => "auto",
             Self::LayerShell => "layer-shell",
             Self::X11 => "x11",
+            Self::Windows => "windows",
             Self::None => "none",
         }
     }
@@ -52,8 +55,9 @@ impl FromStr for BackendChoice {
             "" | "auto" => Ok(Self::Auto),
             "layer-shell" | "layershell" | "wayland" => Ok(Self::LayerShell),
             "x11" | "xwayland" | "x" => Ok(Self::X11),
+            "windows" => Ok(Self::Windows),
             "none" | "headless" => Ok(Self::None),
-            _ => Err(format!("unknown backend {s:?}; use one of: auto, layer-shell, x11, none")),
+            _ => Err(format!("unknown backend {s:?}; use one of: auto, layer-shell, x11, windows, none")),
         }
     }
 }
