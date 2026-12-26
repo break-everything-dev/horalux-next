@@ -56,7 +56,9 @@ public static class Win {
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int fx, int fy, uint op);
 
     public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
     public static string Title(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }
@@ -70,8 +72,12 @@ public static class Win {
 
     public static Bitmap Shot(int x, int y, int w, int h) {
         var b = new Bitmap(w, h);
-        // SourceCopy | CaptureBlt: layered windows too.
-        using (var g = Graphics.FromImage(b)) g.CopyFromScreen(x, y, 0, 0, new Size(w, h), (CopyPixelOperation)(0x00CC0020 | 0x40000000));
+        // Not CopyFromScreen: it refuses to copy layered windows too.
+        using (var g = Graphics.FromImage(b)) {
+            IntPtr screen = GetDC(IntPtr.Zero), to = g.GetHdc();
+            BitBlt(to, 0, 0, w, h, screen, x, y, 0x00CC0020 | 0x40000000); // SRCCOPY | CAPTUREBLT
+            g.ReleaseHdc(to); ReleaseDC(IntPtr.Zero, screen);
+        }
         return b;
     }
 
@@ -155,7 +161,7 @@ try {
     $status = Status
     Check "status: shown by the windows backend" ($status.visible -and $status.backend -eq "windows") ($status | ConvertTo-Json -Compress)
     $daemon = Get-Process -Id $status.pid
-    Check "no console window" ($daemon.MainWindowHandle -eq 0) $daemon.MainWindowTitle
+    Check "no console window" ([Win]::Class($daemon.MainWindowHandle) -in "", "Horalux") ([Win]::Class($daemon.MainWindowHandle))
     Check "a second daemon gives way" ((Horalux daemon) -match "already running")
 
     # ------------------------------------------------------------ window

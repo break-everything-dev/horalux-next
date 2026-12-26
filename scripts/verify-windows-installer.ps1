@@ -23,7 +23,14 @@ function Check([string]$what, [bool]$ok, [string]$detail = "") {
     if ($ok) { Write-Host "PASS  $what" }
     else { $script:failed++; Write-Host "FAIL  $what   $detail" -ForegroundColor Red }
 }
-function Quietly([string]$file, [string[]]$arguments) { (Start-Process $file -ArgumentList $arguments -Wait -PassThru).ExitCode }
+# Not Start-Process -Wait, which also waits for what the program started: the
+# clock.
+function Quietly([string]$file, [string[]]$arguments) {
+    $p = Start-Process $file -ArgumentList $arguments -PassThru
+    $null = $p.Handle # without it there is no exit code later
+    if (-not $p.WaitForExit(120000)) { $p.Kill(); return "still running after 2 minutes" }
+    $p.ExitCode
+}
 function UserPath { [string](Get-ItemProperty "HKCU:\Environment" -ErrorAction SilentlyContinue).Path }
 function ClockPid { $s = & $horalux --json status | Out-String | ConvertFrom-Json; if ($s.running) { $s.pid } }
 $pathBefore = UserPath
@@ -34,6 +41,8 @@ Check "install" ((Quietly $setup ($silent + "/TASKS=autostart,path")) -eq 0)
 foreach ($f in "horalux.exe", "horalux-gui.exe", "licenses\LICENSE", "licenses\THIRD_PARTY.md", "licenses\LICENSE-Inter.txt", "licenses\OFL-DM-Sans-DM-Mono.txt") {
     Check "installed: $f" (Test-Path (Join-Path $app $f))
 }
+$libraries = Get-Content (Join-Path $app "licenses\LIBRARIES.txt") -Raw -ErrorAction SilentlyContinue
+Check "with the licences of the libraries" ($libraries -match "(?m)^calloop \S+  \(MIT\)" -and $libraries -match "Apache License") "$($libraries.Length) characters"
 Check "in the Start menu" (Test-Path $shortcut)
 Check "in PATH" ((UserPath) -split ";" -contains $app) (UserPath)
 $entry = [string](Get-ItemProperty $run).Horalux
