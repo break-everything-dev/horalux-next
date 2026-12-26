@@ -114,11 +114,13 @@ begin
   if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Before) then
     Before := '';
   After := PathWithout(Before, ExpandConstant('{app}'));
-  if Add then begin
-    if (After <> '') and (After[Length(After)] <> ';') then
-      After := After + ';';
-    After := After + ExpandConstant('{app}');
-  end;
+  { In front of a final semicolon, so that removing it leaves what was there. }
+  if Add and (After = '') then
+    After := ExpandConstant('{app}')
+  else if Add and (After[Length(After)] = ';') then
+    After := After + ExpandConstant('{app}') + ';'
+  else if Add then
+    After := After + ';' + ExpandConstant('{app}');
   if After <> Before then
     RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', After);
 end;
