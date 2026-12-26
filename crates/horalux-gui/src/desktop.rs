@@ -156,14 +156,16 @@ fn kde_theme(text: &str) -> Option<Theme> {
 }
 
 /// Give the window the program's icon for the taskbar, before it shows up
-/// there. (eframe does so too, but only once the window is active: until then
-/// the taskbar may show a blank one.)
+/// there. (eframe does so too, but only once the window is active.) The taskbar
+/// asks the window for its icon, and shows a blank one if the window is too busy
+/// starting to answer; the icon of the window's class it can read by itself.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub fn set_taskbar_icon(window: &impl raw_window_handle::HasWindowHandle) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, ICON_BIG, IMAGE_ICON, LoadImageW, SM_CXICON, SendMessageW, WM_SETICON,
+        GCLP_HICON, GetSystemMetrics, ICON_BIG, IMAGE_ICON, LoadImageW, SM_CXICON, SendMessageW,
+        SetClassLongPtrW, WM_SETICON,
     };
     /// The number `build.rs` gives the icon.
     const ICON: usize = 1;
@@ -177,7 +179,9 @@ pub fn set_taskbar_icon(window: &impl raw_window_handle::HasWindowHandle) {
         let icon =
             LoadImageW(GetModuleHandleW(std::ptr::null()), ICON as *const u16, IMAGE_ICON, size, size, 0);
         if !icon.is_null() {
-            SendMessageW(w.hwnd.get() as *mut _, WM_SETICON, ICON_BIG as usize, icon as isize);
+            let window = w.hwnd.get() as *mut _;
+            SetClassLongPtrW(window, GCLP_HICON, icon as isize);
+            SendMessageW(window, WM_SETICON, ICON_BIG as usize, icon as isize);
         }
     }
 }
