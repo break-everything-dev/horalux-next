@@ -1,8 +1,10 @@
 //! The Windows backend: click-through layered windows ([`window`]) on the
 //! monitors Windows reports ([`monitors`]), kept in their place among other
-//! windows ([`stack`]), driven by the daemon's one thread ([`system`]).
+//! windows ([`stack`]), driven by the daemon's one thread ([`system`]), which
+//! also serves its sockets ([`sockets`]).
 
 mod monitors;
+mod sockets;
 mod stack;
 pub mod system;
 mod window;

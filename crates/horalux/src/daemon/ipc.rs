@@ -11,21 +11,16 @@
 //! Clients of another user are refused (`SO_PEERCRED`).
 
 use std::collections::BTreeMap;
-use std::io::{BufReader, Read, Write as _};
-#[cfg(unix)]
-use std::os::fd::{AsFd, BorrowedFd};
-#[cfg(windows)]
-use std::os::windows::io::{AsSocket, BorrowedSocket};
+use std::io::{BufReader, Write as _};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use calloop::generic::Generic;
-use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken};
+use calloop::{Interest, LoopHandle, PostAction, RegistrationToken};
 use horalux_core::ipc::transport::{IpcError, LineReader, encode_line, is_trusted_uid, peer_uid};
 use horalux_core::ipc::{
     ClientMessage, ErrorKind, Event, PROTOCOL_VERSION, Request, Response, ServerMessage,
 };
-use horalux_core::local::{LocalListener, LocalStream};
+use horalux_core::local::{LocalListener, LocalStream, Shared};
 #[cfg(windows)]
 use horalux_platform::system;
 
@@ -55,32 +50,23 @@ pub trait IpcHost: Sized + 'static {
 /// A client's socket, shared by its reader, its writer and its loop
 /// registration: one descriptor per client, and no `dup` that could fail
 /// when descriptors run short.
-#[derive(Clone)]
-struct Shared(Rc<LocalStream>);
+type Socket = Shared<Rc<LocalStream>>;
 
-impl Read for Shared {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        (&*self.0).read(buf)
-    }
-}
-
+/// `socket` as a source of the loop.
 #[cfg(unix)]
-impl AsFd for Shared {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
-    }
+fn watched<S: std::os::fd::AsFd>(socket: S, interest: Interest) -> calloop::generic::Generic<S> {
+    calloop::generic::Generic::new(socket, interest, calloop::Mode::Level)
 }
 
+/// `socket` as a source of the loop.
 #[cfg(windows)]
-impl AsSocket for Shared {
-    fn as_socket(&self) -> BorrowedSocket<'_> {
-        self.0.as_socket()
-    }
+fn watched<S: std::os::windows::io::AsSocket>(socket: S, interest: Interest) -> system::SocketSource<S> {
+    system::SocketSource::new(socket, interest)
 }
 
 struct Client {
-    reader: LineReader<BufReader<Shared>>,
-    writer: Shared,
+    reader: LineReader<BufReader<Socket>>,
+    writer: Socket,
     out: Vec<u8>,
     token: Option<RegistrationToken>,
     writable_interest: bool,
@@ -130,9 +116,7 @@ impl<D: IpcHost> Server<D> {
         if let Some(old) = self.listener.take() {
             self.handle.remove(old);
         }
-        #[cfg(windows)]
-        system::watch_socket(&listener)?;
-        let source = Generic::new(listener, Interest::READ, Mode::Level);
+        let source = watched(listener, Interest::READ);
         let token = self
             .handle
             .insert_source(source, |_, listener, data: &mut D| {
@@ -301,9 +285,12 @@ impl<D: IpcHost> Server<D> {
             if c.out.is_empty() {
                 continue;
             }
+            // A socket that the loop watches has to stay non-blocking (on
+            // Windows).
+            if let Some(token) = c.token.take() {
+                self.handle.remove(token);
+            }
             let stream = &*c.writer.0;
-            #[cfg(windows)]
-            let _ = system::unwatch_socket(stream);
             let _ = stream.set_nonblocking(false);
             let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(200)));
             let _ = (&mut &*stream).write_all(&c.out);
@@ -328,7 +315,7 @@ impl<D: IpcHost> Server<D> {
         }
         let polled = c.writer.clone();
         let interest = if writable { Interest::BOTH } else { Interest::READ };
-        let source = Generic::new(polled, interest, Mode::Level);
+        let source = watched(polled, interest);
         let inserted = self.handle.insert_source(source, move |readiness, _, data: &mut D| {
             if readiness.writable {
                 data.server().flush(id);
@@ -379,10 +366,7 @@ impl<D: IpcHost> Server<D> {
                 return;
             }
         }
-        let ready = stream.set_nonblocking(true);
-        #[cfg(windows)]
-        let ready = ready.and_then(|()| system::watch_socket(&stream));
-        if let Err(e) = ready {
+        if let Err(e) = stream.set_nonblocking(true) {
             tracing::warn!("cannot set up an IPC client: {e}");
             return;
         }

@@ -199,8 +199,12 @@ fn detach(cmd: &mut Command) {
         // SAFETY: handles owned by the process, or none (then this fails).
         unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
     }
-    // Not the folder we happen to be in: it could not be deleted meanwhile.
-    cmd.current_dir(paths::home()).creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    // Not the folder we happen to be in, which could not be deleted meanwhile:
+    // the program's own cannot be anyway while it runs.
+    if let Some(dir) = std::path::Path::new(cmd.get_program()).parent().map(std::path::Path::to_owned) {
+        cmd.current_dir(dir);
+    }
+    cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
 }
 
 /// Ask the daemon to quit and wait until it is gone. Returns its pid, or

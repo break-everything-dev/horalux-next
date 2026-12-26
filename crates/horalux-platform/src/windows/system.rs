@@ -6,7 +6,7 @@
 //! follows the wall clock. So here the thread waits in
 //! `MsgWaitForMultipleObjectsEx`, for:
 //!
-//! * one event, set by any socket the daemon serves ([`watch_socket`]), by
+//! * one event, set by any socket the daemon serves ([`SocketSource`]), by
 //!   Ctrl+C, and by our own code when it has something to deliver;
 //! * one waitable timer, armed for a wall-clock instant ([`arm_timer`]): like
 //!   the Linux timerfd it fires late but at once after the computer slept, and
@@ -24,7 +24,6 @@
 //! [`Notice`]s.
 
 use std::cell::{Cell, RefCell};
-use std::os::windows::io::{AsRawSocket as _, AsSocket};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::time::{Duration, Instant};
@@ -33,9 +32,6 @@ use calloop::ping::{Ping, make_ping};
 use calloop::{EventLoop, LoopHandle};
 use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HWND, LPARAM, LRESULT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
-};
-use windows_sys::Win32::Networking::WinSock::{
-    FD_ACCEPT, FD_CLOSE, FD_READ, FD_WRITE, SOCKET, WSAEVENT, WSAEventSelect,
 };
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -51,6 +47,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::{BOOL, PCWSTR, w};
 
+pub use super::sockets::SocketSource;
 use crate::error::PlatformError;
 
 /// Something the system wants the daemon to know.
@@ -296,24 +293,9 @@ fn filetime(unix_ns: i128) -> i64 {
     i64::try_from((unix_ns / 100 + UNIX_EPOCH).max(1)).unwrap_or(i64::MAX)
 }
 
-/// Let `socket` (a listener or a connection served by the loop) wake the
-/// daemon when it can be read, written again, or accepted from.
-pub fn watch_socket(socket: &impl AsSocket) -> std::io::Result<()> {
-    SYSTEM.with(|s| select_events(socket, s.wake, FD_READ | FD_WRITE | FD_ACCEPT | FD_CLOSE))
-}
-
-/// Undo [`watch_socket`]; only then can the socket be made blocking again.
-pub fn unwatch_socket(socket: &impl AsSocket) -> std::io::Result<()> {
-    select_events(socket, null_mut(), 0)
-}
-
-fn select_events(socket: &impl AsSocket, event: HANDLE, what: u32) -> std::io::Result<()> {
-    // `u64` from the standard library, `usize` for Windows: the same on the
-    // 64-bit systems Horalux is built for.
-    let raw = socket.as_socket().as_raw_socket() as SOCKET;
-    // SAFETY: an open socket, and an event handle or null with no events.
-    let failed = unsafe { WSAEventSelect(raw, event as WSAEVENT, what as i32) } != 0;
-    if failed { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+/// The event that ends the thread's wait, for sockets to set.
+pub(super) fn wake_event() -> HANDLE {
+    SYSTEM.with(|s| s.wake)
 }
 
 /// Wake the loop within `delay`, for a timer inserted into calloop (which

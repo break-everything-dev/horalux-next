@@ -5,6 +5,8 @@
 //! standard library does not offer them there yet. `uds_windows` has the same
 //! interface, so the code that uses these names is the same on both systems.
 
+use std::io::Read;
+use std::ops::Deref;
 #[cfg(unix)]
 pub use std::os::unix::net::{UnixListener as LocalListener, UnixStream as LocalStream};
 
@@ -13,6 +15,33 @@ pub use uds_windows::UnixStream as LocalStream;
 
 #[cfg(windows)]
 pub use self::windows::LocalListener;
+
+/// One open socket with several owners (`P` is an `Rc` or an `Arc`), for
+/// example a reader and a writer. Unlike the copies that `try_clone` makes,
+/// they need one descriptor in all, and a timeout set through one counts for
+/// all: on Windows each copy has its own.
+#[derive(Debug, Clone)]
+pub struct Shared<P>(pub P);
+
+impl<P: Deref<Target = LocalStream>> Read for Shared<P> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+#[cfg(unix)]
+impl<P: Deref<Target = LocalStream>> std::os::fd::AsFd for Shared<P> {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
+#[cfg(windows)]
+impl<P: Deref<Target = LocalStream>> std::os::windows::io::AsSocket for Shared<P> {
+    fn as_socket(&self) -> std::os::windows::io::BorrowedSocket<'_> {
+        self.0.as_socket()
+    }
+}
 
 /// Whether `meta` (from [`std::fs::symlink_metadata`]) describes a socket.
 #[cfg(unix)]

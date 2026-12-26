@@ -51,7 +51,7 @@ use serde::de::DeserializeOwned;
 
 use super::protocol::{ClientMessage, ErrorKind, Event, Request, Response, ServerMessage};
 use super::{MAX_MESSAGE_BYTES, PROTOCOL_VERSION};
-use crate::local::LocalStream;
+use crate::local::{LocalStream, Shared};
 
 /// How long a [`Client`] waits for an answer by default. The daemon answers
 /// every request from its single-threaded loop within milliseconds; this only
@@ -288,7 +288,7 @@ pub fn is_trusted_uid(uid: u32) -> bool {
 /// connection that only listens to events, use [`Client::subscribe`].
 #[derive(Debug)]
 pub struct Client {
-    reader: LineReader<BufReader<LocalStream>>,
+    reader: LineReader<BufReader<Shared<Arc<LocalStream>>>>,
     stream: Arc<LocalStream>,
     next_id: u64,
     timeout: Option<Duration>,
@@ -300,21 +300,25 @@ impl Client {
     /// Gives [`IpcError::NotRunning`] when nobody listens there and refuses a
     /// socket served by another user ([`IpcError::Untrusted`]).
     pub fn connect(path: &Path) -> Result<Self, IpcError> {
-        let stream = LocalStream::connect(path).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
+        use std::io::ErrorKind as K;
+        let missing = || std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == K::NotFound);
+        let stream = LocalStream::connect(path).map_err(|e| {
+            // Windows has other errors for a socket that is not there.
+            if matches!(e.kind(), K::NotFound | K::ConnectionRefused) || missing() {
                 IpcError::NotRunning(path.display().to_string())
+            } else {
+                IpcError::Io(e)
             }
-            _ => IpcError::Io(e),
         })?;
         let uid = peer_uid(&stream).map_err(IpcError::Io)?;
         if !is_trusted_uid(uid) {
             return Err(IpcError::Untrusted { path: path.display().to_string(), uid });
         }
         stream.set_write_timeout(Some(CLIENT_TIMEOUT)).map_err(IpcError::Io)?;
-        let reader = LineReader::new(BufReader::new(stream.try_clone().map_err(IpcError::Io)?));
+        let stream = Arc::new(stream);
         Ok(Self {
-            reader,
-            stream: Arc::new(stream),
+            reader: LineReader::new(BufReader::new(Shared(stream.clone()))),
+            stream,
             next_id: 1,
             timeout: Some(CLIENT_TIMEOUT),
             pending: VecDeque::new(),
