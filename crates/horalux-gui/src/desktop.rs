@@ -155,6 +155,44 @@ fn kde_theme(text: &str) -> Option<Theme> {
     Some(if crate::theme::luminance(bg) < 0.2 { Theme::Dark } else { Theme::Light })
 }
 
+/// Where a new window goes, in points: all of it on the main screen, in the
+/// middle, and beside the taskbar. (Elsewhere the window manager sees to that;
+/// Windows puts a new window wherever its turn is, also half off the screen.)
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn fit_on_screen(size: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW};
+    let mut r = RECT::default();
+    // SAFETY: SPI_GETWORKAREA fills in a RECT, which is live.
+    if unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut r).cast(), 0) } == 0 {
+        return None;
+    }
+    // Both follow what this process knows of the scale, so this is points
+    // before and after the event loop makes it aware of it.
+    // SAFETY: a plain call.
+    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    let points = |px: i32| px as f32 / scale;
+    let area = [points(r.left), points(r.top), points(r.right), points(r.bottom)];
+    Some(centred(size, area))
+}
+
+/// The size and top left corner of a window with `size` inside its frame, in
+/// `area` (left, top, right, bottom).
+#[cfg(any(windows, test))]
+fn centred(size: [f32; 2], area: [f32; 4]) -> ([f32; 2], [f32; 2]) {
+    /// The frame of a window on Windows 10 and 11: borders, title bar.
+    const FRAME: [f32; 2] = [16.0, 40.0];
+    let axis = |i: usize| {
+        let room = area[i + 2] - area[i];
+        let inner = size[i].min(room - FRAME[i]).max(1.0);
+        (inner, area[i] + ((room - inner - FRAME[i]) / 2.0).max(0.0).floor())
+    };
+    let ((w, x), (h, y)) = (axis(0), axis(1));
+    ([w, h], [x, y])
+}
+
 /// Open a folder in the file manager, creating it first: on a fresh install
 /// neither the settings folder nor the styles folder exists yet, and
 /// `xdg-open` on a missing path fails without a word.
@@ -231,6 +269,16 @@ fn system_open(target: &std::ffi::OsStr) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_windows_fit_on_the_screen() {
+        // Room for everything: in the middle.
+        assert_eq!(centred([1080.0, 760.0], [0.0, 0.0, 1920.0, 1032.0]), ([1080.0, 760.0], [412.0, 116.0]));
+        // A small screen, with the taskbar on the left.
+        assert_eq!(centred([1080.0, 760.0], [64.0, 0.0, 1024.0, 720.0]), ([944.0, 680.0], [64.0, 0.0]));
+        // Nonsense stays a window.
+        assert_eq!(centred([1080.0, 760.0], [0.0; 4]), ([1.0, 1.0], [0.0, 0.0]));
+    }
 
     #[test]
     fn folders_are_created_and_missing_files_are_reported() {

@@ -165,6 +165,11 @@ fn run() -> anyhow::Result<()> {
         .with_inner_size(size)
         .with_min_inner_size(app::MIN_SIZE)
         .with_icon(paint::icon_data());
+    #[cfg(windows)]
+    let viewport = match desktop::fit_on_screen(size) {
+        Some((size, at)) => viewport.with_inner_size(size).with_position(at),
+        None => viewport,
+    };
     let mut native = eframe::NativeOptions {
         viewport,
         // A settings window needs no depth/stencil buffers or multisampling.
