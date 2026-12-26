@@ -1,0 +1,72 @@
+name: Release
+
+# Started by hand from the Actions page. It builds the Windows installer and the
+# portable zip, installs and removes them on a clean machine, and puts them into
+# a *draft* release named after the version in Cargo.toml. Nothing is public
+# until someone has tried the files and publishes the draft.
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows installer and portable zip
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.97"
+      # No cache: what people download is built from the sources alone.
+      - name: Build
+        shell: cmd
+        run: |
+          if not exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" choco install innosetup --no-progress -y || exit /b 1
+          powershell -ExecutionPolicy Bypass -File scripts\build-windows-installer.ps1
+      - name: Install, update, uninstall
+        shell: cmd
+        run: powershell -ExecutionPolicy Bypass -File scripts\verify-windows-installer.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: target/windows
+          if-no-files-found: error
+
+  draft:
+    name: draft release
+    needs: windows
+    runs-on: ubuntu-24.04
+    # Only this job, which runs none of the project's code, may write.
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows
+          path: files
+      - name: Create the draft
+        run: |
+          cd files
+          sha256sum --check SHA256SUMS.txt
+          version=$(sed -n 's/.*  horalux-\(.*\)-windows-x64-setup\.exe$/\1/p' SHA256SUMS.txt)
+          test -n "$version"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::there is a release (or a draft) v$version already: delete the draft, or raise the version in Cargo.toml"
+            exit 1
+          fi
+          cat > ../notes.md <<NOTES
+          **Windows 10 and 11:** download \`horalux-$version-windows-x64-setup.exe\` and open it, or unpack the portable zip. Windows warns about an unknown publisher, because the programs are not signed: *More info*, then *Run anyway*. The checksums are in \`SHA256SUMS.txt\`.
+
+          **Linux:** build and install from source, as the [installation page](https://github.com/$GH_REPO/blob/v$version/docs/installation.md) describes.
+          NOTES
+          gh release create "v$version" ./* --draft --target "$COMMIT" --title "Horalux $version" --notes-file ../notes.md

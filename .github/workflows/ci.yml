@@ -134,10 +134,12 @@ jobs:
         if: ${{ !cancelled() }}
       - name: On a real desktop
         if: ${{ !cancelled() }}
+        timeout-minutes: 10
         shell: cmd
         run: powershell -ExecutionPolicy Bypass -File scripts\verify-windows.ps1
       - name: Installer and portable zip
         if: ${{ !cancelled() }}
+        timeout-minutes: 10
         shell: cmd
         run: |
           if not exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" choco install innosetup --no-progress -y || exit /b 1
