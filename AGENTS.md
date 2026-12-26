@@ -1,7 +1,7 @@
 # Instructions for AI coding agents
 
 You are working on **Horalux**, a Rust workspace for an always-on-top,
-always click-through on-screen clock for Linux (Wayland and X11). Read
+always click-through on-screen clock for Linux (Wayland and X11) and Windows. Read
 `docs/dev/ARCHITECTURE.md` before changing code, and
 `CONTRIBUTING.md` for the workflow.
 This file lists what agents most often get wrong here.
@@ -43,7 +43,12 @@ This file lists what agents most often get wrong here.
    * Use `unsafe` only for FFI with no safe wrapper, with a
      `// SAFETY:` comment.
    * Prefer `rustix` to `libc`.
-7. **Do not duplicate helpers across crates.** XDG paths, desktop detection,
+7. **One project for Linux and Windows.** Put a difference behind one of the
+   seams listed in `docs/dev/ARCHITECTURE.md` ("One project, two systems"), with
+   the same interface on both sides; never copy shared logic.
+   * On Windows, watch sockets with `SocketSource`, not calloop's `Generic`.
+   * Check both targets (see Commands).
+8. **Do not duplicate helpers across crates.** XDG paths, desktop detection,
    `kdeglobals` parsing, placement maths, runtime-directory checks and
    generic font names belong in one place, normally `horalux-core`. Search
    before you write (`grep -rn` across `crates/`).
@@ -59,6 +64,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                       # plain `cargo test` skips the library crates
 RUSTDOCFLAGS=-D\ warnings cargo doc --workspace --no-deps
 HORALUX_BLESS=1 cargo test -p horalux configuration_docs   # after adding/changing a config key
+cargo clippy --workspace --lib --bins --tests --target x86_64-pc-windows-gnu -- -D warnings   # needs mingw-w64
 ```
 
 To run anything that talks to a daemon, isolate it:
@@ -91,11 +97,12 @@ processes you started, by pid.
 | Drawing, fonts, effects | `horalux-render/src/{faces,fonts,effects.rs,paint.rs,text.rs}` |
 | Placement on screen | `horalux-core/src/placement.rs` (the one inset-aware engine; the platform and the GUI use it) |
 | Wayland / X11 surfaces | `horalux-platform/src/{wayland,x11}/` and `docs/dev/platform.md` |
+| The clock on Windows | `horalux-platform/src/windows/`, `horalux/src/{daemon/windows.rs,service_windows.rs,commands/autostart_windows.rs}`, `horalux-render/src/fonts/directwrite.rs` |
 | Daemon behaviour | `horalux/src/daemon/{state.rs,visibility.rs,requests.rs}` |
 | IPC protocol | `horalux-core/src/ipc/protocol.rs` (additive changes only), `horalux/src/daemon/requests.rs`, and `horalux-gui/examples/mock_daemon.rs` |
 | CLI | `horalux/src/{cli.rs,commands/}`, `docs/cli.md` |
 | Settings window | `horalux-gui/src/{app.rs,session.rs,pages/}` (keep the UI thread free of I/O: use `worker.rs` / `render.rs` threads); GPU or software rendering in `graphics.rs` |
-| Packaging | `dist/`, `scripts/install.sh` |
+| Packaging | `dist/`, `scripts/install.sh`; `dist/windows/horalux.iss`, `scripts/build-windows-installer.ps1` |
 
 ## Testing expectations
 
@@ -111,7 +118,8 @@ processes you started, by pid.
   `horalux/src/daemon/tests.rs` (`NullDisplay` and `BoxPainter`) or an
   integration test in `horalux/tests/` (the real binary, headless backend).
 * **Platform changes:** cannot be proven by unit tests. Run the matching
-  `scripts/verify-*.sh` and report PASS/FAIL. If you cannot run it, say so
+  `scripts/verify-*.sh` (Windows: `verify-windows.ps1`, which CI also runs) and
+  report PASS/FAIL. If you cannot run it, say so
   plainly rather than claiming it works.
 
 ## Style of the code and docs

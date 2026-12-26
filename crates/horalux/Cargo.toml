@@ -1,6 +1,6 @@
 [package]
 name = "horalux"
-description = "Horalux: a modern on-screen clock for Linux desktops (daemon and command line)"
+description = "Horalux: a modern on-screen clock for Linux and Windows (daemon and command line)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

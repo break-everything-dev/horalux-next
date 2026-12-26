@@ -88,7 +88,7 @@ holds common locales; type any other locale name the system knows (such as
 ![The Style page in the light theme](_static/gui/style-light.png)
 
 The gallery shows **every style**, built-in and your own (from
-`~/.local/share/horalux/styles/`), rendered with your current face and
+`~/.local/share/horalux/styles/`, or `%APPDATA%\horalux\styles\` on Windows), rendered with your current face and
 format. Styles made for light desktops are shown over a light backdrop
 (unless you pick another backdrop in the preview). Search by name or
 description, or filter by tag. Click one to use it.
@@ -124,7 +124,7 @@ keys** (with Shift for 10 px steps). Below:
   a shift from the centre). Type a value, drag the field, use the arrow keys
   in it, or press − and + (with Shift, steps of 10).
 * **Monitor**: automatic (the focused monitor on Wayland, the primary one on
-  X11), all monitors, the primary monitor, or a specific one. Type a
+  X11 and Windows), all monitors, the primary monitor, or a specific one. Type a
   connector name to choose a monitor that is not connected right now, or a
   number counted from 0, as `horalux outputs` numbers them.
 * **Layer**: *On top of windows* (the default) shows the clock over
@@ -159,7 +159,7 @@ settings.
 
 * **Background clock**: whether it runs, its version, the display backend
   (`layer-shell` on KDE Plasma and other wlroots-style compositors, `x11` or
-  `xwayland` elsewhere), whether it is on screen, and how much memory it uses.
+  `xwayland` elsewhere, `windows` on Windows), whether it is on screen, and how much memory it uses.
   **Start Horalux** appears when it is not running; while it runs,
   **Restart** stops it and starts it again (after an update, for example) and
   **Stop** stops it until you start it again or log in again with **Start at
@@ -191,8 +191,9 @@ restart, show, hide, flash). These jobs are done with `horalux` in a terminal
 ## Looks
 
 The window follows your desktop's **light or dark** preference (the XDG
-desktop portal's `color-scheme`, KDE's colour scheme, or GNOME's setting) and,
-on KDE Plasma, your **accent colour**. Elsewhere it uses Horalux's amber.
+desktop portal's `color-scheme`, KDE's colour scheme, GNOME's setting, or
+Windows' app mode) and, on KDE Plasma and Windows, your **accent colour**.
+Elsewhere it uses Horalux's amber.
 The System page can force light or dark.
 
 ![On KDE Plasma the window uses your accent colour](_static/gui/kde-accent.png)
@@ -215,14 +216,17 @@ every time the window opens it uses the best renderer available *then*.
 * **A GPU that is new or back.** Nothing to do: the next time the window opens,
   it uses the GPU again.
 
+On Windows the window draws with Direct3D 12 instead of OpenGL. The same
+options choose Windows' own software renderer (WARP).
+
 If the GPU disappears *while* the window is open, the window may close; open
 it again and it comes back in software. The clock itself is not affected: it
 never uses the GPU (see {doc}`performance`).
 
 ## Screen readers
 
-The window is accessible to screen readers such as Orca (through AT-SPI, by
-way of AccessKit). Every control has a name: settings are named after their
+The window is accessible to screen readers such as Orca (through AT-SPI) and
+Narrator or NVDA (through UI Automation), by way of AccessKit. Every control has a name: settings are named after their
 row ("Seconds", "Time zone"), icon-only controls after what they do (for
 example "Horizontal offset: plus 10 pixels", or the preview backdrop
 buttons), and the preview reads out the time it shows. Pages are tabs in a
@@ -260,7 +264,8 @@ launcher passes, as KDE's menu and KRunner do; without one the window asks
 for attention instead) and exits.
 
 The window remembers its size, the last page and the preview backdrop in
-`~/.local/state/horalux/gui.toml`. It finds the `horalux` command next to
+`~/.local/state/horalux/gui.toml` (Windows:
+`%LOCALAPPDATA%\horalux\gui.toml`). It finds the `horalux` command next to
 itself, then in `PATH` (`HORALUX_BIN` overrides both).
 
 ![Closing with unsaved changes](_static/gui/unsaved-changes.png)

@@ -2,9 +2,9 @@
 
 The platform crate puts the clock on screen: it takes premultiplied ARGB
 [`Frame`](../../crates/horalux-core/src/frame.rs)s from the renderer and shows
-them as **click-through overlays** on Wayland (layer-shell) and X11 (also
-GNOME through XWayland). It has no GPU code: pixels go straight into `wl_shm`
-buffers or X pixmaps. It plugs into the daemon's single-threaded **calloop**
+them as **click-through overlays** on Wayland (layer-shell), X11 (also
+GNOME through XWayland) and Windows. It has no GPU code: pixels go straight into
+`wl_shm` buffers, X pixmaps or a Windows bitmap. It plugs into the daemon's single-threaded **calloop**
 loop and costs nothing between presents: no timers, no frame callbacks, no
 polling, no threads.
 
@@ -28,13 +28,13 @@ impl Overlay {
     pub fn is_visible(&self) -> bool;
     pub fn outputs(&self) -> Vec<OutputInfo>;           // logical px, display server order
     pub fn environment(&self) -> EnvironmentInfo;       // live (X11 compositing follows the compositor)
-    pub fn backend_name(&self) -> &'static str;         // "layer-shell" | "x11" | "xwayland" | "none"
+    pub fn backend_name(&self) -> &'static str;         // "layer-shell" | "x11" | "xwayland" | "windows" | "none"
 }
 pub fn detect_environment() -> EnvironmentInfo;         // probes both servers (doctor, no daemon)
 
 pub struct OverlayOptions { pub backend: BackendChoice, pub namespace: String,
                             pub headless_outputs: Vec<OutputInfo> }
-pub enum BackendChoice { Auto, LayerShell, X11, None }  // FromStr: auto|layer-shell|x11|none
+pub enum BackendChoice { Auto, LayerShell, X11, Windows, None } // FromStr: auto|layer-shell|x11|windows|none
 pub struct Target { pub anchor: Anchor, pub offset: (i32, i32),
                     pub output: OutputSelector, pub stacking: Stacking } // From<&Position>
 pub enum Stacking { AboveAll, AboveWindows, Desktop }   // Stacking::new(layer, over_fullscreen)
@@ -71,7 +71,7 @@ pub enum Stacking { AboveAll, AboveWindows, Desktop }   // Stacking::new(layer, 
   with the new picture.
 * **Output selection** (`select.rs`): `auto` = the compositor's choice on
   Wayland (no output given to layer-shell; usually the focused monitor), the
-  primary RandR monitor on X11; `primary` = primary (KDE's output order on
+  primary monitor on X11 (RandR) and Windows; `primary` = primary (KDE's output order on
   KWin Wayland, RandR primary on X11) else the first; a name or index that is
   not connected falls back to the primary, so a stale name never makes the
   clock disappear (it moves back on `OutputsChanged` + present); `all` = one
@@ -119,6 +119,7 @@ pub enum Stacking { AboveAll, AboveWindows, Desktop }   // Stacking::new(layer, 
 | Wayland with `zwlr_layer_shell_v1` (KDE Plasma, sway, Hyprland, COSMIC) | **layer-shell** | layer surface per output, `wl_shm` |
 | Wayland without it (GNOME/Mutter) | **xwayland** (X11 backend through XWayland) | override-redirect X window |
 | X11 | **x11** | override-redirect X window |
+| Windows | **windows** | layered window per monitor |
 | `backend = none` | headless | nothing |
 
 `auto` connects to Wayland first and never touches X11 when layer-shell is
@@ -378,9 +379,52 @@ always stays above full-screen windows (`over_fullscreen = false` is not
 honoured there). In the desktop layer it is a managed desktop-type window,
 which Mutter stacks with Wayland and X11 windows alike.
 
+## Windows backend
+
+`src/windows/`: `window.rs` (one window), `monitors.rs`, `stack.rs` (its place
+among other windows), `system.rs` (what the thread waits for) and `sockets.rs`
+(sockets as event sources).
+
+**The window** is a `WS_POPUP` with `WS_EX_LAYERED`, `WS_EX_TRANSPARENT` (the
+mouse goes to what is below, in every process), `WS_EX_NOACTIVATE` and
+`WS_EX_TOOLWINDOW` (no taskbar button, not in Alt+Tab). `UpdateLayeredWindow`
+gives it place, size and premultiplied ARGB picture in one call, so changes are
+atomic, and Windows keeps the picture: nothing is redrawn between ticks. Hidden
+means destroyed.
+
+**Monitors** come from `EnumDisplayMonitors`; each has its own scale (the
+process is per-monitor DPI aware, version 2). The frame is rendered at that
+scale and placed in real pixels by the shared placement engine.
+
+**Stacking** follows events; nothing polls:
+
+* `AboveAll`: topmost, and raised again when another window comes to the front
+  (`SetWinEventHook`, out of context: called in our own message loop, nothing
+  is injected into other programs).
+* `AboveWindows`: the same, but behind a full-screen window. Windows tells
+  programs registered as an app bar about full-screen windows
+  (`ABN_FULLSCREENAPP`); the clock registers one that takes no space.
+* `Desktop`: right above the window that shows the desktop (`Progman`, or the
+  `WorkerW` that "Show desktop" raises), below every other window.
+
+Some changes are announced before they are complete, so the order is looked at
+once more 400 ms after the last one.
+
+**Waiting:** see "One project, two systems" in
+[ARCHITECTURE.md](ARCHITECTURE.md). A socket sets the thread's event through
+`WSAEventSelect`, and `SocketSource` reads what happened with
+`WSAEnumNetworkEvents` at the start of a round. calloop's own socket sources
+must not be used on Windows: they report slightly later than the event, so a
+round could miss them for good.
+
+**Announcements** (clock set, time zone, accent colour, monitors, end of the
+session) are window messages to top-level windows. The clock's windows come and
+go, so one hidden window (`HoraluxControl`) receives them. `horalux stop` closes
+that window when the socket does not answer.
+
 ## Verification
 
-Everything runs headless in the container (no GPU, software rendering; picom
+Everything for Linux runs headless in the container (no GPU, software rendering; picom
 runs with shadows on, so the "no shadow" check is meaningful: ordinary windows
 get one, the clock does not):
 Xvfb 21.1, Xwayland 23.2, picom 10.2 (xrender), Openbox 3.6.1, Xfwm4 4.18, i3
@@ -443,6 +487,14 @@ renderer is trivial, so this is the backend's cost):
 
 (1200x600 frame for the `hide` measurement. Process RSS drops by the shm
 size on Wayland; the caller's freed frame stays in glibc's heap on both.)
+
+**Windows** (`scripts/verify-windows.ps1`, release build, on GitHub's Windows
+Server 2025 machines, whose session has a real desktop with Explorer and one
+1024x768 or larger monitor at 100 %): window styles, place, picture, injected click to
+the window below, focus, seconds, hide and show, above and behind a full-screen
+window, the desktop layer and "Show desktop", processor time while idle and hidden,
+start at login, and the settings window (Direct3D 12 on WARP). Not checked there:
+other scales, several monitors, a GPU, sleep and resume, real games.
 
 ### How to reproduce
 
@@ -522,6 +574,8 @@ screenshot path without PipeWire.
   native Wayland windows comes from Mutter's single stack and was checked
   through the X stacking order only. Real desktop shells (plasmashell,
   xfdesktop, GNOME's desktop icons) were stood in for by test windows.
+* Windows: no program outside a game can draw over *exclusive* full screen;
+  `UpdateLayeredWindow` cannot blur what is behind the panel.
 * Not verified anywhere: real GPUs and input devices, a full Plasma or GNOME
   Shell session (plasmashell, panels, effects), Hyprland and COSMIC (same
   protocols as sway), multi-monitor Wayland with mixed scales, real HiDPI

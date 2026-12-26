@@ -2,7 +2,7 @@
 
 *Horalux, from Latin* hora *"hour" +* lux *"light": time made light.*
 
-A modern on-screen clock for Linux desktops. It sits in a corner of your screen
+A modern on-screen clock for Linux and Windows. It sits in a corner of your screen
 (or anywhere you like, to the pixel), stays on top, and is **always
 click-through**: every click goes to whatever is underneath. Keep it on screen
 all the time, or let it flash the time every few minutes like a quiet hourly
@@ -18,7 +18,8 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
 > **Status: early preview (0.1), under active development.** It builds and runs
 > on X11 and Wayland and has been tested extensively in virtual sessions
 > (KWin 5.27 and 6.3, Mutter, sway, Openbox, Xfwm4, i3), but not yet on many
-> real desktops. See [Compatibility](docs/compatibility.md). Reports are very
+> real desktops. Windows support is new and has only been tested on
+> automated test machines. See [Compatibility](docs/compatibility.md). Reports are very
 > welcome.
 
 ## Highlights
@@ -29,6 +30,8 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
   Plasma's blur behind glass styles), GNOME (through XWayland), sway, Hyprland
   and other wlroots compositors, and the usual X11 window managers. Without a
   compositor on X11 it falls back to the classic shaped-window look.
+- **Windows 10 and 11.** The same clock, styles, settings window and command
+  line, with an installer or as a zip to unpack.
 - **Always on, or at intervals.** Show it continuously, or every 5, 15 or 60
   minutes for a few seconds with a gentle fade, aligned to the clock (:00,
   :05, :10 ...). Or bind `horalux flash` to a key.
@@ -38,7 +41,7 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
   patterns with extras such as `%{unix}`, `%{hex}`, `%{beat}` and
   `%{tz:Asia/Tokyo}`.
 - **33 styles**, from the original xosd look, LCD, VFD, nixie, flip clock and
-  amber CRT to glass, pill, neon, paper, a Plasma accent style that follows
+  amber CRT to glass, pill, neon, paper, an accent style that follows
   your desktop colour and palettes from Catppuccin, Nord, Dracula,
   Gruvbox, Tokyo Night, Rosé Pine and Solarized. Any installed font. Write
   your own style in a few lines of TOML.
@@ -48,13 +51,25 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11
   widget.
 - **A GUI, a CLI and a daemon.** One background daemon owns the clock; the
   settings window and the command line both talk to it, so you never get two
-  clocks. It starts at login through systemd or XDG autostart.
+  clocks. It starts at login through systemd, XDG autostart or Windows'
+  startup apps.
 - **Practically free to run.** No GPU, one thread, about 10–11 MB of memory
   (RSS), 0 % CPU: it sleeps until the next minute (or second, if you show
   seconds). Hidden or paused, it does nothing at all. See
   [Performance](docs/performance.md).
 
 ## Quick start
+
+### Windows
+
+Download the installer (`…-setup.exe`) or the portable zip from the
+[releases page](https://github.com/break-everything-dev/horalux/releases). The
+installer needs no administrator rights, and offers to start the clock at
+login. Windows may warn about an unknown publisher:
+[Installation](docs/installation.md#windows) says why and how to check the
+file.
+
+### Linux
 
 You need [Rust](https://rustup.rs) 1.95 or newer and a C linker. No system
 development packages are needed: Horalux talks to the display server in pure

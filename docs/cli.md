@@ -34,7 +34,8 @@ with an explanation, and nothing changes.
 : Start the clock if it is not running and wait until it answers. When the
   systemd user unit is installed (`horalux autostart enable`) and a systemd
   user session runs, it is started through systemd; otherwise as a detached
-  background process whose log is `~/.local/state/horalux/daemon.log`.
+  background process whose log is `~/.local/state/horalux/daemon.log`
+  (Windows: `%LOCALAPPDATA%\horalux\daemon.log`).
 
 `horalux stop`
 : Stop the clock. If the last changes could not be saved (an unwritable
@@ -58,7 +59,7 @@ with an explanation, and nothing changes.
   daemon `SIGHUP`). A file with a syntax error is reported and the current
   settings stay.
 
-`horalux daemon [--backend auto|layer-shell|x11|none]`
+`horalux daemon [--backend auto|layer-shell|x11|windows|none]`
 : Run the clock in the foreground. This is what systemd and `start` run; you
   rarely need it yourself. `--backend none` (or `HORALUX_BACKEND=none`) shows
   nothing, for tests. If a daemon already runs, it says so and exits with
@@ -135,7 +136,7 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
   `right`, `bottom-left`, `bottom`, `bottom-right`. The offset is in logical
   pixels, inwards from the anchored edges (a signed shift on centred axes).
   `--output` picks the monitor: `auto` (the default: the focused monitor on
-  Wayland, the primary one on X11), `all`, `primary`, a connector name such
+  Wayland, the primary one on X11 and Windows), `all`, `primary`, a connector name such
   as `DP-1` (also one that is not connected right now), or an index counted
   from 0, as `horalux outputs` numbers them. `--layer above` (the default) keeps the clock
   on top of every window; `--layer desktop` puts it on the desktop, below
@@ -203,7 +204,8 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 
 `horalux outputs`
 : The monitors: name (for `--output`), size and position, scale, which is
-  primary, and a description. From the running clock, or straight from the
+  primary, and a description. Windows names monitors `DISPLAY1`, `DISPLAY2`
+  and so on. From the running clock, or straight from the
   display server when it is not running.
 
 `horalux autostart enable [--xdg] [--no-start] [--force]` / `disable` / `status`
@@ -215,7 +217,8 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 : Check the session (Wayland or X11, compositor, how the overlay is shown,
   compositing), whether KWin can blur the panel of glass styles, the daemon,
   the config file, whether the style's font is installed, and autostart
-  (including whether systemd knows your display), with a hint for every
+  (including whether systemd knows your display; on Windows, whether it is
+  switched off in the startup apps), with a hint for every
   problem. Exit status 1 if something is broken.
 
 `horalux gui`
@@ -224,6 +227,8 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 `horalux completions bash|zsh|fish|elvish|powershell`
 : Print a completion script, for example
   `horalux completions bash > ~/.local/share/bash-completion/completions/horalux`.
+  For PowerShell, add `horalux completions powershell | Out-String | Invoke-Expression`
+  to your profile (`notepad $PROFILE`).
 
 `horalux man [--out DIR]`
 : Print the man page, or write one page per command into `DIR`.
@@ -232,10 +237,10 @@ and Customise Shortcuts → Custom Shortcuts*. In sway:
 
 | Variable | Effect |
 |---|---|
-| `HORALUX_CONFIG` | Use this config file instead of `~/.config/horalux/config.toml` |
-| `HORALUX_RUNTIME_DIR` | Directory for the socket and the lock (default `$XDG_RUNTIME_DIR/horalux`) |
+| `HORALUX_CONFIG` | Use this config file instead of `~/.config/horalux/config.toml` (Windows: `%APPDATA%\horalux\config.toml`) |
+| `HORALUX_RUNTIME_DIR` | Directory for the socket and the lock (default `$XDG_RUNTIME_DIR/horalux`; Windows: `%LOCALAPPDATA%\horalux\run`) |
 | `HORALUX_SOCKET` | Socket path (default `<runtime dir>/horalux.sock`) |
-| `HORALUX_BACKEND` | Backend for `horalux daemon`: `auto`, `layer-shell`, `x11`, `none` |
+| `HORALUX_BACKEND` | Backend for `horalux daemon`: `auto`, `layer-shell`, `x11`, `windows`, `none` |
 | `HORALUX_LOG` | Log filter, such as `debug` or `horalux=debug` |
 | `HORALUX_NO_SYSTEMD` | When set, `start` and `autostart` never use systemd |
 | `NO_COLOR` | No colours in the output |

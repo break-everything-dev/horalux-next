@@ -2,9 +2,9 @@
 
 *Horalux, from Latin* hora *"hour" +* lux *"light": time made light.*
 
-Horalux is a modern on-screen clock for Linux desktops: always on top, always
+Horalux is a modern on-screen clock for Linux and Windows: always on top, always
 click-through, on X11 and Wayland (KDE Plasma first, then GNOME, sway,
-Hyprland and the common X11 window managers). Keep it on screen, or let it
+Hyprland and the common X11 window managers) and on Windows 10 and 11. Keep it on screen, or let it
 flash the time every few minutes. It is MIT-licensed, and a clean-room
 successor to the classic X11 `osd_clock`.
 

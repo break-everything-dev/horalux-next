@@ -4,7 +4,7 @@ Horalux is a clean-room, MIT-licensed successor to the classic X11 `osd_clock`
 (Jon Beckham, 2001, GPL-2.0, built on libxosd). It shows the time as a
 transparent, **always click-through** on-screen display in a corner of the
 screen, on X11 and Wayland (KDE Plasma first, then GNOME, wlroots compositors
-and the common X11 window managers). It can stay on screen or flash the time
+and the common X11 window managers) and on Windows. It can stay on screen or flash the time
 at intervals. A **daemon** owns the one and only on-screen clock; the **CLI**
 and the **GUI** are clients of that daemon.
 
@@ -46,14 +46,15 @@ crates/
   horalux-render    software renderer: fonts (fontconfig), shaping, faces
                     (digital, analog, binary, word), effects; Frame out
   horalux-platform  on-screen surfaces from Frames: Wayland layer-shell + wl_shm,
-                    X11 (also XWayland) with ARGB visual + XShape; outputs,
-                    environment detection
+                    X11 (also XWayland) with ARGB visual + XShape, Windows
+                    layered windows; outputs, environment detection
   horalux           the `horalux` binary: daemon + CLI (one binary, small)
   horalux-gui       the `horalux-gui` binary: settings window (egui), a client
                     of the daemon
 crates/horalux-core/styles/   built-in styles, one TOML file each (embedded by build.rs;
                     display order in styles/order.txt)
-dist/               systemd user unit, .desktop files, AppStream metainfo, icon
+dist/               systemd user unit, .desktop files, AppStream metainfo, icon,
+                    Windows installer script
 scripts/            verification scripts (compositors, click-through, perf)
 docs/               user docs (Sphinx + MyST, Read the Docs) and docs/dev/
 ```
@@ -128,6 +129,36 @@ drives the daemon's clock over IPC).
   `After=graphical-session.target`); Plasma 6 and GNOME reach that target.
   Without a systemd user session it writes an XDG autostart entry instead.
   `autostart status` reports which is active; `disable` removes both.
+
+## One project, two systems
+
+Windows is not a port kept beside this one: it is the same crates, with a second
+implementation behind the few seams where the systems differ. Everything else
+(settings, styles, formats, schedule, placement, faces, effects, the protocol, the
+daemon's logic, the commands and the settings window's pages) is shared, and a
+change to it needs no second edit.
+
+| Seam | Linux | Windows |
+|---|---|---|
+| Folders (`horalux_core::paths`) | XDG | `%APPDATA%`, `%LOCALAPPDATA%`; `XDG_*` and `HORALUX_*` win on both |
+| Local sockets (`horalux_core::local`) | `std` | `uds_windows` (`AF_UNIX`) |
+| Accent colour, locale (`desktop.rs`, `format.rs`) | KDE, GNOME; `LC_TIME` | registry; regional format |
+| Finding fonts (`horalux-render/src/fonts/`) | `fontconfig.rs` | `directwrite.rs`, same `Session` |
+| The clock's window (`horalux-platform/src/`) | `wayland/`, `x11/` | `windows/` |
+| Waiting (`horalux_platform::dispatch`) | calloop | `windows/system.rs`, then calloop |
+| Timer, clock and time zone changes, stop (`horalux/src/daemon/`) | `timer.rs`, `watch.rs` (timerfd, inotify, signals) | `windows.rs` (waitable timer, window messages) |
+| Start at login (`horalux/src/`) | `service.rs`, `commands/autostart.rs` | `service_windows.rs`, `commands/autostart_windows.rs` |
+| Settings window graphics | OpenGL | Direct3D 12 |
+
+Rules for this: put a difference behind the seam it belongs to, not into shared
+code; keep both sides of a seam to one interface; prefer a dependency that covers
+both systems. What each dependency is for on Windows is in `Cargo.toml`.
+
+**The daemon is one thread on Windows too.** calloop can wait for sockets there,
+but not for windows or a wall-clock timer. So the thread waits in
+`MsgWaitForMultipleObjectsEx` for one event (sockets, Ctrl+C, its own wake-ups), one
+absolute waitable timer and the message queue, and then lets calloop run what is
+ready. There is still no polling and no wake-up between ticks.
 
 ## Configuration (`$XDG_CONFIG_HOME/horalux/config.toml`)
 
@@ -273,6 +304,7 @@ Surfaces are fed `Frame`s; there is no GPU code at all.
 |---|---|---|---|
 | Wayland with `zwlr_layer_shell_v1` (KDE Plasma, sway, Hyprland, wlroots, COSMIC) | layer-shell + `wl_shm` | layer `overlay` (`top` when `over_fullscreen = false`), anchors + margins, `keyboard_interactivity = none`, exclusive zone 0 | empty input region |
 | Wayland without layer-shell (GNOME/Mutter) | X11 through XWayland | as X11 below | empty XShape input |
+| Windows | `UpdateLayeredWindow` | topmost (or just above the desktop) layered tool window, never activated | `WS_EX_TRANSPARENT` |
 | X11 | x11rb, 32-bit ARGB visual | override-redirect (or per-WM type), `ABOVE`, sticky, skip taskbar/pager/switcher, no focus; restacked on top when something is raised over it | empty XShape input region |
 
 * Without a compositing manager on X11 there is no per-pixel alpha: use an
@@ -315,7 +347,11 @@ lets future changes stay compatible. Messages are capped at 1 MiB. Types:
   CLI command, config persistence, interval schedule with a fake clock).
 * Performance: `scripts/perf.sh` reports RSS/PSS and CPU ticks over a period
   for each mode.
-* CI: fmt, clippy `-D warnings`, tests, docs, `cargo deny`.
+* Windows: `scripts/verify-windows.ps1` runs the clock and the settings window on
+  a real desktop, with injected clicks; `scripts/verify-windows-installer.ps1`
+  installs, updates and uninstalls. CI runs both.
+* CI: fmt, clippy `-D warnings`, tests, docs, `cargo deny`, on Linux; clippy, tests,
+  the desktop checks and the installer on Windows.
 
 ## Coding rules
 

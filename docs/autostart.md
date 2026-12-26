@@ -10,6 +10,9 @@ Install Horalux first ([Installation](installation.md)): autostart
 remembers where the program is, so `enable` refuses a copy inside a build
 folder.
 
+On Windows, `enable` adds Horalux to the programs that start at login; the rest
+of this page is about Linux, except [On Windows](#on-windows).
+
 `enable` picks the best way your session offers and installs exactly one of
 them (with two, two daemons would race at every login; the second would
 notice the first and quit, but it is pointless work):
@@ -114,14 +117,28 @@ WantedBy=graphical-session.target
 * `horalux start`, `stop` and `restart` use systemd when the unit is
   installed, so systemd always knows the clock's state.
 
+## On Windows
+
+`horalux autostart enable`, the installer and the settings window's **Start at
+login** all write the same value, `Horalux`, below
+`HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Windows
+lists it in **Settings > Apps > Startup** and in the Task Manager, where you can
+switch it off and on as well: `horalux autostart status` says when it is
+switched off there, and `enable` switches it on again.
+
+The value names the program where it is now; run `enable` again after moving a
+portable copy. Windows starts these programs a few seconds after the desktop
+appears. The clock's log is `%LOCALAPPDATA%\horalux\daemon.log`.
+
 ## Only one clock
 
 However the daemon is started (systemd, the XDG entry, `horalux start`, the
 settings window), only one runs per user session: each daemon first takes a
-lock in `$XDG_RUNTIME_DIR/horalux/`; a second one says
+lock in `$XDG_RUNTIME_DIR/horalux/` (on Windows
+`%LOCALAPPDATA%\horalux\run\`); a second one says
 `already running (pid N)` and exits successfully.
 
 ## Removing it
 
 `horalux autostart disable` removes the unit (after disabling it) and the
-XDG entry. The running clock keeps running until `horalux stop` or logout.
+XDG entry, or the registry value on Windows. The running clock keeps running until `horalux stop` or logout.

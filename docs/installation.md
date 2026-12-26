@@ -5,6 +5,8 @@ Horalux is two programs: `horalux` (the clock and its command line) and
 autostart: autostart remembers where the program is, so it must not point
 into a build folder.
 
+This page is about Linux first; [Windows](#windows) has its own section.
+
 ## What you need
 
 * Linux with a Wayland compositor (KDE Plasma, GNOME, sway, Hyprland ...) or
@@ -137,6 +139,76 @@ first step, their `~/.config/systemd/user/horalux.service` (or
 `~/.config/autostart/horalux.desktop`) now points at a program that is gone:
 `systemctl --user disable horalux.service` and deleting those two files
 removes it.
+
+## Windows
+
+Horalux needs 64-bit Windows 10 (version 1809 or newer) or Windows 11. Get it
+from the [releases page](https://github.com/break-everything-dev/horalux/releases):
+
+* **The installer** (`horalux-<version>-windows-x64-setup.exe`) installs for
+  you alone, without administrator rights, into
+  `%LOCALAPPDATA%\Programs\Horalux`. It asks whether the clock should start
+  when you log in, and whether to add the `horalux` command to your `PATH` (open a
+  new terminal afterwards). The settings window is in the Start menu.
+* **The portable zip** (`…-portable.zip`) needs no installation: unpack it
+  where it can stay, and open `horalux-gui.exe`. Its settings are in the same
+  place as those of an installed copy (see below), not in its folder.
+
+To update, run the newer installer: it stops the clock, replaces the programs
+and starts the clock again. Your settings stay.
+
+### "Windows protected your PC"
+
+The programs are not signed: a certificate that Windows recognises costs
+money every year. Windows therefore warns about an unknown publisher when you
+open a new release. **More info**, then **Run anyway**, continues. To make
+sure that you have the file that was published, compare its checksum with the
+one in `SHA256SUMS.txt` on the releases page:
+
+```text
+certutil -hashfile horalux-<version>-windows-x64-setup.exe SHA256
+```
+
+You can also [build it yourself](#building-on-windows).
+
+### Where things are on Windows
+
+| What | Where | On uninstall |
+|---|---|---|
+| Programs | `%LOCALAPPDATA%\Programs\Horalux` | removed |
+| Your settings | `%APPDATA%\horalux\config.toml` | asks; stays unless you agree |
+| Your own styles | `%APPDATA%\horalux\styles\` | asks; stays unless you agree |
+| The clock's log, the settings window's size, page and appearance, the socket | `%LOCALAPPDATA%\horalux\` | removed |
+| Start at login | registry, `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, value `Horalux` | removed |
+
+Uninstall it like any program, in **Settings > Apps**. For the portable copy:
+run `horalux autostart disable` and `horalux stop`, then delete its folder and,
+if you like, the two `horalux` folders above.
+
+### What is different on Windows
+
+* The clock cannot appear over a game in *exclusive* full screen; borderless
+  full screen works. This is a limit of Windows for every program that does not
+  reach into the game.
+* The panels of glass styles are translucent, but what is behind them is not
+  blurred.
+
+### Building on Windows
+
+With [Rust](https://rustup.rs) 1.95 or newer and the Visual Studio Build Tools
+("Desktop development with C++"), which rustup offers to install:
+
+```text
+git clone https://github.com/break-everything-dev/horalux
+cd horalux
+cargo build --release --locked
+powershell -ExecutionPolicy Bypass -File scripts\build-windows-installer.ps1
+```
+
+The last line needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and makes
+the installer and the zip in `target\windows`. Without it you can put
+`horalux.exe` and `horalux-gui.exe` from `target\release` into a folder of your
+choice.
 
 ## Other ways
 

@@ -40,6 +40,20 @@ Horalux is MIT-licensed and replaces the GPL `osd_clock` and libxosd.
     `mutter`, `i3`, `xfwm4`;
   * each script lists exactly what it needs at the top.
 
+### On Windows
+
+Rust with the Visual Studio Build Tools ("Desktop development with C++") is
+enough to build and test. Inno Setup 6 makes the installer.
+
+From Linux you can at least check that a change compiles for Windows, which
+catches most mistakes before CI does (`mingw-w64` provides the linker and the
+resource compiler):
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo clippy --workspace --lib --bins --tests --target x86_64-pc-windows-gnu -- -D warnings
+```
+
 ## Build and run
 
 ```sh
@@ -172,6 +186,17 @@ Each script:
   `XDG_RUNTIME_DIR`);
 * prints `PASS`, `FAIL` or `SKIP` lines;
 * cleans up after itself.
+
+On Windows, on a desktop you can leave alone for two minutes:
+
+```text
+cargo build --release -p horalux -p horalux-gui
+powershell -ExecutionPolicy Bypass -File scripts\verify-windows.ps1
+```
+
+CI runs it for every change, saves screenshots, and also builds, installs and
+uninstalls the installer (`scripts/verify-windows-installer.ps1`, only for a
+clean machine). You can download both from the page of the run.
 
 End-to-end tests of the installed programs are being added in `tests/e2e/`
 (`tests/e2e/run-all.sh`).

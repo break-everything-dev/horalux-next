@@ -15,7 +15,7 @@ copying it (see [Overrides](#overrides)) or write your own.
 
 A style is one TOML file. Your own styles go in
 `$XDG_DATA_HOME/horalux/styles/<id>.toml` (normally
-`~/.local/share/horalux/styles/`). The file name without `.toml` is the
+`~/.local/share/horalux/styles/`; on Windows `%APPDATA%\horalux\styles\`). The file name without `.toml` is the
 style's **id**, the value of `appearance.style`. A user style with the same id
 as a built-in replaces it. A broken file is reported (by `horalux config check`
 and in the daemon's log) and skipped; the clock keeps running.
@@ -105,7 +105,7 @@ second_hand = "accent"
 Horalux reads KDE Plasma's accent (`~/.config/kdeglobals`: `[General]
 AccentColor`, else the selection colour), then GNOME's (`gsettings get
 org.gnome.desktop.interface accent-color`; GNOME is asked first on a GNOME
-session); without either it uses Breeze blue `#3daee9`. When you change the
+session), or the accent colour chosen in Windows' settings; without any of them it uses Breeze blue `#3daee9`. When you change the
 accent, the clock follows.
 
 ### Gradients
@@ -141,6 +141,8 @@ features = ["ss01"]     # OpenType features, HarfBuzz syntax ("-liga", "cv11=2")
   generic family so they look right everywhere.
 * Variable fonts get the exact weight; static families get the nearest face,
   and fontconfig's synthetic bold and italic when the face is missing.
+* On Windows, DirectWrite finds the fonts instead of fontconfig. Lists and
+  generic names work the same; fontconfig properties (`:width=75`) are ignored.
 * Characters the font lacks (a month name in another script, a symbol) are
   drawn with a fallback font chosen by fontconfig.
 * Digits always have one width (tabular figures are requested, and enforced
