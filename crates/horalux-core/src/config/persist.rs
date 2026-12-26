@@ -387,7 +387,11 @@ pub fn write_atomically(path: &Path, text: &str) -> Result<(), ConfigError> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(|| PathBuf::from("."), Path::to_owned);
-    std::fs::create_dir_all(&dir).map_err(io)?;
+    std::fs::create_dir_all(&dir).map_err(|e| match e.kind() {
+        // "File exists" would be true, but not what is wrong.
+        std::io::ErrorKind::AlreadyExists => io(not_a_directory()),
+        _ => io(e),
+    })?;
     let name = target.file_name().map_or_else(|| "config.toml".into(), |n| n.to_string_lossy().into_owned());
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
     let result = (|| {
