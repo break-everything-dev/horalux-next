@@ -29,6 +29,9 @@ them.
 * **On X11**, dragging a window across the screen wakes the clock about ten
   times a second while the drag lasts (it checks whether the window ended up
   above it); an idle desktop costs nothing.
+* **On Windows** the clock takes about 16 MB of working set, of which 4 MB are
+  its own and the rest is shared with other programs. Hidden, it used no
+  processor time at all during the test.
 * The binaries are 8.2 MB (`horalux`) and 17 MB (`horalux-gui`).
 
 ## Settings that cost more
