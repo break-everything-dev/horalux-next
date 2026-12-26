@@ -111,7 +111,7 @@ jobs:
           test -f "$RUNNER_TEMP/stage/usr/share/licenses/horalux/LICENSE-Inter.txt"
 
   windows:
-    name: Windows (clippy, tests, the clock on a real desktop)
+    name: Windows (clippy, tests, the clock on a real desktop, installer)
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -122,17 +122,30 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Not the examples: most of them are test tools for Wayland and X11.
       - run: cargo clippy --workspace --locked --lib --bins --tests -- -D warnings
-      - run: cargo test --workspace --locked --lib --bins --tests
+      - run: cargo test --workspace --locked --no-fail-fast --lib --bins --tests
       - run: cargo build --release --locked -p horalux -p horalux-gui
       - name: On a real desktop
         shell: cmd
         run: powershell -ExecutionPolicy Bypass -File scripts\verify-windows.ps1
+      - name: Installer and portable zip
+        shell: cmd
+        run: |
+          if not exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" choco install innosetup --no-progress -y || exit /b 1
+          powershell -ExecutionPolicy Bypass -File scripts\build-windows-installer.ps1 -NoBuild || exit /b 1
+          powershell -ExecutionPolicy Bypass -File scripts\verify-windows-installer.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: windows-screenshots
           path: target/verify-windows
           if-no-files-found: ignore
+      # To try a change on Windows without building it: the installer, for the
+      # signed-in, on the run's page.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-installer
+          path: target/windows
+          retention-days: 14
 
   desktop:
     name: overlays on real compositors (Xvfb + Openbox + picom, sway)
