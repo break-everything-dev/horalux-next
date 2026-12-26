@@ -121,16 +121,26 @@ pub(crate) fn day_samples(f: &Formatter, pattern_hint: &str, now: Timestamp) -> 
     set.into_iter().collect()
 }
 
-/// The extent of the widest of `texts` in a style.
+/// The extent of the widest of `texts` (from [`day_samples`]) in a style.
 pub(crate) fn measure<'s>(
     ctx: &mut Ctx<'_>,
     texts: impl IntoIterator<Item = &'s str>,
     style: &LineStyle,
 ) -> Extent {
     let mut e = Extent::default();
+    let mut digits = false;
     for t in texts {
         let line = ctx.shaper.layout(ctx.db, t, style, ctx.k);
         e.include(&line);
+        digits |= t.contains('0');
+    }
+    if digits {
+        // `0` stands for every digit, but in a font with old-style figures
+        // (Georgia) others reach further up or down.
+        let all = ctx.shaper.layout(ctx.db, "0123456789", style, ctx.k);
+        if e.outgrown_by(&all) {
+            e.include(&Line { width: 0.0, ..all });
+        }
     }
     if e.top <= 0.0 {
         // Nothing inked (an empty line): keep a line's worth of space.

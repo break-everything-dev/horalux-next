@@ -28,7 +28,8 @@ use super::{ListedFamily, Match, is_generic_family};
 /// What each generic family means on Windows: the first installed one is used.
 fn generic(family: &str) -> &'static [&'static str] {
     match family.to_ascii_lowercase().as_str() {
-        "serif" | "ui-serif" => &["Georgia", "Times New Roman"],
+        // Not Georgia: its digits have different heights, like small letters.
+        "serif" | "ui-serif" => &["Cambria", "Times New Roman"],
         "monospace" | "mono" | "ui-monospace" => &["Cascadia Mono", "Consolas", "Courier New"],
         "cursive" => &["Segoe Script", "Comic Sans MS"],
         "fantasy" => &["Impact"],

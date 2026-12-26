@@ -66,6 +66,11 @@ pub(crate) struct Extent {
 }
 
 impl Extent {
+    /// Whether `line` is higher or deeper, by more than rounding hides.
+    pub fn outgrown_by(&self, line: &Line) -> bool {
+        line.top > self.top + 0.5 || line.bottom > self.bottom + 0.5
+    }
+
     /// The union with a line's extent.
     pub fn include(&mut self, line: &Line) {
         self.width = self.width.max(line.width);

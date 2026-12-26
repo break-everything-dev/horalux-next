@@ -89,6 +89,26 @@ fn every_style_and_face_is_valid_and_stable_over_a_day() {
     }
 }
 
+/// Georgia's digits go up and down like small letters. (Where it is not
+/// installed, this checks the usual serif font once more.)
+#[test]
+fn old_style_figures_do_not_change_the_size_during_the_day() {
+    let mut c = Config::default();
+    c.clock.timezone = "UTC".into();
+    c.appearance.font = "Georgia, serif".into();
+    let (scene, _) = Scene::new(&c, &StyleRegistry::builtin());
+    let mut r = Renderer::new();
+    let mut size = |h, m| {
+        let t = jiff::civil::date(2026, 12, 15).at(h, m, 0, 0);
+        let f = r.render(&scene, jiff::tz::TimeZone::UTC.to_timestamp(t).unwrap(), Scale::ONE);
+        (f.width(), f.height(), f.insets())
+    };
+    let first = size(0, 0);
+    for (h, m) in [(11, 11), (3, 45), (6, 8), (17, 29)] {
+        assert_eq!(size(h, m), first, "{h:02}:{m:02}");
+    }
+}
+
 #[test]
 fn blur_behind_follows_the_panel() {
     let reg = StyleRegistry::builtin();

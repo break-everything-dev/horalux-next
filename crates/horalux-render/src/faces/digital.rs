@@ -80,10 +80,7 @@ impl Digital {
         let mut lines = Vec::with_capacity(self.slots.len());
         for (slot, line) in self.slots.iter_mut().zip(text.split('\n')) {
             let l = ctx.shaper.layout(ctx.db, line, &slot.style, ctx.k);
-            if l.width > slot.extent.width + 0.5
-                || l.top > slot.extent.top + 0.5
-                || l.bottom > slot.extent.bottom + 0.5
-            {
+            if l.width > slot.extent.width + 0.5 || slot.extent.outgrown_by(&l) {
                 slot.extent.include(&l);
                 grew = true;
             }
