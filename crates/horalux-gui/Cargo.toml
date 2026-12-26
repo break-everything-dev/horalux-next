@@ -67,12 +67,15 @@ eframe = { version = "0.38", default-features = false, features = [
     "accesskit",
 ] }
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "dx12"] }
+# The window's handle, to give it its taskbar icon. In the tree through winit.
+raw-window-handle = "0.6"
 # Light or dark, as chosen in the Windows settings.
 windows-registry.workspace = true
 # Opening files and folders, and messages for a program without a console.
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Console",
+    "Win32_System_LibraryLoader",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

@@ -184,7 +184,11 @@ fn run() -> anyhow::Result<()> {
     let result = eframe::run_native(
         "Horalux",
         native,
-        Box::new(move |cc| Ok(Box::new(HoraluxApp::new(cc, options)?) as Box<dyn eframe::App>)),
+        Box::new(move |cc| {
+            #[cfg(windows)]
+            desktop::set_taskbar_icon(cc);
+            Ok(Box::new(HoraluxApp::new(cc, options)?) as Box<dyn eframe::App>)
+        }),
     );
     match result {
         Ok(()) => Ok(()),

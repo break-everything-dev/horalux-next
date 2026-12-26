@@ -155,6 +155,33 @@ fn kde_theme(text: &str) -> Option<Theme> {
     Some(if crate::theme::luminance(bg) < 0.2 { Theme::Dark } else { Theme::Light })
 }
 
+/// Give the window the program's icon for the taskbar, before it shows up
+/// there. (eframe does so too, but only once the window is active: until then
+/// the taskbar may show a blank one.)
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn set_taskbar_icon(window: &impl raw_window_handle::HasWindowHandle) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, ICON_BIG, IMAGE_ICON, LoadImageW, SM_CXICON, SendMessageW, WM_SETICON,
+    };
+    /// The number `build.rs` gives the icon.
+    const ICON: usize = 1;
+    let Ok(raw_window_handle::RawWindowHandle::Win32(w)) = window.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    // SAFETY: the window is open and belongs to this thread; a small number in
+    // place of the name means "by number"; the icon stays loaded.
+    unsafe {
+        let size = GetSystemMetrics(SM_CXICON);
+        let icon =
+            LoadImageW(GetModuleHandleW(std::ptr::null()), ICON as *const u16, IMAGE_ICON, size, size, 0);
+        if !icon.is_null() {
+            SendMessageW(w.hwnd.get() as *mut _, WM_SETICON, ICON_BIG as usize, icon as isize);
+        }
+    }
+}
+
 /// Where a new window goes, in points: all of it on the main screen, in the
 /// middle, and beside the taskbar. (Elsewhere the window manager sees to that;
 /// Windows puts a new window wherever its turn is, also half off the screen.)
