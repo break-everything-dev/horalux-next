@@ -2,16 +2,19 @@
 //!
 //! A [`FontRequest`] (family, weight, italic) resolves to a [`Stack`]: a
 //! primary face plus per-character fallbacks. Families are resolved through
-//! fontconfig (so `sans-serif`, user aliases and every installed family
-//! work); `builtin:` families are procedural ([`procedural`]); without
+//! fontconfig, or DirectWrite on Windows (so `sans-serif`, user aliases and
+//! every installed family work); `builtin:` families are procedural ([`procedural`]); without
 //! fontconfig, or when nothing is found, the bundled Inter subset is used.
 //!
 //! Font files are memory-mapped, never copied to the heap, and only the faces
 //! a scene uses stay open ([`FontDb::retain`]). Glyph outlines are cached in
 //! em units.
 
+#[cfg(windows)]
+mod directwrite;
 mod dotmatrix_glyphs;
-pub(crate) mod fontconfig;
+#[cfg(unix)]
+mod fontconfig;
 pub(crate) mod procedural;
 
 use std::collections::HashMap;
@@ -24,10 +27,40 @@ use tiny_skia::{FilterQuality, Path, PathBuilder, Pixmap, PixmapPaint, Transform
 
 pub(crate) use self::procedural::Procedural;
 
+/// Where installed fonts are looked up: both modules have the same `Session`.
+#[cfg(windows)]
+use self::directwrite as system;
+#[cfg(unix)]
+use self::fontconfig as system;
+
 /// The bundled fallback font: Inter Medium, Latin subset (OFL-1.1).
 const BUNDLED: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium-Latin.otf");
 /// Path key of the bundled font.
 const BUNDLED_KEY: &str = "<bundled Inter>";
+
+/// A font file chosen by the system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Match {
+    /// The file.
+    pub path: PathBuf,
+    /// The face in a collection.
+    pub index: u32,
+    /// The family the system chose.
+    pub family: String,
+    /// The system asks for synthetic emboldening (no bold face exists).
+    pub embolden: bool,
+    /// The face is upright although italic was asked for (synthesise it).
+    pub fake_italic: bool,
+}
+
+/// One family for the font pickers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ListedFamily {
+    pub name: String,
+    pub styles: Vec<String>,
+    pub weights: Vec<u16>,
+    pub monospace: bool,
+}
 
 /// What text asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -101,7 +134,7 @@ pub(crate) struct FontDb {
     faces: HashMap<FaceId, Face>,
     next_id: u32,
     stacks: HashMap<FontRequest, Stack>,
-    session: Option<fontconfig::Session>,
+    session: Option<system::Session>,
     tried_session: bool,
     warned: Vec<String>,
 }
@@ -137,11 +170,11 @@ impl FontDb {
         Self::default()
     }
 
-    /// The fontconfig session for this batch, opened on first use.
-    fn session(&mut self) -> Option<&fontconfig::Session> {
+    /// The font lookup session for this batch, opened on first use.
+    fn session(&mut self) -> Option<&system::Session> {
         if self.session.is_none() && !self.tried_session {
             self.tried_session = true;
-            self.session = fontconfig::Session::open();
+            self.session = system::Session::open();
         }
         self.session.as_ref()
     }
@@ -488,7 +521,7 @@ pub fn list_font_families() -> Vec<FontFamily> {
             builtin: true,
         })
         .collect();
-    if let Some(session) = fontconfig::Session::open() {
+    if let Some(session) = system::Session::open() {
         out.extend(session.list().into_iter().map(|f| FontFamily {
             name: f.name,
             styles: f.styles,

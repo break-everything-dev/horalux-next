@@ -21,10 +21,17 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 harfrust = { version = "0.15", default-features = false, features = ["std"] }
 # Glyph outlines and font metadata (same read-fonts as harfrust). MIT OR Apache-2.0.
 skrifa = { version = "0.49", default-features = false, features = ["std"] }
-# fontconfig is loaded at run time (see src/fonts/fontconfig.rs). ISC.
-libloading = "0.9"
 # Font files are memory-mapped, not read into the heap. MIT OR Apache-2.0.
 memmap2 = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+# fontconfig is loaded at run time (see src/fonts/fontconfig.rs). ISC.
+libloading = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+# DirectWrite finds the installed fonts (see src/fonts/directwrite.rs); it is a
+# COM interface, which `windows-sys` does not cover. MIT OR Apache-2.0.
+windows = { version = "0.62", features = ["Win32_Graphics_DirectWrite"] }
 
 [dev-dependencies]
 toml.workspace = true

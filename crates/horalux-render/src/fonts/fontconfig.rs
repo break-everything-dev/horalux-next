@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex, Weak};
 
 use libloading::Library;
 
+use super::{ListedFamily, Match};
+
 #[repr(C)]
 struct FcPattern {
     _opaque: [u8; 0],
@@ -167,30 +169,6 @@ fn api() -> Option<Arc<Api>> {
             None
         }
     }
-}
-
-/// A font file chosen by fontconfig.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Match {
-    /// The file.
-    pub path: PathBuf,
-    /// The face in a collection (the low 16 bits of `FC_INDEX`).
-    pub index: u32,
-    /// The family fontconfig chose.
-    pub family: String,
-    /// Fontconfig asks for synthetic emboldening (no bold face exists).
-    pub embolden: bool,
-    /// The face is upright although italic was asked for (synthesise it).
-    pub fake_italic: bool,
-}
-
-/// One family for the font pickers.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct ListedFamily {
-    pub name: String,
-    pub styles: Vec<String>,
-    pub weights: Vec<u16>,
-    pub monospace: bool,
 }
 
 /// A loaded configuration; destroyed when dropped.
