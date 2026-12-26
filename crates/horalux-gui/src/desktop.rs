@@ -155,33 +155,36 @@ fn kde_theme(text: &str) -> Option<Theme> {
     Some(if crate::theme::luminance(bg) < 0.2 { Theme::Dark } else { Theme::Light })
 }
 
-/// Give the window the program's icon for the taskbar, before it shows up
-/// there. (eframe does so too, but only once the window is active.) The taskbar
-/// asks the window for its icon, and shows a blank one if the window is too busy
-/// starting to answer; the icon of the window's class it can read by itself.
+/// Give the window the program's own icon, before it shows up in the taskbar.
+/// The taskbar asks the window for its icon, and shows a blank one if the window
+/// is too busy starting to answer; so its class gets the icon too, which the
+/// taskbar can read by itself. (eframe would set one once the window is active.)
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub fn set_taskbar_icon(window: &impl raw_window_handle::HasWindowHandle) {
+pub fn set_window_icon(window: &impl raw_window_handle::HasWindowHandle) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GCLP_HICON, GetSystemMetrics, ICON_BIG, IMAGE_ICON, LoadImageW, SM_CXICON, SendMessageW,
-        SetClassLongPtrW, WM_SETICON,
+        GCLP_HICON, GCLP_HICONSM, GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LoadImageW, SM_CXICON,
+        SM_CXSMICON, SendMessageW, SetClassLongPtrW, WM_SETICON,
     };
     /// The number `build.rs` gives the icon.
     const ICON: usize = 1;
     let Ok(raw_window_handle::RawWindowHandle::Win32(w)) = window.window_handle().map(|h| h.as_raw()) else {
         return;
     };
-    // SAFETY: the window is open and belongs to this thread; a small number in
-    // place of the name means "by number"; the icon stays loaded.
-    unsafe {
-        let size = GetSystemMetrics(SM_CXICON);
-        let icon =
-            LoadImageW(GetModuleHandleW(std::ptr::null()), ICON as *const u16, IMAGE_ICON, size, size, 0);
-        if !icon.is_null() {
-            let window = w.hwnd.get() as *mut _;
-            SetClassLongPtrW(window, GCLP_HICON, icon as isize);
-            SendMessageW(window, WM_SETICON, ICON_BIG as usize, icon as isize);
+    let window = w.hwnd.get() as *mut _;
+    for (metric, class, which) in [(SM_CXICON, GCLP_HICON, ICON_BIG), (SM_CXSMICON, GCLP_HICONSM, ICON_SMALL)]
+    {
+        // SAFETY: the window is open and belongs to this thread; a small number
+        // in place of the name means "by number"; the icon stays loaded.
+        unsafe {
+            let size = GetSystemMetrics(metric);
+            let icon =
+                LoadImageW(GetModuleHandleW(std::ptr::null()), ICON as *const u16, IMAGE_ICON, size, size, 0);
+            if !icon.is_null() {
+                SetClassLongPtrW(window, class, icon as isize);
+                SendMessageW(window, WM_SETICON, which as usize, icon as isize);
+            }
         }
     }
 }

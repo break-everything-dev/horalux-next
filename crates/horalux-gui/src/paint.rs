@@ -324,7 +324,9 @@ pub fn icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     }
 }
 
-/// The window icon: the Horalux mark, rasterised in code.
+/// The window icon: the Horalux mark, rasterised in code. (On Windows the
+/// program file carries its icon.)
+#[cfg(unix)]
 pub fn icon_data() -> eframe::egui::IconData {
     let size = 64u32;
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);

@@ -163,8 +163,12 @@ fn run() -> anyhow::Result<()> {
         .with_title("Horalux")
         .with_app_id(APP_ID)
         .with_inner_size(size)
-        .with_min_inner_size(app::MIN_SIZE)
-        .with_icon(paint::icon_data());
+        .with_min_inner_size(app::MIN_SIZE);
+    #[cfg(unix)]
+    let viewport = viewport.with_icon(paint::icon_data());
+    // None from eframe: `set_window_icon` below sees to it.
+    #[cfg(windows)]
+    let viewport = viewport.with_icon(egui::IconData::default());
     #[cfg(windows)]
     let viewport = match desktop::fit_on_screen(size) {
         Some((size, at)) => viewport.with_inner_size(size).with_position(at),
@@ -186,7 +190,7 @@ fn run() -> anyhow::Result<()> {
         native,
         Box::new(move |cc| {
             #[cfg(windows)]
-            desktop::set_taskbar_icon(cc);
+            desktop::set_window_icon(cc);
             Ok(Box::new(HoraluxApp::new(cc, options)?) as Box<dyn eframe::App>)
         }),
     );
