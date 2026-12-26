@@ -56,6 +56,7 @@ public static class Win {
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
     [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int fx, int fy, uint op);
@@ -135,6 +136,19 @@ function Horalux {
 }
 function Status { & $horalux --json status | Out-String | ConvertFrom-Json }
 function Clock { [Win]::ZOrder() | Where-Object { [Win]::Class($_) -eq "Horalux" } | Select-Object -First 1 }
+# The settings window of process $p. (Not MainWindowHandle, which can be a
+# helper window.)
+function Settings($p) {
+    [Win]::ZOrder() | Where-Object {
+        $owner = 0; [Win]::GetWindowThreadProcessId($_, [ref]$owner) | Out-Null
+        $owner -eq $p.Id -and [Win]::Title($_) -eq "Horalux"
+    } | Select-Object -First 1
+}
+# Close it as its X button does; whether the program ended.
+function CloseSettings($p) {
+    [Win]::PostMessage((Settings $p), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $p.WaitForExit(10000)
+}
 function RectOf($h) { $r = New-Object Win+RECT; [Win]::GetWindowRect($h, [ref]$r) | Out-Null; $r }
 function Until([scriptblock]$cond, [double]$seconds = 5) {
     $end = (Get-Date).AddSeconds($seconds)
@@ -295,26 +309,29 @@ try {
 
     # ------------------------------------------------------------ settings window
     $window = Start-Process $gui -PassThru -ArgumentList "--theme", "dark"
-    Check "the settings window opens" (Until { $window.Refresh(); $window.MainWindowHandle -ne 0 } 30)
+    Check "the settings window opens" (Until { [bool](Settings $window) } 30)
     Start-Sleep -Seconds 4
     SaveScreen "settings"
     Check "it runs" (-not $window.HasExited)
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    # Its borders are invisible and may reach 8 pixels further.
+    $r = RectOf (Settings $window)
+    Check "all of it is on the screen" ($r.L -ge $area.Left - 8 -and $r.T -ge $area.Top -and $r.R -le $area.Right + 8 -and $r.B -le $area.Bottom + 8) "$($r.L),$($r.T) to $($r.R),$($r.B) in $area"
     $second = Start-Process $gui -PassThru
     Check "a second one gives way to it" ($second.WaitForExit(10000))
-    $window.Refresh()
-    Check "which is in front now" (Until { [Win]::GetForegroundWindow() -eq $window.MainWindowHandle }) ([Win]::Title([Win]::GetForegroundWindow()))
+    Check "which is in front now" (Until { [Win]::GetForegroundWindow() -eq (Settings $window) }) ([Win]::Title([Win]::GetForegroundWindow()))
+    Check "it closes" (CloseSettings $window)
     foreach ($page in "style", "position", "behaviour", "system") {
-        $window.CloseMainWindow() | Out-Null; $window.WaitForExit(10000) | Out-Null
         $window = Start-Process $gui -PassThru -ArgumentList "--page", $page, "--theme", $(if ($page -eq "position") { "light" } else { "dark" })
-        Until { $window.Refresh(); $window.MainWindowHandle -ne 0 } 30 | Out-Null
+        Until { [bool](Settings $window) } 30 | Out-Null
         Start-Sleep -Seconds 4
         SaveScreen "settings-$page"
+        Check "the $page page opens and closes" (CloseSettings $window)
     }
-    $window.CloseMainWindow() | Out-Null
-    Check "it closes" ($window.WaitForExit(10000))
     $window = Start-Process $gui -PassThru -ArgumentList "--software-rendering"
-    Check "it opens with software rendering" (Until { $window.Refresh(); $window.MainWindowHandle -ne 0 } 30)
-    $window.CloseMainWindow() | Out-Null; $window.WaitForExit(10000) | Out-Null
+    Check "it opens with software rendering" (Until { [bool](Settings $window) } 30)
+    Start-Sleep -Seconds 2
+    Check "and closes" (CloseSettings $window)
     Check "the clock still runs" ((Status).running)
 
     # ------------------------------------------------------------ stop
