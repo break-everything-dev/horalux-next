@@ -113,6 +113,7 @@ jobs:
   windows:
     name: Windows (clippy, tests, the clock on a real desktop, installer)
     runs-on: windows-2025
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -120,9 +121,13 @@ jobs:
           toolchain: "1.97"
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Compiling is slow here: also keep the work of a run that failed.
+          cache-on-failure: true
       # Not the examples: most of them are test tools for Wayland and X11.
       - run: cargo clippy --workspace --locked --lib --bins --tests -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast --lib --bins --tests
+        timeout-minutes: 15
       - run: cargo build --release --locked -p horalux -p horalux-gui
       - name: On a real desktop
         shell: cmd
